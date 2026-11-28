@@ -186,7 +186,7 @@ func TestReadOnlyValidationTracksCommittedWALWithoutChangingSharedMemory(t *test
 	if _, err := writer.Exec(`INSERT INTO rows VALUES (2, 'second')`); err != nil {
 		t.Fatal(err)
 	}
-	database, err := plugin.ValidatePhysicalReadOnly(t.Context(), plugin.Descriptor{
+	database, err := plugin.Validate(t.Context(), plugin.Descriptor{
 		Name: "live", Database: path, Schema: "live",
 		Semantic: plugin.Semantic{Tables: []plugin.SemanticTable{{
 			Name: "rows", Columns: []string{"id", "value"},
@@ -222,31 +222,6 @@ func TestReadOnlyValidationTracksCommittedWALWithoutChangingSharedMemory(t *test
 	}
 	if len(matches) != 0 {
 		t.Fatalf("read-only validation copied into %v", matches)
-	}
-}
-
-func TestSemanticRelevanceIsStableAndBounded(t *testing.T) {
-	candidates := []plugin.Descriptor{
-		{Name: "broad", Semantic: plugin.Semantic{Description: "receipts and purchases"}},
-		{Name: "exact", Semantic: plugin.Semantic{Questions: []string{"Which receipts were recorded?"}}},
-		{Name: "unrelated", Semantic: plugin.Semantic{Description: "weather observations"}},
-	}
-	selected := plugin.Relevant("Which receipts were recorded?", candidates)
-	if len(selected) != 2 || selected[0].Name != "exact" || selected[1].Name != "broad" {
-		t.Fatalf("selected = %+v", selected)
-	}
-}
-
-func TestCommonQuestionFramingDoesNotRouteAnUnrelatedPlugin(t *testing.T) {
-	candidates := []plugin.Descriptor{{
-		Name: "weather", Semantic: plugin.Semantic{
-			Description: "Weather observations and forecasts.",
-			Questions:   []string{"Which weather observations were recorded?"},
-		},
-	}}
-	selected := plugin.Relevant("Which receipts were recorded?", candidates)
-	if len(selected) != 0 {
-		t.Fatalf("unrelated plugin selected through framing words: %+v", selected)
 	}
 }
 

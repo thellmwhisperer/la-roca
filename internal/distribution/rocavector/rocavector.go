@@ -38,10 +38,6 @@ var (
 // fact from a payload that exists but failed to read or verify.
 var ErrNoPayload = errors.New("running roca binary does not carry a bundled vector executable")
 
-func Ensure(root, binDir, version string) (plugininstall.Result, error) {
-	return bundledplugin.Ensure(root, binDir, version, BundleSpec())
-}
-
 func EnsureWithPayload(root, binDir, version string, payload []byte) (plugininstall.Result, error) {
 	return bundledplugin.Ensure(root, binDir, version,
 		bundleSpec(func() ([]byte, error) { return payload, nil }))

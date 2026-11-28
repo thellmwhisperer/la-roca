@@ -87,24 +87,18 @@ func (s *Service) pluginsFor(ctx context.Context, input string,
 	candidates = s.onDemand(candidates)
 	limit := max(0, plugin.MaxAttached-len(s.resident)-s.layerRegistryAttachmentCost())
 	return s.withResidents(validatePluginRouteLimit(ctx,
-		selectPlugins(input, candidates), warnings, limit, s.opts.ReadOnly))
+		selectPlugins(input, candidates), warnings, limit))
 }
 
 func validatePluginRouteLimit(ctx context.Context, candidates []plugin.Descriptor,
-	warnings []string, limit int, physicalReadOnly bool) PluginRoute {
+	warnings []string, limit int) PluginRoute {
 	route := PluginRoute{Warnings: slices.Clone(warnings)}
 	for _, candidate := range candidates {
 		if len(route.Databases) == limit {
 			route.Omitted = append(route.Omitted, candidate)
 			continue
 		}
-		var database plugin.Database
-		var err error
-		if physicalReadOnly {
-			database, err = plugin.ValidatePhysicalReadOnly(ctx, candidate)
-		} else {
-			database, err = plugin.Validate(ctx, candidate)
-		}
+		database, err := plugin.Validate(ctx, candidate)
 		if err != nil {
 			route.Warnings = append(route.Warnings, fmt.Sprintf(
 				"plugin %s semantic layer does not match its database: %v; plugin skipped",
@@ -167,7 +161,7 @@ func (s *Service) openResidents(ctx context.Context) error {
 	var stableLayers *plugin.Database
 	if !s.opts.RocaOpsEnabled {
 		var err error
-		stableLayers, err = stableLayerDatabase(ctx, descriptors, s.opts.ReadOnly)
+		stableLayers, err = stableLayerDatabase(ctx, descriptors)
 		if err != nil {
 			return err
 		}
@@ -207,7 +201,7 @@ func (s *Service) openResidents(ctx context.Context) error {
 	if stableLayers != nil {
 		limit--
 	}
-	route := validatePluginRouteLimit(ctx, candidates, nil, limit, s.opts.ReadOnly)
+	route := validatePluginRouteLimit(ctx, candidates, nil, limit)
 	for index := range route.Databases {
 		route.Databases[index] = route.Databases[index].ForServingLayout(s.servingLayout() == LayoutCutover)
 	}
@@ -278,20 +272,14 @@ func (s *Service) openResidents(ctx context.Context) error {
 	return nil
 }
 
-func stableLayerDatabase(ctx context.Context, descriptors []plugin.Descriptor, physicalReadOnly bool) (*plugin.Database, error) {
+func stableLayerDatabase(ctx context.Context, descriptors []plugin.Descriptor) (*plugin.Database, error) {
 	var databases []plugin.Database
 	for _, descriptor := range descriptors {
 		if !ownsVerb(descriptor, StoreVerb, rocaOpsPluginName) ||
 			descriptor.Semantic.Attachment != plugin.AttachmentResident {
 			continue
 		}
-		var database plugin.Database
-		var err error
-		if physicalReadOnly {
-			database, err = plugin.ValidatePhysicalReadOnly(ctx, descriptor)
-		} else {
-			database, err = plugin.Validate(ctx, descriptor)
-		}
+		database, err := plugin.Validate(ctx, descriptor)
 		if err != nil {
 			return nil, fmt.Errorf("validate %s layer registry: %w", rocaOpsPluginName, err)
 		}
