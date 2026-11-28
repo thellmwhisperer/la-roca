@@ -10,6 +10,16 @@ import (
 	"github.com/thellmwhisperer/la-roca/internal/ingest"
 )
 
+var spinnerTick = 70 * time.Millisecond
+
+// clearLine returns the cursor to the first column and erases the row, so the
+// summary prints where the live rows were without leaving a half-glyph behind.
+const clearLine = "\r\x1b[2K"
+
+// spinnerFrames is the braille cycle every modern tool settles on: one glyph
+// wide, legible at a glance and quiet on a slow terminal.
+var spinnerFrames = []string{"⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"}
+
 // ingestRows owns the temporary terminal block shown while sources are read.
 // It is erased before the ordered summary is printed, so the moving narration
 // becomes one final transcript instead of being repeated above it.
