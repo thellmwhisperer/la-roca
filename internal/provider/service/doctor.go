@@ -256,12 +256,10 @@ func (s *Service) memoryCount(ctx context.Context) int {
 	if ops := databaseForVerb(s.resident, StoreVerb, rocaOpsPluginName); ops != nil {
 		// Count migrated core rows whose payload has no live ops or corpus copy.
 		statement = fmt.Sprintf(`SELECT COUNT(*) FROM %[1]s.memories
-			UNION ALL SELECT COUNT(*) FROM %[1]s.memory_records AS records
-			WHERE records.provenance = 'core' AND NOT EXISTS (
-				SELECT 1 FROM %[1]s.custody_memberships AS memberships
-				WHERE memberships.destination_table = 'memory_records'
-				AND memberships.destination_key = CAST(records.id AS TEXT)
-				AND memberships.source_database <> 'core')`, quoteSchema(ops.Schema))
+			UNION ALL SELECT COUNT(*) FROM %[1]s.memory_records
+			WHERE provenance = 'core' AND CAST(id AS TEXT) NOT IN (
+				SELECT destination_key FROM %[1]s.custody_memberships
+				WHERE destination_table = 'memory_records' AND source_database <> 'core')`, quoteSchema(ops.Schema))
 	}
 	for _, database := range s.resident {
 		if database.Name == rocaCorpusPluginName {
