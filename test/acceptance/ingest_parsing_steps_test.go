@@ -3,6 +3,7 @@
 package acceptance
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -233,12 +234,8 @@ func (w *ingestAcceptanceWorld) appendAntigravityTurn(boundary string) error {
 {malformed transcript step}
 {"type":"PLANNER_RESPONSE","content":"I will check the chart.\nThe moon is cobalt.","created_at":"2026-08-01T00:01:02Z"}
 `)
-	closeErr := file.Close()
-	if err != nil {
+	if err := errors.Join(err, file.Close()); err != nil {
 		return err
-	}
-	if closeErr != nil {
-		return closeErr
 	}
 	return w.runIngest(false)
 }
