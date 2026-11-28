@@ -13,6 +13,20 @@ Feature: Writing one memory
     Then the command exits with code 0
     And the stored memory has layer "project", origin "human" and project "demo"
 
+  Scenario: roca doctor counts a memory written with roca store
+    Given a home made by roca init that ingested an agent session mentioning "harbor lantern"
+    When I run 'roca store --content "count check" --origin human --layer discovery'
+    Then the command exits with code 0
+    When I run 'roca doctor --read-only'
+    Then the command exits with code 0
+    And the output contains "· 1 memories"
+    When I run 'roca migrate --json'
+    Then the command exits with code 0
+    Given serving = "cutover" is written under layout in config.toml
+    When I run 'roca doctor --read-only'
+    Then the command exits with code 0
+    And the output contains "· 1 memories"
+
   Scenario: A plugin write keeps its provenance
     Given a fresh Roca database
     When I store a memory in layer "discovery" with origin "plugin:demo", project "synthetic-plugin" and content "the neighbor binary wrote this fixture"

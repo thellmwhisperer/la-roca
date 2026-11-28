@@ -255,9 +255,8 @@ func (s *Service) duplicateSessions(ctx context.Context) []string {
 func (s *Service) memoryCount(ctx context.Context) int {
 	statement := "SELECT COUNT(*) FROM memories"
 	for _, database := range s.resident {
-		if database.Name == rocaCorpusPluginName {
+		if database.Name == rocaCorpusPluginName || database.Name == rocaOpsPluginName {
 			statement += " UNION ALL SELECT COUNT(*) FROM " + quoteSchema(database.Schema) + ".memories"
-			break
 		}
 	}
 	connection, attached, err := s.openQueryConnection(ctx)
