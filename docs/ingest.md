@@ -21,6 +21,7 @@ mirrors contribute:
 | Pi | Complete session tree, including nested child runs |
 | Hermes | Sessions and channel, usage and routing intel from its state database, plus curated MEMORY.md blocks |
 | Grok Build | Sessions, from the session update stream and its metadata sidecar, plus curated memory-v2 documents |
+| Antigravity | CLI and desktop app conversations, with tool calls, reasoning summaries, model and token counts |
 | Legacy store | A pre-federation `roca.db`: conversations into the corpus, memories into ops with their original layers |
 
 Repository `AGENTS.md` and `CLAUDE.md` files are instructions and are never
@@ -38,8 +39,8 @@ roca ingest /path/to/extracted-export
 
 The path belongs only to that invocation. A later `roca ingest` with no path,
 including the nightly run, reads live Claude, Codex, Qwen Code, GLM, Cursor,
-Pi, OpenCode, ZCode, Hermes, Grok Build, Cowork, and the pre-federation store
-from the local HOME, plus the sources allowed by the
+Pi, OpenCode, ZCode, Hermes, Grok Build, Antigravity, Cowork, and the
+pre-federation store from the local HOME, plus the sources allowed by the
 [remote source contract](#remote-source-roots) from configured mirrors. It
 fingerprints each source file by path and content, so an explicit rerun of the same export
 is a zero delta and a newer export contributes only message identities that
@@ -526,6 +527,32 @@ process telemetry, under their own reason, and are not conversation content.
 An installed Grok session store whose `memory-v2` directory is missing is a
 named coverage skip, not a silent zero. The session-root override does not
 move this tree.
+
+## Antigravity
+
+The Antigravity CLI (`~/.gemini/antigravity-cli/`) and desktop app
+(`~/.gemini/antigravity/`) share one layout. Ingest reads each conversation's
+JSON Lines transcript,
+`brain/<conversation-id>/.system_generated/logs/transcript_full.jsonl`, never
+the protobuf steps of `conversations/<conversation-id>.db`. Each conversation is
+one session. Each `USER_INPUT` step opens an exchange whose human text is the
+`<USER_REQUEST>` body; the `PLANNER_RESPONSE` steps that follow join into the
+agent text, contribute their `tool_calls` as tool uses (name and argument
+summary), their model and input and output tokens, and each non-empty
+`thinking`, the provider's reasoning summary, as a thinking block.
+`GENERIC` tool results and `SYSTEM_MESSAGE` notes are not conversation text and
+are skipped.
+
+The session title and project come from the same root, opened read-only. The
+title is the `conversation_summaries.db` title, else the
+`annotations/<conversation-id>.pbtxt` title, else the summary's preview. The
+summary's first `file://` workspace URI becomes the working directory the
+project is resolved from. A missing file or row leaves the field empty and the
+conversation is still ingested.
+
+An unchanged transcript is not reopened. A transcript that grows appends its new
+exchanges; exchange numbers are the transcript's turn ordinals, so repeated
+visible text in two turns stays two exchanges.
 
 ## ZCode
 
