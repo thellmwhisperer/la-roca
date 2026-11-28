@@ -45,7 +45,11 @@ pre-federation store from the local HOME, plus the sources allowed by the
 fingerprints each source file by path and content, so an explicit rerun of the same export
 is a zero delta and a newer export contributes only message identities that
 have not already landed. A live session file that grows appends the new
-exchanges. It does not rewrite rows that already landed. A genuine rewrite of
+exchanges. It does not rewrite rows that already landed. The session ends up
+as if it had been read once in full: its end time and duration advance, and a
+turn first read in flight gains the calls, verdicts and token counts written
+after that reading. A Claude tail that opens with a tool result is read with
+the call it answers, from the full transcript. A genuine rewrite of
 an existing exchange records one digest-only lineage row, never a second copy
 of the text. `roca compact` rewrites an older corpus database onto that one-row
 law, empties archive bookkeeping that duplicated current rows, and VACUUMs.
