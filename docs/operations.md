@@ -573,8 +573,9 @@ under [Memory authorship](#memory-authorship). CLI retries match the stored
 agent exactly, so distinct harness names stay distinct authors.
 
 For historical sibling session cleanup, see the [`roca dedup sessions`
-procedure](#exact-duplicate-maintenance). `roca doctor` still reports sibling
-groups and lists a query for inspecting them.
+procedure](#exact-duplicate-maintenance). `roca doctor` reports remaining sibling
+groups, names `roca dedup sessions` as the repair, and lists a query for
+inspecting them.
 
 ## Data directory
 
