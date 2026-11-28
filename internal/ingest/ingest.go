@@ -1062,12 +1062,14 @@ func claudeTailStartsTurn(content []byte) bool {
 	if json.Unmarshal(line.Message.Content, &blocks) != nil {
 		return false
 	}
+	// A tool result answers a call that lives in the prefix, so a tail that
+	// opens with one cannot be read apart from it.
 	for _, block := range blocks {
-		if block.Type != "tool_result" {
-			return true
+		if block.Type == "tool_result" {
+			return false
 		}
 	}
-	return len(blocks) == 0
+	return true
 }
 
 func codexTailStartsTurn(content []byte) bool {
