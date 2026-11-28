@@ -1316,6 +1316,9 @@ func resolveProjects(ctx context.Context, opts Options, target Target, records *
 			// deliberately not passed through path heuristics in v1.
 			continue
 		}
+		if target.Kind == parsers.KindAntigravitySession {
+			enrichAntigravitySession(ctx, target.Path, session)
+		}
 		cwd, _ := session.Metadata["cwd"].(string)
 		fromContent := ""
 		switch target.Kind {
@@ -1327,7 +1330,7 @@ func resolveProjects(ctx context.Context, opts Options, target Target, records *
 		}
 		if fromContent != "" {
 			session.Project = fromContent
-		} else if session.Project == "" {
+		} else if session.Project == "" && target.Kind != parsers.KindAntigravitySession {
 			if fromPath, ok := ProjectFromPath(target.Path, roots.Workspace); ok {
 				session.Project = fromPath
 			}
