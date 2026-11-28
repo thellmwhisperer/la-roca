@@ -19,6 +19,20 @@ func registerIngestIncrementalSteps(ctx *godog.ScenarioContext, w *ingestAccepta
 		}
 		return w.runIngest(false)
 	})
+	ctx.Given(`^an unchanged Claude transcript with a partial end time stored by the old reader$`, w.seedOldClaudeEndTime)
+	ctx.Then(`^the stored Claude session ends at its last answer$`, func() error {
+		if w.last.code != 0 {
+			return fmt.Errorf("ingest exited %d: %s%s", w.last.code, w.last.stdout, w.last.stderr)
+		}
+		snapshot, err := w.growingClaudeSnapshot()
+		if err != nil {
+			return err
+		}
+		if snapshot.endedAt != "2026-08-01T10:05:30Z" {
+			return fmt.Errorf("stored ended_at = %q, want 2026-08-01T10:05:30Z", snapshot.endedAt)
+		}
+		return nil
+	})
 	ctx.Given(`^the unchanged session file can no longer be opened$`, func() error {
 		return os.Chmod(w.fixturePath, 0)
 	})
@@ -327,6 +341,35 @@ func (w *ingestAcceptanceWorld) seedGrowingClaudeTranscript(cowork bool, content
 		w.fixturePath = filepath.Join(w.home, ".claude", "projects", "-growing", claudeAcceptanceSession+".jsonl")
 	}
 	return writeFixture(w.fixturePath, content)
+}
+
+func (w *ingestAcceptanceWorld) seedOldClaudeEndTime() error {
+	if err := w.seedGrowingClaudeTranscript(false, growingClaudePrefix+growingClaudeFollowup+growingClaudeCall+growingClaudeTail); err != nil {
+		return err
+	}
+	if err := w.runIngest(false); err != nil {
+		return err
+	}
+	db, err := w.openDB()
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	// Recreate the old stored state without changing the transcript or the file's stamp.
+	const oldVersion = "claude-session-v6"
+	const partialEnd = "2026-08-01T10:00:05Z"
+	if _, err := db.Exec(`UPDATE ingest_file_state
+		SET fingerprint = substr(fingerprint, 1, instr(fingerprint, ':parser:') - 1) || ':parser:' || ?1,
+		    metadata = json_set(metadata, '$.parser_version', ?1)
+		WHERE path = ?2`, oldVersion, w.fixturePath); err != nil {
+		return err
+	}
+	if _, err := db.Exec(`UPDATE sessions SET ended_at = ?, duration_minutes = 0 WHERE session_id = ?`,
+		partialEnd, claudeAcceptanceSession); err != nil {
+		return err
+	}
+	return expectQueryCount(w, `SELECT COUNT(*) FROM sessions WHERE session_id = '`+claudeAcceptanceSession+
+		`' AND ended_at = '`+partialEnd+`'`, 1)
 }
 
 func (w *ingestAcceptanceWorld) ingestGrowingClaudeTail(tail string) error {
