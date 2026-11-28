@@ -3,6 +3,7 @@ package parsers
 import (
 	"cmp"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -13,6 +14,8 @@ const (
 	paramsBudget = 500
 	errorBudget  = 1000
 )
+
+var errClaudeToolResultNeedsPrefix = errors.New("a Claude tool error has no matching call in the transcript tail")
 
 // claudeLine is one line of a Claude Code transcript. Only the fields the ingest
 // reads are declared: a transcript carries far more, and a parser that decoded
@@ -80,6 +83,8 @@ type claudeBuilder struct {
 	thinking  []Thinking
 	tools     []*ToolUse
 	pending   map[string]*ToolUse
+	// An unmatched error in a tail may belong to a call in the prefix.
+	unmatchedToolError bool
 	// model and usage are the turn's provenance, gathered over every assistant
 	// message the turn is made of.
 	model string
@@ -116,6 +121,9 @@ func ParseClaudeSession(content []byte, meta FileMeta) (Records, error) {
 	})
 	if validLines == 0 && len(lines(content)) > 0 {
 		return Records{}, fmt.Errorf("the Claude transcript contains no valid JSON lines")
+	}
+	if meta.Incremental && builder.unmatchedToolError {
+		return Records{}, errClaudeToolResultNeedsPrefix
 	}
 	deferred := builder.current != nil && builder.blocks == 0
 	builder.flush()
@@ -155,6 +163,9 @@ func ParseCoworkAudit(content []byte, meta FileMeta) (Records, error) {
 		}
 		builder.consume(line)
 	})
+	if meta.Incremental && builder.unmatchedToolError {
+		return Records{}, errClaudeToolResultNeedsPrefix
+	}
 	deferred := builder.current != nil && builder.blocks == 0
 	builder.flush()
 	exchanges := builder.finish()
@@ -252,6 +263,7 @@ func (b *claudeBuilder) backfill(block claudeBlock) {
 	}
 	tool, ok := b.pending[block.ToolUseID]
 	if !ok {
+		b.unmatchedToolError = b.unmatchedToolError || block.IsError
 		return
 	}
 	if block.IsError {
