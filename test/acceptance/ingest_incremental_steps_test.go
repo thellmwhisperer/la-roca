@@ -441,15 +441,13 @@ func (w *ingestAcceptanceWorld) expectRepeatedHistoryMatchesFresh() error {
 		if err != nil {
 			return err
 		}
-		if expected := []string{"1 2026-08-01T10:00:01Z sigue", "2 2026-08-01T10:00:02Z sigue"}; !slices.Equal(want, expected) {
-			return fmt.Errorf("fresh ingest = %q, want %q", want, expected)
-		}
 		got, err := w.queryStrings(query)
 		if err != nil {
 			return err
 		}
-		if !slices.Equal(got, want) {
-			return fmt.Errorf("repeated ingests = %q, fresh ingest = %q", got, want)
+		expected := []string{"1 2026-08-01T10:00:01Z sigue", "2 2026-08-01T10:00:02Z sigue"}
+		if !slices.Equal(want, expected) || !slices.Equal(got, want) {
+			return fmt.Errorf("repeated ingests = %q, fresh ingest = %q, want %q", got, want, expected)
 		}
 		return nil
 	})
