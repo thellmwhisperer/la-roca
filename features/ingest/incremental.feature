@@ -22,3 +22,16 @@ Feature: Cheap to repeat
     When a second exchange is appended and I run ingest again
     Then exactly one exchange is added
     And no session, thinking block, tool call or memory is added
+
+  Scenario: Re-ingesting a running Claude session matches ingesting it once after it ends
+    Given a running Claude session has already been ingested
+    When I append a turn with user text blocks and run ingest again
+    And I append a tool call and run ingest again
+    And I append its rejection with user text and a later answer and run ingest again
+    Then the session end, tool count, verdict and token counts match a fresh ingest
+
+  Scenario: A failed re-read of a running Claude session can retry
+    Given a running Claude session has already been ingested
+    When I append a turn with user text blocks and run ingest again
+    And I append a tool call and run ingest again
+    Then a shorter transcript can be retried after a tool read failure without losing the call
