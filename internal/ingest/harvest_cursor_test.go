@@ -765,6 +765,28 @@ func TestFullRereadOfGrownClaudeTurnKeepsItsLaterTools(t *testing.T) {
 	}
 }
 
+func TestClaudeTailAnsweringAPrefixCallFallsBackToAFullRead(t *testing.T) {
+	prefix := `{"type":"user","timestamp":"2026-08-01T10:00:00Z","message":{"content":"question"}}` + "\n" +
+		`{"type":"assistant","timestamp":"2026-08-01T10:00:01Z","message":{"content":[{"type":"tool_use","id":"call-1","name":"Bash","input":{"command":"ls"}}]}}` + "\n"
+	tail := `{"type":"user","timestamp":"2026-08-01T10:00:02Z","message":{"content":[{"type":"tool_result","tool_use_id":"call-1","is_error":true,"content":"rejected"},{"type":"text","text":"stop"}]}}` + "\n" +
+		`{"type":"assistant","timestamp":"2026-08-01T10:00:03Z","message":{"content":[{"type":"text","text":"stopped"}]}}` + "\n"
+	db, second := writeGrowingSessionInTwoPasses(t, prefix, tail, Target{
+		FileName: "session.jsonl", Kind: parsers.KindClaudeSession, SessionID: harvestCursorSession,
+	})
+	if len(second.Sessions) != 1 || second.Sessions[0].Incremental {
+		t.Fatalf("tail answering a prefix call was read without its prefix: %+v", second.Sessions)
+	}
+	var failed int
+	if err := db.SQL().QueryRow(`SELECT COUNT(*) FROM tool_uses WHERE session_id = ?
+		AND exchange_number = 1 AND had_error = 1 AND error_message = 'rejected'`,
+		harvestCursorSession).Scan(&failed); err != nil {
+		t.Fatal(err)
+	}
+	if failed != 1 {
+		t.Fatalf("rejected calls recorded = %d, want the verdict carried back to its call", failed)
+	}
+}
+
 func TestSubagentAssistantExtensionRewritesOneExchangeWithLineage(t *testing.T) {
 	first := `{"type":"user","sessionId":"parent-1","agentId":"child-rewrite","message":{"content":"question"}}` + "\n" +
 		`{"type":"assistant","sessionId":"parent-1","agentId":"child-rewrite","message":{"content":"partial"}}` + "\n"
