@@ -80,8 +80,14 @@ func registerIngestIncrementalSteps(ctx *godog.ScenarioContext, w *ingestAccepta
 		return w.runIngest(false)
 	})
 	ctx.Given(`^a running Claude session has already been ingested$`, func() error {
-		w.fixturePath = filepath.Join(w.home, ".claude", "projects", "-growing", claudeAcceptanceSession+".jsonl")
-		if err := writeFixture(w.fixturePath, growingClaudePrefix); err != nil {
+		if err := w.seedGrowingClaudeTranscript(false, growingClaudePrefix); err != nil {
+			return err
+		}
+		return w.runIngest(false)
+	})
+	ctx.Given(`^a running (Claude|Cowork) session with a tool call has already been ingested$`, func(source string) error {
+		if err := w.seedGrowingClaudeTranscript(source == "Cowork",
+			growingClaudePrefix+growingClaudeFollowup+growingClaudeCall); err != nil {
 			return err
 		}
 		return w.runIngest(false)
@@ -126,6 +132,9 @@ func registerIngestIncrementalSteps(ctx *godog.ScenarioContext, w *ingestAccepta
 	})
 	ctx.When(`^I append its rejection with user text and a later answer and run ingest again$`, func() error {
 		return w.ingestGrowingClaudeTail(growingClaudeTail)
+	})
+	ctx.When(`^I append a user message followed by the tool error and run ingest again$`, func() error {
+		return w.ingestGrowingClaudeTail(lateClaudeToolErrorTail)
 	})
 	ctx.Then(`^the session end, tool count, verdict and token counts match a fresh ingest$`, w.expectGrowingClaudeMatchesFresh)
 	ctx.Then(`^a shorter transcript can be retried after a tool read failure without losing the call$`, w.expectGrowingClaudeRetry)
@@ -306,6 +315,23 @@ const growingClaudeTail = `{"type":"user","timestamp":"2026-08-01T10:05:00Z","me
 {"type":"assistant","timestamp":"2026-08-01T10:05:30Z","message":{"usage":{"input_tokens":5,"output_tokens":3},"content":[{"type":"text","text":"Stopped"}]}}
 `
 
+const lateClaudeToolErrorTail = `{"type":"user","timestamp":"2026-08-01T10:05:00Z","message":{"content":"Stop reading"}}
+{"type":"user","timestamp":"2026-08-01T10:05:01Z","message":{"content":[{"type":"tool_result","tool_use_id":"read-1","is_error":true,"content":"rejected"}]}}
+{"type":"assistant","timestamp":"2026-08-01T10:05:30Z","message":{"usage":{"input_tokens":5,"output_tokens":3},"content":[{"type":"text","text":"Stopped"}]}}
+`
+
+func (w *ingestAcceptanceWorld) seedGrowingClaudeTranscript(cowork bool, content string) error {
+	if cowork {
+		if err := w.seedCoworkSession(); err != nil {
+			return err
+		}
+	} else {
+		w.sessionID = claudeAcceptanceSession
+		w.fixturePath = filepath.Join(w.home, ".claude", "projects", "-growing", claudeAcceptanceSession+".jsonl")
+	}
+	return writeFixture(w.fixturePath, content)
+}
+
 func (w *ingestAcceptanceWorld) ingestGrowingClaudeTail(tail string) error {
 	f, err := os.OpenFile(w.fixturePath, os.O_WRONLY|os.O_APPEND, 0o600)
 	if err != nil {
@@ -340,11 +366,7 @@ func (w *ingestAcceptanceWorld) expectGrowingClaudeMatchesFresh() error {
 	if err != nil {
 		return err
 	}
-	path, err := filepath.Rel(w.home, w.fixturePath)
-	if err != nil {
-		return err
-	}
-	if err := writeFixture(filepath.Join(home, path), string(transcript)); err != nil {
+	if err := fresh.seedGrowingClaudeTranscript(filepath.Base(w.fixturePath) == "audit.jsonl", string(transcript)); err != nil {
 		return err
 	}
 	if err := fresh.runIngest(false); err != nil {
@@ -355,7 +377,7 @@ func (w *ingestAcceptanceWorld) expectGrowingClaudeMatchesFresh() error {
 	if err != nil {
 		return fmt.Errorf("read fresh ingest: %w", err)
 	}
-	if expected := (growingClaudeSnapshot{"2026-08-01T10:05:30Z", 5, 1, 1, 9, 6}); want != expected {
+	if expected := (growingClaudeSnapshot{"2026-08-01T10:05:30Z", 5, 1, 1, 9, 6, "rejected"}); want != expected {
 		return fmt.Errorf("fresh ingest = %+v, want %+v", want, expected)
 	}
 	got, err := w.growingClaudeSnapshot()
@@ -418,6 +440,7 @@ type growingClaudeSnapshot struct {
 	endedAt                   string
 	duration, tools, hadError int
 	tokensIn, tokensOut       int
+	errorMessage              string
 }
 
 func (w *ingestAcceptanceWorld) growingClaudeSnapshot() (growingClaudeSnapshot, error) {
@@ -429,13 +452,13 @@ func (w *ingestAcceptanceWorld) growingClaudeSnapshot() (growingClaudeSnapshot, 
 	defer db.Close()
 	err = db.QueryRow(`SELECT s.ended_at, s.duration_minutes,
 		(SELECT COUNT(*) FROM tool_uses t WHERE t.session_id = s.session_id),
-		COALESCE((SELECT t.had_error FROM tool_uses t WHERE t.session_id = s.session_id
-			AND t.exchange_number = e.exchange_number AND t.tool_name = 'Read'), -1),
-		e.tokens_in, e.tokens_out
+		COALESCE(t.had_error, -1), e.tokens_in, e.tokens_out, COALESCE(t.error_message, '')
 		FROM sessions s JOIN exchanges e ON e.session_id = s.session_id
-		WHERE s.session_id = ? AND e.exchange_number = 2`, claudeAcceptanceSession).
+		LEFT JOIN tool_uses t ON t.session_id = s.session_id
+			AND t.exchange_number = e.exchange_number AND t.tool_name = 'Read'
+		WHERE s.session_id = ? AND e.exchange_number = 2`, w.sessionID).
 		Scan(&snapshot.endedAt, &snapshot.duration, &snapshot.tools, &snapshot.hadError,
-			&snapshot.tokensIn, &snapshot.tokensOut)
+			&snapshot.tokensIn, &snapshot.tokensOut, &snapshot.errorMessage)
 	return snapshot, err
 }
 

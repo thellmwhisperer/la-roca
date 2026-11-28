@@ -30,6 +30,16 @@ Feature: Cheap to repeat
     And I append its rejection with user text and a later answer and run ingest again
     Then the session end, tool count, verdict and token counts match a fresh ingest
 
+  Scenario Outline: A tool error arriving after the next user message is recorded for <source>
+    Given a running <source> session with a tool call has already been ingested
+    When I append a user message followed by the tool error and run ingest again
+    Then the session end, tool count, verdict and token counts match a fresh ingest
+
+    Examples:
+      | source |
+      | Claude |
+      | Cowork |
+
   Scenario: A failed re-read of a running Claude session can retry
     Given a running Claude session has already been ingested
     When I append a turn with user text blocks and run ingest again
