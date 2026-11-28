@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/cucumber/godog"
@@ -87,6 +88,16 @@ func registerIngestIncrementalSteps(ctx *godog.ScenarioContext, w *ingestAccepta
 		}
 		return w.runIngest(false)
 	})
+	ctx.Given(`^a Codex history file with one question has already been ingested$`, func() error {
+		w.fixturePath = filepath.Join(w.home, ".codex", "history.jsonl")
+		if err := writeFixture(w.fixturePath, `{"session_id":"repeated-history","ts":1785578401,"text":"sigue"}`+"\n"); err != nil {
+			return err
+		}
+		if err := w.runIngest(false); err != nil {
+			return err
+		}
+		return expectQueryCount(w, `SELECT COUNT(*) FROM exchanges WHERE session_id = 'repeated-history'`, 1)
+	})
 	ctx.Given(`^a running (Claude|Cowork) session( with a tool call)? has already been ingested$`, func(source, call string) error {
 		prefix := growingClaudePrefix
 		if call != "" {
@@ -129,17 +140,21 @@ func registerIngestIncrementalSteps(ctx *godog.ScenarioContext, w *ingestAccepta
 		}
 		return w.runIngest(false)
 	})
+	ctx.When(`^the same question is appended and I run ingest again$`, func() error {
+		return w.ingestAppendedTail(`{"session_id":"repeated-history","ts":1785578402,"text":"sigue"}` + "\n")
+	})
+	ctx.Then(`^both questions are stored as in a fresh ingest$`, w.expectRepeatedHistoryMatchesFresh)
 	ctx.When(`^I append a turn with user text blocks and run ingest again$`, func() error {
-		return w.ingestGrowingClaudeTail(growingClaudeFollowup)
+		return w.ingestAppendedTail(growingClaudeFollowup)
 	})
 	ctx.When(`^I append a tool call and run ingest again$`, func() error {
-		return w.ingestGrowingClaudeTail(growingClaudeCall)
+		return w.ingestAppendedTail(growingClaudeCall)
 	})
 	ctx.When(`^I append its rejection with user text and a later answer and run ingest again$`, func() error {
-		return w.ingestGrowingClaudeTail(growingClaudeTail)
+		return w.ingestAppendedTail(growingClaudeTail)
 	})
 	ctx.When(`^I append a user message followed by the tool error and run ingest again$`, func() error {
-		return w.ingestGrowingClaudeTail(lateClaudeToolErrorTail)
+		return w.ingestAppendedTail(lateClaudeToolErrorTail)
 	})
 	ctx.Then(`^the session end, tool count, verdict and token counts match a fresh ingest$`, w.expectGrowingClaudeMatchesFresh)
 	ctx.Then(`^a shorter transcript can be retried after a tool read failure without losing the call$`, w.expectGrowingClaudeRetry)
@@ -366,7 +381,7 @@ func (w *ingestAcceptanceWorld) seedOldClaudeEndTime() error {
 		`' AND ended_at = '`+partialEnd+`'`, 1)
 }
 
-func (w *ingestAcceptanceWorld) ingestGrowingClaudeTail(tail string) error {
+func (w *ingestAcceptanceWorld) ingestAppendedTail(tail string) error {
 	f, err := os.OpenFile(w.fixturePath, os.O_WRONLY|os.O_APPEND, 0o600)
 	if err != nil {
 		return err
@@ -382,7 +397,7 @@ func (w *ingestAcceptanceWorld) ingestGrowingClaudeTail(tail string) error {
 	return w.runIngest(false)
 }
 
-func (w *ingestAcceptanceWorld) expectGrowingClaudeMatchesFresh() error {
+func (w *ingestAcceptanceWorld) withFreshIngest(check func(*ingestAcceptanceWorld) error) error {
 	home, err := acceptanceTempDir("ingest-fresh-")
 	if err != nil {
 		return err
@@ -400,28 +415,64 @@ func (w *ingestAcceptanceWorld) expectGrowingClaudeMatchesFresh() error {
 	if err != nil {
 		return err
 	}
-	if err := fresh.seedGrowingClaudeTranscript(filepath.Base(w.fixturePath) == "audit.jsonl", string(transcript)); err != nil {
+	if filepath.Base(w.fixturePath) == "audit.jsonl" {
+		err = fresh.seedGrowingClaudeTranscript(true, string(transcript))
+	} else {
+		fresh.sessionID = w.sessionID
+		var path string
+		if path, err = filepath.Rel(w.home, w.fixturePath); err == nil {
+			err = writeFixture(filepath.Join(home, path), string(transcript))
+		}
+	}
+	if err != nil {
 		return err
 	}
 	if err := fresh.runIngest(false); err != nil {
 		return err
 	}
+	return check(&fresh)
+}
 
-	want, err := fresh.growingClaudeSnapshot()
-	if err != nil {
-		return fmt.Errorf("read fresh ingest: %w", err)
-	}
-	if expected := (growingClaudeSnapshot{"2026-08-01T10:05:30Z", 5, 1, 1, 9, 6, "rejected"}); want != expected {
-		return fmt.Errorf("fresh ingest = %+v, want %+v", want, expected)
-	}
-	got, err := w.growingClaudeSnapshot()
-	if err != nil {
-		return fmt.Errorf("read repeated ingests: %w", err)
-	}
-	if got != want {
-		return fmt.Errorf("repeated ingests = %+v, fresh ingest = %+v", got, want)
-	}
-	return nil
+func (w *ingestAcceptanceWorld) expectRepeatedHistoryMatchesFresh() error {
+	const query = `SELECT exchange_number || ' ' || human_timestamp || ' ' || human_text
+		FROM exchanges WHERE session_id = 'repeated-history' ORDER BY exchange_number`
+	return w.withFreshIngest(func(fresh *ingestAcceptanceWorld) error {
+		want, err := fresh.queryStrings(query)
+		if err != nil {
+			return err
+		}
+		if expected := []string{"1 2026-08-01T10:00:01Z sigue", "2 2026-08-01T10:00:02Z sigue"}; !slices.Equal(want, expected) {
+			return fmt.Errorf("fresh ingest = %q, want %q", want, expected)
+		}
+		got, err := w.queryStrings(query)
+		if err != nil {
+			return err
+		}
+		if !slices.Equal(got, want) {
+			return fmt.Errorf("repeated ingests = %q, fresh ingest = %q", got, want)
+		}
+		return nil
+	})
+}
+
+func (w *ingestAcceptanceWorld) expectGrowingClaudeMatchesFresh() error {
+	return w.withFreshIngest(func(fresh *ingestAcceptanceWorld) error {
+		want, err := fresh.growingClaudeSnapshot()
+		if err != nil {
+			return fmt.Errorf("read fresh ingest: %w", err)
+		}
+		if expected := (growingClaudeSnapshot{"2026-08-01T10:05:30Z", 5, 1, 1, 9, 6, "rejected"}); want != expected {
+			return fmt.Errorf("fresh ingest = %+v, want %+v", want, expected)
+		}
+		got, err := w.growingClaudeSnapshot()
+		if err != nil {
+			return fmt.Errorf("read repeated ingests: %w", err)
+		}
+		if got != want {
+			return fmt.Errorf("repeated ingests = %+v, fresh ingest = %+v", got, want)
+		}
+		return nil
+	})
 }
 
 func (w *ingestAcceptanceWorld) expectGrowingClaudeRetry() error {
