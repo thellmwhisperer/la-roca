@@ -252,7 +252,17 @@ func (s *Service) duplicateSessions(ctx context.Context) []string {
 }
 
 func (s *Service) memoryCount(ctx context.Context) int {
-	statement := "SELECT COUNT(*) FROM memories"
+	statement := "SELECT COUNT(*) FROM main.memories"
+	if ops := databaseForVerb(s.resident, StoreVerb, rocaOpsPluginName); ops != nil {
+		// Count migrated core rows whose payload has no live ops or corpus copy.
+		statement = fmt.Sprintf(`SELECT COUNT(*) FROM %[1]s.memories
+			UNION ALL SELECT COUNT(*) FROM %[1]s.memory_records AS records
+			WHERE records.provenance = 'core' AND NOT EXISTS (
+				SELECT 1 FROM %[1]s.custody_memberships AS memberships
+				WHERE memberships.destination_table = 'memory_records'
+				AND memberships.destination_key = CAST(records.id AS TEXT)
+				AND memberships.source_database <> 'core')`, quoteSchema(ops.Schema))
+	}
 	for _, database := range s.resident {
 		if database.Name == rocaCorpusPluginName {
 			statement += " UNION ALL SELECT COUNT(*) FROM " + quoteSchema(database.Schema) + ".memories"

@@ -54,6 +54,9 @@ func registerStoreSteps(ctx *godog.ScenarioContext, binary string) {
 	ctx.Given(`^another Roca database containing a memory unique to that database$`, m.otherDatabaseWithUniqueMemory)
 	ctx.Given(`^a selected path where no Roca database exists$`, m.missingDatabasePath)
 	ctx.Given(`^a home made by roca init that ingested an agent session mentioning "([^"]*)"$`, m.hybridHome)
+	ctx.Given(`^a Codex memory file with content "([^"]*)"$`, func(content string) error {
+		return writeFixture(filepath.Join(m.home, ".codex", "memories", "doctor.md"), content+"\n")
+	})
 	ctx.Given(`^vector search is switched on$`, func() error { return enableVectorFeature(m.home) })
 	ctx.Given(`^agent sessions in projects alpha and beta mention orchard$`, m.projectOrchardSessions)
 	ctx.Given(`^agent sessions on October 1 and October 20 mention orchard$`, m.datedOrchardSessions)
@@ -81,6 +84,9 @@ func registerStoreSteps(ctx *godog.ScenarioContext, binary string) {
 	ctx.When(`^I search that database$`, m.searchMissingDatabase)
 	ctx.When(`^two writers store different memories at the same time$`, m.twoConcurrentWriters)
 	ctx.When(`^I run '([^']*)'$`, func(command string) error { _, err := m.run(command); return err })
+	ctx.When(`^roca_ops = true is written under features in config.toml$`, func() error {
+		return m.switchFeature("roca_ops = false", "roca_ops = true")
+	})
 
 	ctx.When(`^I run the session help command verbatim$`, m.runSessionHelp)
 	ctx.Then(`^exactly one whole-session help line refers to the first exchange hit$`, m.oneSessionHelpForFirstExchange)
