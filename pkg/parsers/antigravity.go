@@ -95,12 +95,8 @@ func parseAntigravity(content []byte, meta FileMeta) (Records, error) {
 		return nil
 	})
 	finish()
-	total := float64(meta.ExchangeNumberOffset + len(session.Exchanges))
-	for i := range session.Exchanges {
-		exchange := &session.Exchanges[i]
-		for j := range exchange.Thinking {
-			exchange.Thinking[j].Position = float64(exchange.Number) / total
-		}
+	if !meta.Incremental {
+		PlaceThinking(session.Exchanges)
 	}
 	session.StartedAt, session.EndedAt, session.DurationMinutes = span(session.Exchanges)
 	return Records{Sessions: []Session{session}, Discards: discards}, nil

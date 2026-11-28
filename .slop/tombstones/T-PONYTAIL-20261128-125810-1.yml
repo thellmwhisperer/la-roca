@@ -1,0 +1,18 @@
+schema: 1
+id: T-PONYTAIL-20261128-125810-1
+status: accepted
+category: alien_code
+title: "Quité el cálculo duplicado de posiciones. Las lecturas completas usan PlaceThinking y las incrementales usan el cálculo que ya hace el escritor."
+created_at: 2026-11-28
+incident:
+  pattern: "Quité el cálculo duplicado de posiciones. Las lecturas completas usan PlaceThinking y las incrementales usan el cálculo que ya hace el escritor."
+  what_went_wrong: "A coding agent wrote it and the ponytail pass cut it before delivery."
+  root_cause: "The coding agent wrote more than the issue needed."
+  rule_established: "Cut by the ponytail pass; it does not come back."
+  evidence:
+    - family: speculative_hardening
+      example: "Quité el cálculo duplicado de posiciones. Las lecturas completas usan PlaceThinking y las incrementales usan el cálculo que ya hace el escritor.\nissue_sentence: Each non-empty `thinking` lands as a thinking block of that exchange, as `internal/ingest/zcode.go` does with `parsers.Thinking`."
+      artifact: "pkg/parsers/antigravity.go"
+match:
+  family: speculative_hardening
+  artifact: "pkg/parsers/antigravity.go"
