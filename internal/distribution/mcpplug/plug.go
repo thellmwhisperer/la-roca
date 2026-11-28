@@ -605,15 +605,6 @@ func scrubDataDir(text, dataDir string) string {
 	return strings.ReplaceAll(text, dataDir, "the data directory")
 }
 
-// Serve runs the server over stdio in the foreground until the client closes
-// the pipe. Closing this session must only disconnect its vector client;
-// the shared resident's lifecycle is documented in docs/mcp.md.
-func Serve(ctx context.Context, svc *service.Service, build Build) error {
-	return serveSession(ctx, svc, func(resident *residentVector) error {
-		return serveOver(ctx, svc, build, &mcp.StdioTransport{}, resident)
-	})
-}
-
 // ServeConnection serves one MCP session over a resident-owned connection.
 // The connection is supplied by the resident so the shim process never opens
 // the service or a database.
@@ -647,19 +638,4 @@ func consentedResident(ctx context.Context, svc *service.Service) (*residentVect
 		return nil, nil
 	}
 	return startResidentVector(ctx, svc)
-}
-
-// serveOver is Serve with the transport injected, which is what lets a test
-// drive the same code path over a pipe it owns.
-func serveOver(ctx context.Context, svc *service.Service, build Build,
-	transport mcp.Transport, resident *residentVector) error {
-	err := newServer(svc, build, resident).Run(ctx, transport)
-	// A closed pipe is how this server ends its life, not a failure: the agent
-	// that launched it went away, which is exactly the contract. The comparison
-	// is errors.Is because the transport wraps: an == check reported the normal
-	// end of life as a failure the moment the error arrived wrapped.
-	if errors.Is(err, io.EOF) || errors.Is(err, os.ErrClosed) {
-		return nil
-	}
-	return err
 }

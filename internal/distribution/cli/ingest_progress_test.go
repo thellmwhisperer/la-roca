@@ -36,10 +36,6 @@ func TestIngestRowsAreInertOffATerminal(t *testing.T) {
 	}
 }
 
-// The same contract the spinner carries: finish joins the goroutine and must
-// survive being called twice. The ingest path guards it by nilling the pointer
-// after the first call, but the guard belongs to the object, not to the one
-// caller that remembers.
 func TestIngestRowsFinishIsSafeToCallTwice(t *testing.T) {
 	var buf strings.Builder
 	rows := newIngestRows(&buf, true)

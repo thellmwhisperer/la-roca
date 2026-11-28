@@ -41,8 +41,8 @@ func TestMatchPositionTracksUnicodeCaseChanges(t *testing.T) {
 		{"AȺneedle", 2},
 		{"Kneedle", 1},
 	} {
-		if got := matchPosition(tc.text, "needle"); got != tc.want {
-			t.Errorf("matchPosition(%q) = %d, want %d", tc.text, got, tc.want)
+		if got, _ := matchSpan(tc.text, "needle"); got != tc.want {
+			t.Errorf("matchSpan(%q) = %d, want %d", tc.text, got, tc.want)
 		}
 	}
 }

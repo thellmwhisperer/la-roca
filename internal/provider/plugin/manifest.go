@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -180,11 +179,6 @@ func Federated(raw []byte) (bool, error) {
 		}
 	}
 	return false, nil
-}
-
-func (r Registration) CommandContext(ctx context.Context, arguments ...string) *exec.Cmd {
-	command := append(slices.Clone(r.Command), arguments...)
-	return exec.CommandContext(ctx, r.Binary, command...)
 }
 
 func requireJSONEnd(decoder *json.Decoder) error {

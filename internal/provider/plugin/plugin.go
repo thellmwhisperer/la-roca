@@ -18,7 +18,6 @@ import (
 	"time"
 	"unicode"
 
-	"github.com/thellmwhisperer/la-roca/internal/provider/query"
 	"github.com/thellmwhisperer/la-roca/internal/provider/query/sqlgate"
 	"gopkg.in/yaml.v3"
 	_ "modernc.org/sqlite"
@@ -78,7 +77,6 @@ type Descriptor struct {
 	VectorTables []VectorTable `json:"vector_tables,omitempty"`
 	Manifest     *Manifest     `json:"-"`
 	SourceLabel  string        `json:"-"`
-	relevance    int
 }
 
 type Table struct {
@@ -468,26 +466,6 @@ func soleDatabase(directory string) (string, error) {
 	return databases[0], nil
 }
 
-// Relevant ranks every candidate whose semantic layer speaks to the question.
-// It does not truncate: the SQLite attachment cap has one owner, and it is the
-// caller that attaches.
-func Relevant(question string, candidates []Descriptor) []Descriptor {
-	ranked := make([]Descriptor, 0, len(candidates))
-	for _, candidate := range candidates {
-		candidate.relevance = relevance(question, candidate)
-		if candidate.relevance > 0 {
-			ranked = append(ranked, candidate)
-		}
-	}
-	slices.SortStableFunc(ranked, func(a, b Descriptor) int {
-		if a.relevance != b.relevance {
-			return b.relevance - a.relevance
-		}
-		return strings.Compare(a.Name, b.Name)
-	})
-	return ranked
-}
-
 func Referenced(statement string, candidates []Descriptor) []Descriptor {
 	type hit struct {
 		descriptor Descriptor
@@ -509,63 +487,7 @@ func Referenced(statement string, candidates []Descriptor) []Descriptor {
 	return referenced
 }
 
-func relevance(question string, candidate Descriptor) int {
-	normalized := query.Normalize(question)
-	wanted := tokenSet(normalized)
-	if len(wanted) == 0 {
-		return 0
-	}
-	texts := []string{candidate.Name, candidate.Semantic.Description}
-	for _, table := range candidate.Semantic.Tables {
-		texts = append(texts, table.Name, table.Description)
-	}
-	score := 0
-	for _, declared := range candidate.Semantic.Questions {
-		phrase := query.Normalize(declared)
-		if phrase != "" && (normalized == phrase || strings.Contains(normalized, phrase)) {
-			score += 1000
-		}
-	}
-	for _, table := range candidate.Semantic.Tables {
-		for _, declared := range table.Questions {
-			phrase := query.Normalize(declared)
-			if phrase != "" && (normalized == phrase || strings.Contains(normalized, phrase)) {
-				score += 1000
-			}
-		}
-	}
-	seen := map[string]bool{}
-	for token := range tokenSet(strings.Join(texts, " ")) {
-		if wanted[token] && !seen[token] {
-			score += 10
-			seen[token] = true
-		}
-	}
-	if wanted[query.Normalize(candidate.Name)] {
-		score += 30
-	}
-	return score
-}
-
-func tokenSet(text string) map[string]bool {
-	tokens := map[string]bool{}
-	for _, token := range strings.Fields(query.Normalize(text)) {
-		if len([]rune(token)) >= 3 {
-			tokens[token] = true
-		}
-	}
-	return tokens
-}
-
 func Validate(ctx context.Context, descriptor Descriptor) (Database, error) {
-	return validate(ctx, descriptor)
-}
-
-func ValidatePhysicalReadOnly(ctx context.Context, descriptor Descriptor) (Database, error) {
-	return Validate(ctx, descriptor)
-}
-
-func validate(ctx context.Context, descriptor Descriptor) (Database, error) {
 	db, err := sql.Open("sqlite", databaseURI(descriptor.Database))
 	if err != nil {
 		return Database{}, fmt.Errorf("open plugin %s read-only: %w", descriptor.Name, err)
