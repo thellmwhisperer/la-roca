@@ -25,7 +25,17 @@ func registerIngestParsingSteps(ctx *godog.ScenarioContext, w *ingestAcceptanceW
 	ctx.Given(`^a ZCode desktop session is ready to ingest$`, w.seedZCodeSession)
 	ctx.Given(`^an Antigravity transcript in "([^"]*)" is ready to ingest$`, w.seedAntigravityTranscript)
 	ctx.When(`^a second Antigravity turn is appended with "([^"]*)" and I run ingest again$`, w.appendAntigravityTurn)
+	ctx.Given(`^the Antigravity root keeps the conversation's "([^"]*)"$`, w.seedAntigravityMetadata)
 	ctx.Then(`^the dry-run detects Antigravity and reports one transcript$`, w.expectAntigravityDryRun)
+	ctx.Then(`^the Antigravity session is titled "(.*)" in project "([^"]*)"$`, func(title, project string) error {
+		got, err := w.queryInt(`SELECT COUNT(*) FROM sessions
+			WHERE session_id = 'antigravity:synthetic-antigravity-session'
+			AND title = ? AND COALESCE(project, '') = ?`, title, project)
+		if err == nil && got != 1 {
+			err = fmt.Errorf("Antigravity session is not titled %q in project %q", title, project)
+		}
+		return err
+	})
 	ctx.Then(`^the Antigravity exchange has its visible text, tools, thinking and provenance$`, w.expectAntigravityExchange)
 	ctx.Then(`^the second Antigravity exchange has the appended text$`, func() error {
 		return expectQueryCount(w, `SELECT COUNT(*) FROM exchanges
@@ -219,6 +229,42 @@ func (w *ingestAcceptanceWorld) seedAntigravityTranscript(root string) error {
 	w.fixturePath = filepath.Join(w.home, ".gemini", root, "brain",
 		"synthetic-antigravity-session", ".system_generated", "logs", name)
 	return writeFixture(w.fixturePath, string(transcript))
+}
+
+func (w *ingestAcceptanceWorld) seedAntigravityMetadata(metadata string) error {
+	root := filepath.Dir(filepath.Dir(filepath.Dir(filepath.Dir(filepath.Dir(w.fixturePath)))))
+	db, err := openFixtureDB(filepath.Join(root, "conversation_summaries.db"))
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	statements := []struct {
+		query string
+		args  []any
+	}{
+		{`CREATE TABLE conversation_summaries (conversation_id text PRIMARY KEY,
+		   title text NOT NULL DEFAULT "", preview text NOT NULL DEFAULT "",
+		   workspace_uris text NOT NULL, last_modified_time integer)`, nil},
+		{`INSERT INTO conversation_summaries VALUES ('another-conversation', 'Another title',
+		   'Another preview', '["file:///elsewhere/another-project"]', 1)`, nil},
+	}
+	switch metadata {
+	case "summary":
+		statements = append(statements, struct {
+			query string
+			args  []any
+		}{`INSERT INTO conversation_summaries VALUES ('synthetic-antigravity-session', '',
+		   'Chart the invented moon.', ?, 2)`,
+			[]any{`["file://` + filepath.ToSlash(filepath.Join(w.home, "workspace", "moon-atlas")) + `"]`}})
+	case "annotation":
+		if err := writeFixture(filepath.Join(root, "annotations", "synthetic-antigravity-session.pbtxt"),
+			`title:"Invented \"Moon\" Chart" last_user_view_time:{seconds:1795400967 nanos:337000000}`+"\n"); err != nil {
+			return err
+		}
+	default:
+		return fmt.Errorf("unknown Antigravity metadata %q", metadata)
+	}
+	return execFixtureSQL(db, statements)
 }
 
 func (w *ingestAcceptanceWorld) appendAntigravityTurn(boundary string) error {
