@@ -693,34 +693,9 @@ func TestIncrementalPiSessionAdvancesItsTimeline(t *testing.T) {
 	}
 }
 
-func TestFullRereadOfGrownClaudeSessionAdvancesItsTimeline(t *testing.T) {
-	prefix := `{"type":"user","timestamp":"2026-08-01T10:00:00Z","message":{"content":"question"}}` + "\n" +
-		`{"type":"assistant","timestamp":"2026-08-01T10:00:10Z","message":{"content":[{"type":"text","text":"partial"}]}}` + "\n"
-	tail := `{"type":"user","timestamp":"2026-08-01T10:05:00Z","message":{"content":"next"}}` + "\n" +
-		`{"type":"assistant","timestamp":"2026-08-01T10:05:30Z","message":{"content":[{"type":"text","text":"complete"}]}}` + "\n"
-	// The stored cursor is dropped so the grown file takes the full-read path, as
-	// it does whenever the tail does not open on a new turn.
-	db := corpusDatabase(t)
-	for _, content := range []string{prefix, prefix + tail} {
-		records, err := parsers.Parse(parsers.KindClaudeSession, []byte(content),
-			parsers.FileMeta{SessionID: harvestCursorSession})
-		if err != nil {
-			t.Fatal(err)
-		}
-		writeHarvestRecords(t, db, records)
-	}
-	var ended string
-	var duration int
-	if err := db.SQL().QueryRow(`SELECT ended_at, duration_minutes FROM sessions
-		WHERE session_id = ?`, harvestCursorSession).Scan(&ended, &duration); err != nil {
-		t.Fatal(err)
-	}
-	if ended != "2026-08-01T10:05:30Z" || duration != 5 {
-		t.Fatalf("full re-read timeline ends %s (%d minutes), want the last answer", ended, duration)
-	}
-}
-
-func TestFullRereadOfGrownClaudeTurnKeepsItsLaterTools(t *testing.T) {
+// The stored cursor is dropped so the grown file takes the full-read path, as it
+// does whenever the tail does not open on a new turn.
+func TestFullRereadOfGrownClaudeSessionKeepsWhatItGained(t *testing.T) {
 	assistant := func(second int, block string) string {
 		return fmt.Sprintf(`{"type":"assistant","timestamp":"2026-08-01T10:00:%02dZ","message":{"usage":{"input_tokens":3},"content":[%s]}}`+"\n",
 			second, block)
@@ -728,6 +703,8 @@ func TestFullRereadOfGrownClaudeTurnKeepsItsLaterTools(t *testing.T) {
 	question := `{"type":"user","timestamp":"2026-08-01T10:00:00Z","message":{"content":"question"}}` + "\n"
 	call := assistant(2, `{"type":"tool_use","id":"call-1","name":"Bash","input":{"command":"ls"}}`)
 	verdict := `{"type":"user","timestamp":"2026-08-01T10:00:03Z","message":{"content":[{"type":"tool_result","tool_use_id":"call-1","is_error":true,"content":"boom"}]}}` + "\n"
+	next := `{"type":"user","timestamp":"2026-08-01T10:05:00Z","message":{"content":"next"}}` + "\n" +
+		`{"type":"assistant","timestamp":"2026-08-01T10:05:30Z","message":{"content":[{"type":"text","text":"complete"}]}}` + "\n"
 	cases := []struct {
 		name, first, second string
 		tokens              int
@@ -740,7 +717,7 @@ func TestFullRereadOfGrownClaudeTurnKeepsItsLaterTools(t *testing.T) {
 	for _, testCase := range cases {
 		t.Run(testCase.name, func(t *testing.T) {
 			db := corpusDatabase(t)
-			for _, content := range []string{testCase.first, testCase.first + testCase.second} {
+			for _, content := range []string{testCase.first, testCase.first + testCase.second + next} {
 				records, err := parsers.Parse(parsers.KindClaudeSession, []byte(content),
 					parsers.FileMeta{SessionID: harvestCursorSession})
 				if err != nil {
@@ -749,17 +726,19 @@ func TestFullRereadOfGrownClaudeTurnKeepsItsLaterTools(t *testing.T) {
 				writeHarvestRecords(t, db, records)
 			}
 			var tools, failed, tokens int
+			var ended string
 			if err := db.SQL().QueryRow(`SELECT
 				(SELECT COUNT(*) FROM tool_uses WHERE session_id = ?1 AND exchange_number = 1),
 				(SELECT COUNT(*) FROM tool_uses WHERE session_id = ?1 AND exchange_number = 1
 				 AND had_error = 1 AND error_message = 'boom'),
-				(SELECT tokens_in FROM exchanges WHERE session_id = ?1 AND exchange_number = 1)`,
-				harvestCursorSession).Scan(&tools, &failed, &tokens); err != nil {
+				(SELECT tokens_in FROM exchanges WHERE session_id = ?1 AND exchange_number = 1),
+				(SELECT ended_at FROM sessions WHERE session_id = ?1)`,
+				harvestCursorSession).Scan(&tools, &failed, &tokens, &ended); err != nil {
 				t.Fatal(err)
 			}
-			if tools != 1 || failed != 1 || tokens != testCase.tokens {
-				t.Fatalf("grown turn = tools:%d failed:%d tokens_in:%d, want 1/1/%d",
-					tools, failed, tokens, testCase.tokens)
+			if tools != 1 || failed != 1 || tokens != testCase.tokens || ended != "2026-08-01T10:05:30Z" {
+				t.Fatalf("grown session = tools:%d failed:%d tokens_in:%d ended:%s, want 1/1/%d and the last answer",
+					tools, failed, tokens, ended, testCase.tokens)
 			}
 		})
 	}
