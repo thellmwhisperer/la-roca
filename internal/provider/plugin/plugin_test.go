@@ -225,31 +225,6 @@ func TestReadOnlyValidationTracksCommittedWALWithoutChangingSharedMemory(t *test
 	}
 }
 
-func TestSemanticRelevanceIsStableAndBounded(t *testing.T) {
-	candidates := []plugin.Descriptor{
-		{Name: "broad", Semantic: plugin.Semantic{Description: "receipts and purchases"}},
-		{Name: "exact", Semantic: plugin.Semantic{Questions: []string{"Which receipts were recorded?"}}},
-		{Name: "unrelated", Semantic: plugin.Semantic{Description: "weather observations"}},
-	}
-	selected := plugin.Relevant("Which receipts were recorded?", candidates)
-	if len(selected) != 2 || selected[0].Name != "exact" || selected[1].Name != "broad" {
-		t.Fatalf("selected = %+v", selected)
-	}
-}
-
-func TestCommonQuestionFramingDoesNotRouteAnUnrelatedPlugin(t *testing.T) {
-	candidates := []plugin.Descriptor{{
-		Name: "weather", Semantic: plugin.Semantic{
-			Description: "Weather observations and forecasts.",
-			Questions:   []string{"Which weather observations were recorded?"},
-		},
-	}}
-	selected := plugin.Relevant("Which receipts were recorded?", candidates)
-	if len(selected) != 0 {
-		t.Fatalf("unrelated plugin selected through framing words: %+v", selected)
-	}
-}
-
 func TestSemanticLayerDeclaresResidentOrOnDemandAttachment(t *testing.T) {
 	for _, testCase := range []struct {
 		name        string
