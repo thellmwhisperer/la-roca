@@ -3,7 +3,7 @@
   "destination": "corpus",
   "source": "transcript_full.jsonl",
   "meta": {
-    "Path": "/synthetic/home/.gemini/antigravity-cli/brain/synthetic-antigravity-session/.system_generated/logs/transcript_full.jsonl",
+    "Path": "/synthetic/agent-home/.gemini/antigravity-cli/brain/synthetic-antigravity-session/.system_generated/logs/transcript_full.jsonl",
     "FileName": "transcript_full.jsonl",
     "SourceAgent": "antigravity"
   },
