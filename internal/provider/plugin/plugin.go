@@ -488,14 +488,6 @@ func Referenced(statement string, candidates []Descriptor) []Descriptor {
 }
 
 func Validate(ctx context.Context, descriptor Descriptor) (Database, error) {
-	return validate(ctx, descriptor)
-}
-
-func ValidatePhysicalReadOnly(ctx context.Context, descriptor Descriptor) (Database, error) {
-	return Validate(ctx, descriptor)
-}
-
-func validate(ctx context.Context, descriptor Descriptor) (Database, error) {
 	db, err := sql.Open("sqlite", databaseURI(descriptor.Database))
 	if err != nil {
 		return Database{}, fmt.Errorf("open plugin %s read-only: %w", descriptor.Name, err)

@@ -186,7 +186,7 @@ func TestReadOnlyValidationTracksCommittedWALWithoutChangingSharedMemory(t *test
 	if _, err := writer.Exec(`INSERT INTO rows VALUES (2, 'second')`); err != nil {
 		t.Fatal(err)
 	}
-	database, err := plugin.ValidatePhysicalReadOnly(t.Context(), plugin.Descriptor{
+	database, err := plugin.Validate(t.Context(), plugin.Descriptor{
 		Name: "live", Database: path, Schema: "live",
 		Semantic: plugin.Semantic{Tables: []plugin.SemanticTable{{
 			Name: "rows", Columns: []string{"id", "value"},

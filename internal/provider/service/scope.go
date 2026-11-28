@@ -106,7 +106,7 @@ func (s *Service) InventoryRoute(ctx context.Context) PluginRoute {
 	candidates, warnings := plugin.Discover(s.opts.PluginDir)
 	route.Warnings = append(route.Warnings, warnings...)
 	limit := max(0, plugin.MaxAttached-len(route.Databases)-s.layerRegistryAttachmentCost())
-	extra := validatePluginRouteLimit(ctx, s.onDemand(candidates), nil, limit, s.opts.ReadOnly)
+	extra := validatePluginRouteLimit(ctx, s.onDemand(candidates), nil, limit)
 	route.Databases = append(route.Databases, extra.Databases...)
 	route.Omitted = append(route.Omitted, extra.Omitted...)
 	route.Warnings = append(route.Warnings, extra.Warnings...)
