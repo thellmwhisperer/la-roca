@@ -49,7 +49,9 @@ exchanges. It does not rewrite rows that already landed. The session ends up
 as if it had been read once in full: its end time and duration advance, and a
 turn first read in flight gains the calls, verdicts and token counts written
 after that reading. A Claude tail that opens with a tool result is read with
-the call it answers, from the full transcript. A genuine rewrite of
+the call it answers, from the full transcript. So is a Claude or Cowork tail
+carrying a tool error whose call landed in an earlier reading, even after the
+next user message. A genuine rewrite of
 an existing exchange records one digest-only lineage row, never a second copy
 of the text. `roca compact` rewrites an older corpus database onto that one-row
 law, empties archive bookkeeping that duplicated current rows, and VACUUMs.
