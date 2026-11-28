@@ -989,7 +989,7 @@ func appendableSessionKind(kind parsers.Kind) bool {
 	switch kind {
 	case parsers.KindClaudeSession, parsers.KindCoworkAudit, parsers.KindCodexSession,
 		parsers.KindCodexHistory, parsers.KindSubagent, parsers.KindPiSession,
-		parsers.KindQwenCode, parsers.KindGrokSession:
+		parsers.KindQwenCode, parsers.KindGrokSession, parsers.KindAntigravitySession:
 		return true
 	default:
 		return false
@@ -1012,6 +1012,8 @@ func prepareCursorTail(kind parsers.Kind, prefix, tail []byte) ([]byte, bool) {
 		return tail, qwenTailStartsTurn(tail)
 	case parsers.KindGrokSession:
 		return tail, grokTailStartsTurn(tail)
+	case parsers.KindAntigravitySession:
+		return tail, parsers.AntigravityStartsTurn(tail)
 	default:
 		return nil, false
 	}
