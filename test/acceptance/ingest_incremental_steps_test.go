@@ -79,15 +79,12 @@ func registerIngestIncrementalSteps(ctx *godog.ScenarioContext, w *ingestAccepta
 		}
 		return w.runIngest(false)
 	})
-	ctx.Given(`^a running Claude session has already been ingested$`, func() error {
-		if err := w.seedGrowingClaudeTranscript(false, growingClaudePrefix); err != nil {
-			return err
+	ctx.Given(`^a running (Claude|Cowork) session( with a tool call)? has already been ingested$`, func(source, call string) error {
+		prefix := growingClaudePrefix
+		if call != "" {
+			prefix += growingClaudeFollowup + growingClaudeCall
 		}
-		return w.runIngest(false)
-	})
-	ctx.Given(`^a running (Claude|Cowork) session with a tool call has already been ingested$`, func(source string) error {
-		if err := w.seedGrowingClaudeTranscript(source == "Cowork",
-			growingClaudePrefix+growingClaudeFollowup+growingClaudeCall); err != nil {
+		if err := w.seedGrowingClaudeTranscript(source == "Cowork", prefix); err != nil {
 			return err
 		}
 		return w.runIngest(false)

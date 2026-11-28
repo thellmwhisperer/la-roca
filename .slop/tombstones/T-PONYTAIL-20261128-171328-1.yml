@@ -1,0 +1,18 @@
+schema: 1
+id: T-PONYTAIL-20261128-171328-1
+status: accepted
+category: alien_code
+title: "Sustituí los dos pasos de preparación por uno que añade la llamada cuando el escenario la pide."
+created_at: 2026-11-28
+incident:
+  pattern: "Sustituí los dos pasos de preparación por uno que añade la llamada cuando el escenario la pide."
+  what_went_wrong: "A coding agent wrote it and the ponytail pass cut it before delivery."
+  root_cause: "The coding agent wrote more than the issue needed."
+  rule_established: "Cut by the ponytail pass; it does not come back."
+  evidence:
+    - family: speculative_feature
+      example: "Sustituí los dos pasos de preparación por uno que añade la llamada cuando el escenario la pide.\nissue_sentence: An acceptance scenario in `features/ingest/incremental.feature` writes a Claude transcript with a call, runs `roca ingest`, appends a user message and then the call's error result, runs `roca ingest`, and the call has `had_error = 1` with its message, like a fresh home that ingests the final file once."
+      artifact: "test/acceptance/ingest_incremental_steps_test.go"
+match:
+  family: speculative_feature
+  artifact: "test/acceptance/ingest_incremental_steps_test.go"
