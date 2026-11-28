@@ -1011,10 +1011,10 @@ func collapseSessionsCommand(env *cliEnv) *cobra.Command {
 	var apply bool
 	cmd := &cobra.Command{
 		Use:   "sessions [database]",
-		Short: "Collapse historical sibling sessions with identical exchanges",
+		Short: "Collapse historical sibling sessions to the most complete copy",
 		Long: "Print a plan per sibling group without changing the corpus. " +
-			"Use --apply to remove empty shells and identical copies. " +
-			"Groups with different non-empty copies stay untouched and are listed as different.",
+			"Use --apply to keep the copy with the most exchanges, then the most text, then the lowest session ID. " +
+			"Groups with different non-empty copies are listed as different.",
 		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if apply && (env.forceReadOnly || config.ReadOnly(os.Getenv(config.EnvReadOnly))) {
