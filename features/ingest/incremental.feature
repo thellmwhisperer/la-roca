@@ -11,6 +11,11 @@ Feature: Cheap to repeat
     When I run ingest again
     Then the file is skipped by fingerprint without an error
 
+  Scenario: Ingest repairs a partial end time recorded by the old Claude reader
+    Given an unchanged Claude transcript with a partial end time stored by the old reader
+    When I run ingest again
+    Then the stored Claude session ends at its last answer
+
   Scenario: Running ingest twice in a row changes nothing
     Given a Claude session is ready to ingest
     When I run ingest twice in a row
