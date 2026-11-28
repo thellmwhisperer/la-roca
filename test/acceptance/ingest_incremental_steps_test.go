@@ -24,14 +24,8 @@ func registerIngestIncrementalSteps(ctx *godog.ScenarioContext, w *ingestAccepta
 		if w.last.code != 0 {
 			return fmt.Errorf("ingest exited %d: %s%s", w.last.code, w.last.stdout, w.last.stderr)
 		}
-		snapshot, err := w.growingClaudeSnapshot()
-		if err != nil {
-			return err
-		}
-		if snapshot.endedAt != "2026-08-01T10:05:30Z" {
-			return fmt.Errorf("stored ended_at = %q, want 2026-08-01T10:05:30Z", snapshot.endedAt)
-		}
-		return nil
+		return expectQueryCount(w, `SELECT COUNT(*) FROM sessions WHERE session_id = '`+claudeAcceptanceSession+
+			`' AND ended_at = '2026-08-01T10:05:30Z'`, 1)
 	})
 	ctx.Given(`^the unchanged session file can no longer be opened$`, func() error {
 		return os.Chmod(w.fixturePath, 0)
@@ -364,7 +358,7 @@ func (w *ingestAcceptanceWorld) seedOldClaudeEndTime() error {
 		WHERE path = ?2`, oldVersion, w.fixturePath); err != nil {
 		return err
 	}
-	if _, err := db.Exec(`UPDATE sessions SET ended_at = ?, duration_minutes = 0 WHERE session_id = ?`,
+	if _, err := db.Exec(`UPDATE sessions SET ended_at = ? WHERE session_id = ?`,
 		partialEnd, claudeAcceptanceSession); err != nil {
 		return err
 	}
