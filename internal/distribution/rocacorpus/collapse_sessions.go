@@ -44,32 +44,29 @@ func CollapseSessions(ctx context.Context, path string, apply bool) (SessionColl
 		// cannot change a copy between comparison and deletion without failing the write.
 		_, err = tx.ExecContext(ctx, `CREATE TEMP TABLE sibling_plan AS
 		WITH siblings AS (
-		  SELECT substr(session_id, 1, 35) AS stem, started_at, title,
-		    COALESCE(MIN(CASE WHEN EXISTS (SELECT 1 FROM exchanges e WHERE e.session_id = s.session_id)
-		        THEN session_id END), MIN(session_id)) AS keep_id
-		  FROM sessions s WHERE length(session_id) = 36
+		  SELECT substr(session_id, 1, 35) AS stem, started_at, title
+		  FROM sessions WHERE length(session_id) = 36
 		  GROUP BY stem, started_at, title HAVING COUNT(*) > 1
-		), copies AS (
-		  SELECT g.*, s.session_id,
-		    (SELECT COUNT(*) FROM exchanges e WHERE e.session_id = s.session_id) AS turns,
-		    EXISTS (
-		      SELECT exchange_number, human_text, agent_text, COUNT(*) FROM exchanges
-		      WHERE session_id = s.session_id GROUP BY exchange_number, human_text, agent_text
-		      EXCEPT
-		      SELECT exchange_number, human_text, agent_text, COUNT(*) FROM exchanges
-		      WHERE session_id = g.keep_id GROUP BY exchange_number, human_text, agent_text
-		    ) OR EXISTS (
-		      SELECT exchange_number, human_text, agent_text, COUNT(*) FROM exchanges
-		      WHERE session_id = g.keep_id GROUP BY exchange_number, human_text, agent_text
-		      EXCEPT
-		      SELECT exchange_number, human_text, agent_text, COUNT(*) FROM exchanges
-		      WHERE session_id = s.session_id GROUP BY exchange_number, human_text, agent_text
-		    ) AS different
+		), scored AS (
+		  SELECT g.*, s.session_id, COUNT(e.id) AS turns,
+		    SUM(COALESCE(length(e.human_text), 0) + COALESCE(length(e.agent_text), 0)) AS characters
 		  FROM siblings g JOIN sessions s ON length(s.session_id) = 36
 		    AND substr(s.session_id, 1, 35) = g.stem
 		    AND s.started_at IS g.started_at AND s.title IS g.title
+		  LEFT JOIN exchanges e ON e.session_id = s.session_id
+		  GROUP BY s.session_id
+		), copies AS (
+		  SELECT stem, started_at, title, session_id, turns, FIRST_VALUE(session_id) OVER (
+		    PARTITION BY stem, started_at, title ORDER BY turns DESC, characters DESC, session_id
+		  ) AS keep_id
+		  FROM scored
 		)
-		SELECT *, MAX(CASE WHEN turns > 0 THEN different ELSE 0 END)
+		SELECT *, MAX(CASE WHEN turns > 0 AND session_id <> keep_id THEN EXISTS (
+		  SELECT 1 FROM exchanges e WHERE e.session_id IN (copies.session_id, copies.keep_id)
+		  GROUP BY exchange_number, human_text, agent_text
+		  HAVING COUNT(*) FILTER (WHERE e.session_id = copies.session_id)
+		    <> COUNT(*) FILTER (WHERE e.session_id = copies.keep_id)
+		) ELSE 0 END)
 		  OVER (PARTITION BY stem, started_at, title) AS differs
 		FROM copies`)
 	}
@@ -78,8 +75,8 @@ func CollapseSessions(ctx context.Context, path string, apply bool) (SessionColl
 		  FROM (SELECT json_object('stem', stem, 'started_at', started_at, 'title', title,
 		    'session_ids', json_group_array(session_id), 'keep', keep_id,
 		    'status', CASE WHEN differs THEN 'different' ELSE 'collapse' END,
-		    'remove', json_group_array(session_id) FILTER (WHERE NOT differs AND keep_id IS NOT NULL AND session_id <> keep_id),
-		    'exchanges_to_remove', SUM(CASE WHEN NOT differs AND session_id <> keep_id THEN turns ELSE 0 END)) AS group_report
+		    'remove', json_group_array(session_id) FILTER (WHERE session_id <> keep_id),
+		    'exchanges_to_remove', SUM(CASE WHEN session_id <> keep_id THEN turns ELSE 0 END)) AS group_report
 		  FROM (SELECT * FROM sibling_plan ORDER BY session_id)
 		  GROUP BY stem, started_at, title ORDER BY stem, started_at, title)`,
 			apply).Scan(&report)
@@ -99,24 +96,24 @@ func CollapseSessions(ctx context.Context, path string, apply bool) (SessionColl
 func collapseSessionData(ctx context.Context, tx *sql.Tx) (err error) {
 	_, err = tx.ExecContext(ctx, `CREATE TEMP TABLE session_collapse_map AS
 		SELECT session_id AS old_id, keep_id AS new_id FROM sibling_plan
-		WHERE NOT differs AND keep_id IS NOT NULL AND session_id <> keep_id;
+		WHERE session_id <> keep_id;
 		CREATE TEMP TABLE exchange_collapse_map AS
 		WITH copies AS (
 		  SELECT e.id, e.session_id, p.keep_id, e.exchange_number, e.human_text, e.agent_text,
-		    ROW_NUMBER() OVER (PARTITION BY e.session_id, e.exchange_number, e.human_text, e.agent_text ORDER BY e.id) AS n
+		    ROW_NUMBER() OVER (PARTITION BY e.session_id, e.exchange_number, e.human_text, e.agent_text ORDER BY e.id) AS n,
+		    COUNT(*) OVER (PARTITION BY e.session_id, e.exchange_number) AS at_turn
 		  FROM exchanges e JOIN sibling_plan p ON p.session_id = e.session_id
-		  WHERE NOT p.differs AND p.keep_id IS NOT NULL
 		)
-		SELECT removed.id AS old_id, kept.id AS new_id FROM copies removed JOIN copies kept
+		SELECT removed.id AS old_id, kept.id AS new_id FROM copies removed LEFT JOIN copies kept
 		  ON kept.session_id = removed.keep_id AND kept.exchange_number IS removed.exchange_number
-		  AND kept.human_text IS removed.human_text AND kept.agent_text IS removed.agent_text AND kept.n = removed.n
+		  AND ((kept.human_text IS removed.human_text AND kept.agent_text IS removed.agent_text AND kept.n = removed.n)
+		    OR (removed.exchange_number IS NOT NULL AND removed.at_turn = 1 AND kept.at_turn = 1))
 		WHERE removed.session_id <> removed.keep_id;
 		CREATE TEMP TABLE thinking_collapse_map AS
 		SELECT removed.id AS old_id, kept.id AS new_id FROM thinking_blocks removed
-		JOIN sibling_plan p ON p.session_id = removed.session_id
-		JOIN thinking_blocks kept ON kept.session_id = p.keep_id
-		  AND kept.exchange_number IS removed.exchange_number AND kept.full_text IS removed.full_text
-		WHERE NOT p.differs AND p.keep_id IS NOT NULL AND removed.session_id <> p.keep_id`)
+		JOIN session_collapse_map p ON p.old_id = removed.session_id
+		LEFT JOIN thinking_blocks kept ON kept.session_id = p.new_id
+		  AND kept.exchange_number IS removed.exchange_number AND kept.full_text IS removed.full_text`)
 	for _, remap := range []struct{ table, mapping string }{
 		{"session_id_remaps", "session_collapse_map"},
 		{"exchange_id_remaps", "exchange_collapse_map"},
@@ -128,7 +125,9 @@ func collapseSessionData(ctx context.Context, tx *sql.Tx) (err error) {
 			if err == nil && present {
 				_, err = tx.ExecContext(ctx, `UPDATE `+remap.table+` SET canonical_id =
 				(SELECT new_id FROM `+remap.mapping+` WHERE old_id = canonical_id)
-				WHERE canonical_id IN (SELECT old_id FROM `+remap.mapping+`)`)
+				WHERE canonical_id IN (SELECT old_id FROM `+remap.mapping+` WHERE new_id IS NOT NULL);
+				DELETE FROM `+remap.table+`
+				WHERE canonical_id IN (SELECT old_id FROM `+remap.mapping+` WHERE new_id IS NULL)`)
 			}
 		}
 	}
@@ -177,5 +176,4 @@ func collapseSessionData(ctx context.Context, tx *sql.Tx) (err error) {
 	return err
 }
 
-const removableSiblings = `SELECT session_id FROM sibling_plan
-	WHERE NOT differs AND keep_id IS NOT NULL AND session_id <> keep_id`
+const removableSiblings = `SELECT old_id FROM session_collapse_map`
