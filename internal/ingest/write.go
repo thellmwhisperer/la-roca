@@ -330,7 +330,7 @@ func (w *writer) sessionWithPolicy(ctx context.Context, session parsers.Session,
 		}
 		if !identityKnown {
 			if session.SourceAgent != "antigravity" {
-				matched, outcome = matcher.match(number, exchange, session.HistoryFallback)
+				matched, outcome = matcher.match(number, exchange, session.HistoryFallback, session.Incremental)
 			} else if stored, exists := matcher.byNumber[number]; exists {
 				// A transcript's turn ordinal distinguishes repeated visible text.
 				matched, outcome = stored, exchangeMatched
@@ -783,7 +783,7 @@ func (m *exchangeMatcher) addStored(stored storedExchange) {
 }
 
 func (m *exchangeMatcher) match(number int, exchange parsers.Exchange,
-	historyFallback bool) (storedExchange, exchangeMatch) {
+	historyFallback, incremental bool) (storedExchange, exchangeMatch) {
 	identity := incomingIdentity(number, exchange)
 	timestampsPresent := false
 	timestampsAmbiguous := false
@@ -815,7 +815,9 @@ func (m *exchangeMatcher) match(number int, exchange parsers.Exchange,
 		}
 		timestampsAmbiguous = len(candidates) > 1
 	}
-	if key, ok := contentAnchor(exchange.HumanText, exchange.AgentText); ok {
+	// A cursor tail omits the earlier turns that would have claimed their rows
+	// during a full read. Matching their text alone can swallow a new turn.
+	if key, ok := contentAnchor(exchange.HumanText, exchange.AgentText); ok && !incremental {
 		stored := compatibleCandidates(m.byContent[key], exchange)
 		candidates, sameClaim, _ := m.unclaimed(stored, identity)
 		if sameClaim {

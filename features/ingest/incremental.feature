@@ -28,6 +28,11 @@ Feature: Cheap to repeat
     Then exactly one exchange is added
     And no session, thinking block, tool call or memory is added
 
+  Scenario: Repeating a question in Codex history adds a second exchange
+    Given a Codex history file with one question has already been ingested
+    When the same question is appended and I run ingest again
+    Then both questions are stored as in a fresh ingest
+
   Scenario: Re-ingesting a running Claude session matches ingesting it once after it ends
     Given a running Claude session has already been ingested
     When I append a turn with user text blocks and run ingest again
