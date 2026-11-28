@@ -507,20 +507,25 @@ structured output. `--apply` performs the repair in one transaction and refuses
 read-only mode. Without a
 path it selects the installed corpus next to the selected `--db-path`.
 
-The repair keeps the lowest non-empty session ID when every non-empty copy
-has identical human and agent text at each turn number, including duplicate
-turn counts. It removes the other sessions and their exchanges, thinking
-blocks and tool uses. In the same transaction, existing session, exchange and
-thinking-block remaps that point to removed rows are redirected to the kept
-rows. Memory references move to the surviving session; if that would make a
-memory an exact duplicate of one already there, the existing memory stays and
-the duplicate is removed. Existing remaps to that duplicate memory point to
-the kept memory.
-Empty shells are removed when another copy survives. An all-empty group keeps
-its lowest session ID and removes the other shells. A group with different
-non-empty copies is listed as `different` and stays entirely unchanged,
-including its empty shells. Each plan lists the IDs to remove and their
-exchange count.
+The repair keeps the most complete copy of each group: the one with the most
+exchanges, then the most characters of human and agent text, then the lowest
+session ID. It removes the other sessions and their exchanges, thinking blocks
+and tool uses. This holds for every group, including empty shells and groups
+whose non-empty copies differ; an all-empty group keeps its lowest session ID.
+The plan marks a group whose non-empty copies have different human or agent
+text at some turn number, or different duplicate turn counts, as `different`;
+`--apply` collapses it like the others, so the shorter copies are deleted.
+Each plan lists the kept ID, the IDs to remove and their exchange count.
+In the same transaction, existing session, exchange and thinking-block remaps
+that point to removed rows are redirected to the kept rows. A removed exchange
+matches the kept exchange with the same turn number and text, or the kept
+exchange at its turn number when each copy has only one exchange there, even
+if their text differs. A removed thinking block matches the kept block with the
+same turn number and text. A remap whose removed exchange or thinking block has
+no counterpart in the kept copy is deleted. Memory references move to the
+surviving session; if that would make a memory an exact duplicate of one
+already there, the existing memory stays and the duplicate is removed. Existing
+remaps to that duplicate memory point to the kept memory.
 The archive and vector index are outside this repair; a later vector delta
 pass refreshes the index.
 
