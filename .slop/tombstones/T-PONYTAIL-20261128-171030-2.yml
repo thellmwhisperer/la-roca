@@ -1,0 +1,18 @@
+schema: 1
+id: T-PONYTAIL-20261128-171030-2
+status: accepted
+category: alien_code
+title: "Quité el reinicio de `duration_minutes` al preparar la sesión antigua. La preparación sigue guardando y comprobando el `ended_at` parcial."
+created_at: 2026-11-28
+incident:
+  pattern: "Quité el reinicio de `duration_minutes` al preparar la sesión antigua. La preparación sigue guardando y comprobando el `ended_at` parcial."
+  what_went_wrong: "A coding agent wrote it and the ponytail pass cut it before delivery."
+  root_cause: "The coding agent wrote more than the issue needed."
+  rule_established: "Cut by the ponytail pass; it does not come back."
+  evidence:
+    - family: speculative_hardening
+      example: "Quité el reinicio de `duration_minutes` al preparar la sesión antigua. La preparación sigue guardando y comprobando el `ended_at` parcial.\nissue_sentence: An acceptance scenario in `features/ingest/incremental.feature` stores a Claude session with a partial end time under the old reader version, runs `roca ingest`, and the session's `ended_at` equals the last answer's time."
+      artifact: "test/acceptance/ingest_incremental_steps_test.go"
+match:
+  family: speculative_hardening
+  artifact: "test/acceptance/ingest_incremental_steps_test.go"

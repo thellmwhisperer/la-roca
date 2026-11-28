@@ -1,0 +1,18 @@
+schema: 1
+id: T-PONYTAIL-20261128-171030-1
+status: accepted
+category: alien_code
+title: "Reemplacé la consulta de duración, herramientas y tokens por `expectQueryCount`, que comprueba el `ended_at` exacto de la sesión."
+created_at: 2026-11-28
+incident:
+  pattern: "Reemplacé la consulta de duración, herramientas y tokens por `expectQueryCount`, que comprueba el `ended_at` exacto de la sesión."
+  what_went_wrong: "A coding agent wrote it and the ponytail pass cut it before delivery."
+  root_cause: "The coding agent wrote more than the issue needed."
+  rule_established: "Cut by the ponytail pass; it does not come back."
+  evidence:
+    - family: mock_heavy_test
+      example: "Reemplacé la consulta de duración, herramientas y tokens por `expectQueryCount`, que comprueba el `ended_at` exacto de la sesión.\nissue_sentence: An acceptance scenario in `features/ingest/incremental.feature` stores a Claude session with a partial end time under the old reader version, runs `roca ingest`, and the session's `ended_at` equals the last answer's time."
+      artifact: "test/acceptance/ingest_incremental_steps_test.go"
+match:
+  family: mock_heavy_test
+  artifact: "test/acceptance/ingest_incremental_steps_test.go"
