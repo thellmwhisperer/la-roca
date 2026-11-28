@@ -321,7 +321,12 @@ func (w *writer) sessionWithPolicy(ctx context.Context, session parsers.Session,
 			}
 		}
 		if !identityKnown {
-			matched, outcome = matcher.match(number, exchange, session.HistoryFallback)
+			if session.SourceAgent != "antigravity" {
+				matched, outcome = matcher.match(number, exchange, session.HistoryFallback)
+			} else if stored, exists := matcher.byNumber[number]; exists {
+				// A transcript's turn ordinal distinguishes repeated visible text.
+				matched, outcome = stored, exchangeMatched
+			}
 		}
 		if outcome == exchangeMatched {
 			if !matched.numberValid {

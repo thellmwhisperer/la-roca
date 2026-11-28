@@ -205,6 +205,14 @@ var registry = []Registration{
 		Parser:      parserFunctions{detect: detectQwenCode, parse: ParseQwenCode},
 	},
 	{
+		Name: string(KindAntigravitySession), SourceAgent: "antigravity",
+		CanonicalHarness: "Antigravity",
+		Locations:        []string{".gemini/antigravity-cli/brain", ".gemini/antigravity/brain"},
+		FileName:         "transcript_full.jsonl", Version: "antigravity-v1",
+		Destination: DestinationCorpus,
+		Parser:      parserFunctions{detect: detectAntigravity, parse: parseAntigravity},
+	},
+	{
 		Name: string(KindGLMSkill), SourceAgent: "glm",
 		CanonicalHarness: ingestprovenance.GLM,
 		Locations:        []string{".glm/skills"}, Version: "glm-skill-v1",

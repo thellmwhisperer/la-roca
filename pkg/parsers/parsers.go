@@ -52,6 +52,8 @@ const (
 	KindPiSession Kind = "pi_session"
 	// KindQwenCode is a Qwen Code project chat stream.
 	KindQwenCode Kind = "qwen_code"
+	// KindAntigravitySession is a conversation transcript from Antigravity.
+	KindAntigravitySession Kind = "antigravity_session"
 	// KindGLMSkill is a user skill stored by GLM.
 	KindGLMSkill Kind = "glm_skill"
 	// KindOpenCodeDB, KindZCodeDB, KindHermesDB, and KindLegacyStoreDB are read

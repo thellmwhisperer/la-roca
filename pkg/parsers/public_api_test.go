@@ -32,6 +32,7 @@ func TestPublicContract(t *testing.T) {
 	)
 
 	wantFamilies := []string{
+		"antigravity_session",
 		"chatgpt_codex",
 		"chatgpt_web_conversations",
 		"claude_memory",

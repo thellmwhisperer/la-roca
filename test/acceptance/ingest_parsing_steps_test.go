@@ -4,7 +4,9 @@ package acceptance
 
 import (
 	"fmt"
+	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/cucumber/godog"
 )
@@ -20,6 +22,18 @@ func registerIngestParsingSteps(ctx *godog.ScenarioContext, w *ingestAcceptanceW
 	ctx.Given(`^an OpenCode session with message content and telemetry is ready to ingest$`,
 		w.seedOpenCodeSession)
 	ctx.Given(`^a ZCode desktop session is ready to ingest$`, w.seedZCodeSession)
+	ctx.Given(`^an Antigravity transcript in "([^"]*)" is ready to ingest$`, w.seedAntigravityTranscript)
+	ctx.When(`^a second Antigravity turn is appended with "([^"]*)" and I run ingest again$`, w.appendAntigravityTurn)
+	ctx.Then(`^the dry-run detects Antigravity and reports one transcript$`, w.expectAntigravityDryRun)
+	ctx.Then(`^the Antigravity exchange has its visible text, tools, thinking and provenance$`, w.expectAntigravityExchange)
+	ctx.Then(`^the second Antigravity exchange has the appended text$`, func() error {
+		return expectQueryCount(w, `SELECT COUNT(*) FROM exchanges
+			WHERE session_id = 'antigravity:synthetic-antigravity-session' AND exchange_number = 2
+			AND human_text = 'Chart the invented moon.'
+			AND agent_text = 'I will check the chart.' || char(10) || 'The moon is cobalt.'
+			AND human_timestamp = '2026-08-01T00:01:00Z' AND agent_timestamp = '2026-08-01T00:01:02Z'
+			AND tokens_in IS NULL AND tokens_out IS NULL`, 1)
+	})
 	ctx.Given(`^a markdown memory with declared metadata is ready to ingest$`, func() error {
 		workspace := filepath.Join(w.home, "workspace")
 		if err := w.writeConfig(workspace); err != nil {
@@ -193,6 +207,83 @@ func registerIngestParsingSteps(ctx *godog.ScenarioContext, w *ingestAcceptanceW
 		}
 		return nil
 	})
+}
+
+func (w *ingestAcceptanceWorld) seedAntigravityTranscript(root string) error {
+	const name = "transcript_full.jsonl"
+	transcript, err := os.ReadFile(filepath.Join("..", "..", "pkg", "parsers", "testdata", "conformance", "antigravity-session", name))
+	if err != nil {
+		return err
+	}
+	w.fixturePath = filepath.Join(w.home, ".gemini", root, "brain",
+		"synthetic-antigravity-session", ".system_generated", "logs", name)
+	return writeFixture(w.fixturePath, string(transcript))
+}
+
+func (w *ingestAcceptanceWorld) appendAntigravityTurn(boundary string) error {
+	file, err := os.OpenFile(w.fixturePath, os.O_WRONLY|os.O_APPEND, 0)
+	if err != nil {
+		return err
+	}
+	var preface string
+	if boundary == "system note" {
+		preface = `{"type":"SYSTEM_MESSAGE","content":"Synthetic system notice.","created_at":"2026-08-01T00:00:59Z"}` + "\n"
+	}
+	_, err = file.WriteString(preface + `{"type":"USER_INPUT","content":"<USER_REQUEST>Chart the invented moon.</USER_REQUEST>","created_at":"2026-08-01T00:01:00Z"}
+{malformed transcript step}
+{"type":"PLANNER_RESPONSE","content":"I will check the chart.\nThe moon is cobalt.","created_at":"2026-08-01T00:01:02Z"}
+`)
+	closeErr := file.Close()
+	if err != nil {
+		return err
+	}
+	if closeErr != nil {
+		return closeErr
+	}
+	return w.runIngest(false)
+}
+
+func (w *ingestAcceptanceWorld) expectAntigravityDryRun() error {
+	if w.last.code != 0 || !strings.Contains(w.last.stdout, "agents detected: antigravity ·") {
+		return fmt.Errorf("dry-run did not detect Antigravity:\n%s%s", w.last.stdout, w.last.stderr)
+	}
+	line, err := agentSourceLine(w.last.stdout, "antigravity")
+	if err != nil {
+		return err
+	}
+	if !strings.Contains(line, "1 file seen · 1 parsed") {
+		return fmt.Errorf("unexpected Antigravity source row: %s", line)
+	}
+	return nil
+}
+
+func (w *ingestAcceptanceWorld) expectAntigravityExchange() error {
+	checks := []struct {
+		query string
+		want  int
+	}{
+		{`SELECT COUNT(*) FROM sessions`, 1},
+		{`SELECT COUNT(*) FROM sessions WHERE session_id = 'antigravity:synthetic-antigravity-session'
+			AND source_agent = 'antigravity' AND source_surface = 'Antigravity'`, 1},
+		{`SELECT COUNT(*) FROM exchanges`, 1},
+		{`SELECT COUNT(*) FROM exchanges WHERE session_id = 'antigravity:synthetic-antigravity-session'
+			AND exchange_number = 1 AND human_text = 'Chart the invented moon.'
+			AND agent_text = 'I will check the chart.' || char(10) || 'The moon is cobalt.'
+			AND human_timestamp = '2026-08-01T00:00:01Z' AND agent_timestamp = '2026-08-01T00:00:04Z'
+			AND model = 'synthetic-gemini' AND tokens_in = 18 AND tokens_out = 8`, 1},
+		{`SELECT COUNT(*) FROM thinking_blocks`, 2},
+		{`SELECT COUNT(*) FROM thinking_blocks WHERE session_id = 'antigravity:synthetic-antigravity-session'
+			AND exchange_number = 1 AND full_text IN ('Check the chart first.', 'Summarize the chart.')`, 2},
+		{`SELECT COUNT(*) FROM tool_uses`, 1},
+		{`SELECT COUNT(*) FROM tool_uses WHERE session_id = 'antigravity:synthetic-antigravity-session'
+			AND exchange_number = 1 AND tool_name = 'read_file' AND tool_params_summary = '{"path":"chart.txt"}'`, 1},
+	}
+	for _, check := range checks {
+		if err := expectQueryCount(w, check.query, check.want); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (w *ingestAcceptanceWorld) seedMemoryFile(family string) error {
