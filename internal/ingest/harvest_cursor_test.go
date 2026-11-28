@@ -693,6 +693,33 @@ func TestIncrementalPiSessionAdvancesItsTimeline(t *testing.T) {
 	}
 }
 
+func TestFullRereadOfGrownClaudeSessionAdvancesItsTimeline(t *testing.T) {
+	prefix := `{"type":"user","timestamp":"2026-08-01T10:00:00Z","message":{"content":"question"}}` + "\n" +
+		`{"type":"assistant","timestamp":"2026-08-01T10:00:10Z","message":{"content":[{"type":"text","text":"partial"}]}}` + "\n"
+	tail := `{"type":"user","timestamp":"2026-08-01T10:05:00Z","message":{"content":"next"}}` + "\n" +
+		`{"type":"assistant","timestamp":"2026-08-01T10:05:30Z","message":{"content":[{"type":"text","text":"complete"}]}}` + "\n"
+	// The stored cursor is dropped so the grown file takes the full-read path, as
+	// it does whenever the tail does not open on a new turn.
+	db := corpusDatabase(t)
+	for _, content := range []string{prefix, prefix + tail} {
+		records, err := parsers.Parse(parsers.KindClaudeSession, []byte(content),
+			parsers.FileMeta{SessionID: harvestCursorSession})
+		if err != nil {
+			t.Fatal(err)
+		}
+		writeHarvestRecords(t, db, records)
+	}
+	var ended string
+	var duration int
+	if err := db.SQL().QueryRow(`SELECT ended_at, duration_minutes FROM sessions
+		WHERE session_id = ?`, harvestCursorSession).Scan(&ended, &duration); err != nil {
+		t.Fatal(err)
+	}
+	if ended != "2026-08-01T10:05:30Z" || duration != 5 {
+		t.Fatalf("full re-read timeline ends %s (%d minutes), want the last answer", ended, duration)
+	}
+}
+
 func TestSubagentAssistantExtensionRewritesOneExchangeWithLineage(t *testing.T) {
 	first := `{"type":"user","sessionId":"parent-1","agentId":"child-rewrite","message":{"content":"question"}}` + "\n" +
 		`{"type":"assistant","sessionId":"parent-1","agentId":"child-rewrite","message":{"content":"partial"}}` + "\n"

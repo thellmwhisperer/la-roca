@@ -1179,9 +1179,11 @@ func (w *writer) registerSession(ctx context.Context, session parsers.Session,
 //
 // A snapshot artefact (a desktop
 // metadata file, a database row) states the session's current state, so its
-// non-empty fields win. A cursor tail advances the observed time span. Other
-// transcript readings only fill NULL identity fields because they cannot know
-// better than the metadata file that named the session.
+// non-empty fields win. A cursor tail advances the observed time span, and so
+// does a full reading that starts at the instant the row already holds: that
+// is the same transcript read again after it grew. Other transcript readings
+// only fill NULL identity fields because they cannot know better than the
+// metadata file that named the session.
 //
 // The title never overwrites a title that is already there: the first writer with
 // a real one keeps it, or two sources would take turns renaming the session.
@@ -1202,7 +1204,8 @@ func (w *writer) refreshSession(ctx context.Context, session parsers.Session, cu
 		setSurface, setProject, setStarted, setEnded, setDuration =
 			"COALESCE(?, source_surface)",
 			"COALESCE(?, project)", "COALESCE(?, started_at)", "COALESCE(?, ended_at)", "COALESCE(?, duration_minutes)"
-	} else if session.Incremental {
+	} else if session.Incremental ||
+		session.StartedAt != "" && session.StartedAt == current.text("started_at") {
 		session.StartedAt = earlierSessionInstant(current.text("started_at"), session.StartedAt)
 		session.EndedAt = laterSessionInstant(current.text("ended_at"), session.EndedAt)
 		session.DurationMinutes = mergedSessionDuration(current, session)
