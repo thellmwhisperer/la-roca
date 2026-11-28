@@ -720,6 +720,51 @@ func TestFullRereadOfGrownClaudeSessionAdvancesItsTimeline(t *testing.T) {
 	}
 }
 
+func TestFullRereadOfGrownClaudeTurnKeepsItsLaterTools(t *testing.T) {
+	assistant := func(second int, block string) string {
+		return fmt.Sprintf(`{"type":"assistant","timestamp":"2026-08-01T10:00:%02dZ","message":{"usage":{"input_tokens":3},"content":[%s]}}`+"\n",
+			second, block)
+	}
+	question := `{"type":"user","timestamp":"2026-08-01T10:00:00Z","message":{"content":"question"}}` + "\n"
+	call := assistant(2, `{"type":"tool_use","id":"call-1","name":"Bash","input":{"command":"ls"}}`)
+	verdict := `{"type":"user","timestamp":"2026-08-01T10:00:03Z","message":{"content":[{"type":"tool_result","tool_use_id":"call-1","is_error":true,"content":"boom"}]}}` + "\n"
+	cases := []struct {
+		name, first, second string
+		tokens              int
+	}{
+		{"thinking before the call", question + assistant(1, `{"type":"thinking","thinking":"plan"}`),
+			call + verdict + assistant(4, `{"type":"text","text":"answer"}`), 9},
+		{"text before the call", question + assistant(1, `{"type":"text","text":"working"}`), call + verdict, 6},
+		{"call before its verdict", question + call, verdict, 3},
+	}
+	for _, testCase := range cases {
+		t.Run(testCase.name, func(t *testing.T) {
+			db := corpusDatabase(t)
+			for _, content := range []string{testCase.first, testCase.first + testCase.second} {
+				records, err := parsers.Parse(parsers.KindClaudeSession, []byte(content),
+					parsers.FileMeta{SessionID: harvestCursorSession})
+				if err != nil {
+					t.Fatal(err)
+				}
+				writeHarvestRecords(t, db, records)
+			}
+			var tools, failed, tokens int
+			if err := db.SQL().QueryRow(`SELECT
+				(SELECT COUNT(*) FROM tool_uses WHERE session_id = ?1 AND exchange_number = 1),
+				(SELECT COUNT(*) FROM tool_uses WHERE session_id = ?1 AND exchange_number = 1
+				 AND had_error = 1 AND error_message = 'boom'),
+				(SELECT tokens_in FROM exchanges WHERE session_id = ?1 AND exchange_number = 1)`,
+				harvestCursorSession).Scan(&tools, &failed, &tokens); err != nil {
+				t.Fatal(err)
+			}
+			if tools != 1 || failed != 1 || tokens != testCase.tokens {
+				t.Fatalf("grown turn = tools:%d failed:%d tokens_in:%d, want 1/1/%d",
+					tools, failed, tokens, testCase.tokens)
+			}
+		})
+	}
+}
+
 func TestSubagentAssistantExtensionRewritesOneExchangeWithLineage(t *testing.T) {
 	first := `{"type":"user","sessionId":"parent-1","agentId":"child-rewrite","message":{"content":"question"}}` + "\n" +
 		`{"type":"assistant","sessionId":"parent-1","agentId":"child-rewrite","message":{"content":"partial"}}` + "\n"
