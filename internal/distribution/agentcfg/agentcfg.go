@@ -35,10 +35,11 @@ const (
 
 // Runtimes with skill destinations outside the map `roca mcp install` edits.
 const (
+	RuntimeGrok   = "grok"
+	RuntimeQwen   = "qwen"
+	RuntimeCursor = "cursor"
+
 	RuntimeAntigravity = "antigravity"
-	RuntimeGrok        = "grok"
-	RuntimeQwen        = "qwen"
-	RuntimeCursor      = "cursor"
 )
 
 // ServerName is the entry Roca owns.

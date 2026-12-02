@@ -1,0 +1,18 @@
+schema: 1
+id: T-PONYTAIL-20261202-222257-2
+status: accepted
+category: alien_code
+title: "Sustituí `hookMember` por `cmp.Or` para elegir la clave de hooks al instalar y retirar."
+created_at: 2026-12-02
+incident:
+  pattern: "Sustituí `hookMember` por `cmp.Or` para elegir la clave de hooks al instalar y retirar."
+  what_went_wrong: "A coding agent wrote it and the ponytail pass cut it before delivery."
+  root_cause: "The coding agent wrote more than the issue needed."
+  rule_established: "Cut by the ponytail pass; it does not come back."
+  evidence:
+    - family: speculative_feature
+      example: "Sustituí `hookMember` por `cmp.Or` para elegir la clave de hooks al instalar y retirar.\nissue_sentence: Installing writes what an `agy` session needs to know the binary is there and how to search with it (the session context and the skills), in Antigravity's own configuration, leaving everything else in it as it was."
+      artifact: "internal/distribution/cli/hooks/json.go"
+match:
+  family: speculative_feature
+  artifact: "internal/distribution/cli/hooks/json.go"

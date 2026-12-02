@@ -1,6 +1,7 @@
 package hooks
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -99,18 +100,11 @@ func jsonHookEntry(spec hookRuntime, command string) map[string]any {
 	return map[string]any{"hooks": []any{hook}}
 }
 
-func (spec hookRuntime) hookMember() string {
-	if spec.namedHook != "" {
-		return spec.namedHook
-	}
-	return "hooks"
-}
-
 // installJSONSessionHook adds one session entry, or repoints the one already
 // there. Foreign hooks in the same event keep their position and their bytes.
 func installJSONSessionHook(runtime, path, executable string, req SessionRequest) (agentcfg.Outcome, error) {
 	spec := hookRuntimes[runtime]
-	member := spec.hookMember()
+	member := cmp.Or(spec.namedHook, "hooks")
 	command := SessionHookCommand(executable, runtime, req)
 	matcher := sessionHookInvocation(runtime)
 	return editHookDocument(runtime, path, func(previous string) (string, error) {
@@ -175,7 +169,7 @@ func withDocumentDefaults(text string, spec hookRuntime, settings map[string]any
 // byte as it is and the returned warning names the entry to delete by hand.
 func uninstallJSONSessionHook(runtime, path string) (agentcfg.Outcome, string, error) {
 	spec := hookRuntimes[runtime]
-	member := spec.hookMember()
+	member := cmp.Or(spec.namedHook, "hooks")
 	matcher := sessionHookInvocation(runtime)
 	var warning string
 	outcome, err := editHookDocument(runtime, path, func(previous string) (string, error) {

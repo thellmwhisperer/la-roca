@@ -1,0 +1,18 @@
+schema: 1
+id: T-PONYTAIL-20261202-222257-1
+status: accepted
+category: alien_code
+title: "Dejé la constante de Antigravity en su propia línea y recuperé la alineación original de las otras tres."
+created_at: 2026-12-02
+incident:
+  pattern: "Dejé la constante de Antigravity en su propia línea y recuperé la alineación original de las otras tres."
+  what_went_wrong: "A coding agent wrote it and the ponytail pass cut it before delivery."
+  root_cause: "The coding agent wrote more than the issue needed."
+  rule_established: "Cut by the ponytail pass; it does not come back."
+  evidence:
+    - family: format_churn
+      example: "Dejé la constante de Antigravity en su propia línea y recuperé la alineación original de las otras tres."
+      artifact: "internal/distribution/agentcfg/agentcfg.go"
+match:
+  family: format_churn
+  artifact: "internal/distribution/agentcfg/agentcfg.go"

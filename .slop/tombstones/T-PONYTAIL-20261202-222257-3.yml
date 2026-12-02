@@ -1,0 +1,18 @@
+schema: 1
+id: T-PONYTAIL-20261202-222257-3
+status: accepted
+category: alien_code
+title: "Dejé el caso de Antigravity aparte y recuperé la alineación original de los demás casos."
+created_at: 2026-12-02
+incident:
+  pattern: "Dejé el caso de Antigravity aparte y recuperé la alineación original de los demás casos."
+  what_went_wrong: "A coding agent wrote it and the ponytail pass cut it before delivery."
+  root_cause: "The coding agent wrote more than the issue needed."
+  rule_established: "Cut by the ponytail pass; it does not come back."
+  evidence:
+    - family: format_churn
+      example: "Dejé el caso de Antigravity aparte y recuperé la alineación original de los demás casos."
+      artifact: "internal/distribution/skill/skill_test.go"
+match:
+  family: format_churn
+  artifact: "internal/distribution/skill/skill_test.go"
