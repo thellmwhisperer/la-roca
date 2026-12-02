@@ -11,10 +11,8 @@ import (
 )
 
 // This file owns the harnesses that keep their session hooks in a JSON
-// document of their own: Codex in ~/.codex/hooks.json and Cursor in
-// ~/.cursor/hooks.json. Both files belong to the operator and routinely hold
-// other tools' hooks, so every edit here adds or removes exactly one entry and
-// rewrites exactly one top-level member, leaving the rest of the bytes alone.
+// document. Every edit adds or removes one entry and rewrites one top-level
+// member, leaving the rest of the bytes alone.
 
 // readJSONDocument reads one operator-owned JSON file. Numbers are kept as
 // written so an operator's timeout comes back out of a rewrite as the integer
@@ -49,14 +47,14 @@ func decodeHookDocument(runtime, previous string) (map[string]any, error) {
 
 // jsonHookTree hands back the hooks table and the entries of one event, and
 // refuses a document shaped in a way this product cannot edit without guessing.
-func jsonHookTree(runtime, event string, settings map[string]any) (hooks map[string]any, entries []any, err error) {
-	raw, present := settings["hooks"]
+func jsonHookTree(runtime, member, event string, settings map[string]any) (hooks map[string]any, entries []any, err error) {
+	raw, present := settings[member]
 	if !present || raw == nil {
 		return map[string]any{}, nil, nil
 	}
 	hooks, ok := raw.(map[string]any)
 	if !ok {
-		return nil, nil, fmt.Errorf("%s hooks must be an object", runtime)
+		return nil, nil, fmt.Errorf("%s %s must be an object", runtime, member)
 	}
 	rawEntries, present := hooks[event]
 	if !present || rawEntries == nil {
@@ -64,7 +62,7 @@ func jsonHookTree(runtime, event string, settings map[string]any) (hooks map[str
 	}
 	entries, ok = rawEntries.([]any)
 	if !ok {
-		return nil, nil, fmt.Errorf("%s hooks.%s must be an array", runtime, event)
+		return nil, nil, fmt.Errorf("%s %s.%s must be an array", runtime, member, event)
 	}
 	return hooks, entries, nil
 }
@@ -89,7 +87,7 @@ func hookCommandsOf(entry any, nested bool) []map[string]any {
 
 func jsonHookEntry(spec hookRuntime, command string) map[string]any {
 	hook := map[string]any{"command": command}
-	if spec.nested {
+	if spec.nested || spec.namedHook != "" {
 		hook["type"] = "command"
 	}
 	if spec.timeoutKey != "" {
@@ -101,10 +99,18 @@ func jsonHookEntry(spec hookRuntime, command string) map[string]any {
 	return map[string]any{"hooks": []any{hook}}
 }
 
+func (spec hookRuntime) hookMember() string {
+	if spec.namedHook != "" {
+		return spec.namedHook
+	}
+	return "hooks"
+}
+
 // installJSONSessionHook adds one session entry, or repoints the one already
 // there. Foreign hooks in the same event keep their position and their bytes.
 func installJSONSessionHook(runtime, path, executable string, req SessionRequest) (agentcfg.Outcome, error) {
 	spec := hookRuntimes[runtime]
+	member := spec.hookMember()
 	command := SessionHookCommand(executable, runtime, req)
 	matcher := sessionHookInvocation(runtime)
 	return editHookDocument(runtime, path, func(previous string) (string, error) {
@@ -112,7 +118,7 @@ func installJSONSessionHook(runtime, path, executable string, req SessionRequest
 		if err != nil {
 			return "", err
 		}
-		hooks, entries, err := jsonHookTree(runtime, spec.event, settings)
+		hooks, entries, err := jsonHookTree(runtime, member, spec.event, settings)
 		if err != nil {
 			return "", err
 		}
@@ -130,7 +136,7 @@ func installJSONSessionHook(runtime, path, executable string, req SessionRequest
 			entries = append(entries, jsonHookEntry(spec, command))
 		}
 		hooks[spec.event] = entries
-		next, err := agentcfg.ReplaceMember(previous, "hooks", hooks)
+		next, err := agentcfg.ReplaceMember(previous, member, hooks)
 		if err != nil {
 			return "", err
 		}
@@ -169,17 +175,18 @@ func withDocumentDefaults(text string, spec hookRuntime, settings map[string]any
 // byte as it is and the returned warning names the entry to delete by hand.
 func uninstallJSONSessionHook(runtime, path string) (agentcfg.Outcome, string, error) {
 	spec := hookRuntimes[runtime]
+	member := spec.hookMember()
 	matcher := sessionHookInvocation(runtime)
 	var warning string
 	outcome, err := editHookDocument(runtime, path, func(previous string) (string, error) {
 		settings, err := decodeHookDocument(runtime, previous)
 		if err != nil {
-			warning = foreignHookDocumentWarning(runtime, path, spec.event)
+			warning = foreignHookDocumentWarning(runtime, path, member, spec.event)
 			return previous, nil
 		}
-		hooks, entries, err := jsonHookTree(runtime, spec.event, settings)
+		hooks, entries, err := jsonHookTree(runtime, member, spec.event, settings)
 		if err != nil {
-			warning = foreignHookDocumentWarning(runtime, path, spec.event)
+			warning = foreignHookDocumentWarning(runtime, path, member, spec.event)
 			return previous, nil
 		}
 		remaining, withdrawn := withoutJSONHook(entries, spec.nested, matcher)
@@ -192,9 +199,9 @@ func uninstallJSONSessionHook(runtime, path string) (agentcfg.Outcome, string, e
 			hooks[spec.event] = remaining
 		}
 		if len(hooks) == 0 {
-			return agentcfg.ReplaceMember(previous, "hooks", nil)
+			return agentcfg.ReplaceMember(previous, member, nil)
 		}
-		return agentcfg.ReplaceMember(previous, "hooks", hooks)
+		return agentcfg.ReplaceMember(previous, member, hooks)
 	}, false)
 	return outcome, warning, err
 }
@@ -248,8 +255,8 @@ func stringMember(object map[string]any, key string) string {
 	return value
 }
 
-func foreignHookDocumentWarning(runtime, path, event string) string {
+func foreignHookDocumentWarning(runtime, path, member, event string) string {
 	return fmt.Sprintf("warning: %s is not readable as %s hooks, so nothing there was "+
-		"changed; remove the hooks.%s entry whose command contains "+
-		"`hooks run session --runtime %s` by hand", path, runtime, event, runtime)
+		"changed; remove the %s.%s entry whose command contains "+
+		"`hooks run session --runtime %s` by hand", path, runtime, member, event, runtime)
 }
