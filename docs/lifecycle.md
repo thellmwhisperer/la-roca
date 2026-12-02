@@ -175,9 +175,9 @@ a catalog of every installed plugin's tables and example questions generated
 from the same fragments natural-language search uses. `roca skill install`
 writes the same four for a runtime init did not detect. A newly installed
 auto-detected runtime receives the three embedded skills after the next
-successful non-dry-run ingest, whether plain or nightly. ZCode is explicitly
-opt-in and is never seeded by init, ingest, or update; use `roca skill install
-zcode` (or explicitly select every runtime with `roca skill install --all`).
+successful non-dry-run ingest, whether plain or nightly. Antigravity and ZCode
+are explicitly opt-in and are never seeded by init, ingest, or update; use
+`roca skill install antigravity` or `roca skill install zcode` (or explicitly select every runtime with `roca skill install --all`).
 Each installed skill and the generated prompt keep shipped SYSTEM content
 separate from an operator-owned USER zone, and `roca update` tracks their
 release in `~/.roca/artifacts.json`. Automatic refresh is available behind the
