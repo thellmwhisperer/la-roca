@@ -48,8 +48,9 @@ whose binary moved instead of adding a second one.
 ### Session hooks
 
 `roca hooks install <runtime>` installs one session-start hook, and it is the
-same hook on every supported harness: `claude`, `codex`, `cursor`, `opencode`,
-`pi` and `zcode`. On session start it injects a fixed SYSTEM fragment — vectors
+same hook on every supported harness: `antigravity`, `claude`, `codex`,
+`cursor`, `opencode`, `pi` and `zcode`. Installing `antigravity` also writes
+the La Roca skills into `~/.gemini/config/skills/`. On session start it injects a fixed SYSTEM fragment — vectors
 first, `roca exec` with the semantic catalog, `roca query` as last resort, and
 never sqlite3 or python over the `.db` files — plus one line naming each alias
 `roca exec` attaches under the current features and its tables, so a fresh
@@ -71,6 +72,7 @@ moved, rewritten or removed, on any of the files below.
 
 | Runtime | File this install touches | How to verify it |
 | --- | --- | --- |
+| `antigravity` | `~/.gemini/config/hooks.json` | the named hook `roca` holds a `SessionStart` command with `--runtime antigravity` and a `timeout` |
 | `claude` | `~/.claude/settings.json` (`CLAUDE_CONFIG_DIR`) | `hooks.SessionStart` holds a command ending in `hooks run session --runtime claude` |
 | `codex` | `~/.codex/hooks.json` (`CODEX_HOME`) | `hooks.SessionStart` holds the same command with `--runtime codex` and a `timeout` |
 | `cursor` | `~/.cursor/hooks.json` (`CURSOR_HOME`) | `version` is 1 and `hooks.sessionStart` holds the command with `--runtime cursor` |
@@ -90,14 +92,16 @@ The quickest end-to-end check on any of them is to run the installed command by
 hand and read its stdout: `roca hooks run session --runtime <runtime> --pills`.
 Each harness reads a different envelope, so that is what the runner writes:
 `hookSpecificOutput.additionalContext` for Claude Code and Codex,
-`additional_context` for Cursor, `additionalContext` for ZCode, and plain text
+`additional_context` for Cursor, `additionalContext` for ZCode,
+`injectSteps[].systemMessage.systemMessage` for Antigravity, and plain text
 for pi and OpenCode, whose extension and plugin inject it themselves. A runner
 that cannot reach the database still emits the fixed fragment; a harness is
 never shown a read error where its project context belongs.
 
 Each harness's own file shape decides what La Roca owns inside it. In Claude's
 and Codex's documents it is the command object; in Cursor's it is the one
-`sessionStart` entry; in ZCode's it is the nested command plus the wrapper it
+`sessionStart` entry; in Antigravity's it is the command inside the `roca`
+named hook, and other named hooks are left alone; in ZCode's it is the nested command plus the wrapper it
 names, and parent containers (`hooks`, `hooks.events`,
 `hooks.events.SessionStart`) this install created are recorded beside the config
 and pruned on uninstall only when removing La Roca's command left them empty.
@@ -157,8 +161,8 @@ The implementation is owned by the
 fragment and the per-harness envelopes),
 [`runtimes.go`](../internal/distribution/cli/hooks/runtimes.go) (the table
 of harnesses and their files),
-[`json.go`](../internal/distribution/cli/hooks/json.go) (Claude, Codex and
-Cursor), [`script.go`](../internal/distribution/cli/hooks/script.go) (pi
+[`json.go`](../internal/distribution/cli/hooks/json.go) (Claude, Codex,
+Cursor and Antigravity), [`script.go`](../internal/distribution/cli/hooks/script.go) (pi
 and OpenCode) and
 [`zcode.go`](../internal/distribution/cli/hooks/zcode.go) (ZCode). Claude
 Desktop is not part of this installer.

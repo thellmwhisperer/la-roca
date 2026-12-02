@@ -296,6 +296,7 @@ runtime receives `skills/roca/SKILL.md`, `skills/roca-operations/SKILL.md`,
 
 | Runtime | Skill root |
 |---|---|
+| `antigravity` | `~/.gemini/config` (opt-in: init and update do not seed it; `roca hooks install antigravity` writes it) |
 | `claude` | `$CLAUDE_CONFIG_DIR`/`~/.claude` |
 | `codex` | `$CODEX_HOME`/`~/.codex` |
 | `cursor` | `$CURSOR_HOME`/`~/.cursor` (user skills at `skills/`; never `skills-cursor/`) |
