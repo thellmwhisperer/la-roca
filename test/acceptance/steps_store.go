@@ -54,6 +54,10 @@ func registerStoreSteps(ctx *godog.ScenarioContext, binary string) {
 	ctx.Given(`^another Roca database containing a memory unique to that database$`, m.otherDatabaseWithUniqueMemory)
 	ctx.Given(`^a selected path where no Roca database exists$`, m.missingDatabasePath)
 	ctx.Given(`^a home made by roca init that ingested an agent session mentioning "([^"]*)"$`, m.hybridHome)
+	ctx.Given(`^the (core|corpus) memories table holds "([^"]*)"$`, m.seedDoctorMemory)
+	ctx.Given(`^the core database is moved offline$`, func() error {
+		return os.Rename(m.storeDBPath(), m.storeDBPath()+".offline")
+	})
 	ctx.Given(`^vector search is switched on$`, func() error { return enableVectorFeature(m.home) })
 	ctx.Given(`^agent sessions in projects alpha and beta mention orchard$`, m.projectOrchardSessions)
 	ctx.Given(`^agent sessions on October 1 and October 20 mention orchard$`, m.datedOrchardSessions)
@@ -148,6 +152,20 @@ func (m *world) freshSandbox() error {
 // storeDBPath is where every store-domain scenario keeps its database.
 func (m *world) storeDBPath() string {
 	return filepath.Join(m.home, ".roca", "roca.db")
+}
+
+func (m *world) seedDoctorMemory(database, content string) error {
+	path := m.storeDBPath()
+	if database == "corpus" {
+		path = filepath.Join(filepath.Dir(path), "plugins", "roca-corpus", "roca-corpus.db")
+	}
+	db, err := sql.Open("sqlite", "file:"+path+"?mode=rw")
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	_, err = db.Exec(`INSERT INTO memories (layer, content, origin) VALUES ('discovery', ?, 'cron')`, content)
+	return err
 }
 
 func (m *world) backupsDir() string {
