@@ -548,8 +548,21 @@ func hooksInstallCommand(env *cliEnv) *cobra.Command {
 	cmd := hooksEditCommand(env, "install [runtime]",
 		"Install a runtime's La Roca session hooks", "updated",
 		func(runtime, path string) (agentcfg.Outcome, string, error) {
-			return hooks.InstallRuntimeHooks(
+			var catalog string
+			if runtime == agentcfg.RuntimeAntigravity {
+				var err error
+				catalog, err = env.composedCatalogSkill()
+				if err != nil {
+					return agentcfg.Outcome{Runtime: runtime, Path: path}, "", err
+				}
+			}
+			outcome, warning, err := hooks.InstallRuntimeHooks(
 				env.hooksEnv(), runtime, path, chosenExecutable(executable), force, pills, handoff)
+			if err == nil && runtime == agentcfg.RuntimeAntigravity {
+				_, failures := env.installRuntimeSkills(runtime, catalog, force, true, true)
+				err = errors.Join(failures...)
+			}
+			return outcome, warning, err
 		})
 	cmd.Flags().StringVar(&executable, "executable", "",
 		"the binary the hook launches (default: this executable; override with "+EnvExecutable+")")

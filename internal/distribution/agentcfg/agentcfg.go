@@ -42,6 +42,9 @@ const (
 	RuntimeCursor = "cursor"
 )
 
+// RuntimeAntigravity uses the roca binary through hooks and skills.
+const RuntimeAntigravity = "antigravity"
+
 // ServerName is the entry Roca owns.
 const ServerName = "roca"
 

@@ -440,7 +440,7 @@ func harnessHookCommands(runtime string, body []byte) ([]string, error) {
 		return nil, fmt.Errorf("%s hook document is not JSON: %w", runtime, err)
 	}
 	switch runtime {
-	case "claude", "codex":
+	case "antigravity", "claude", "codex":
 		return nestedHookCommands(document["hooks"], "SessionStart")
 	case "cursor":
 		return flatHookCommands(document["hooks"], "sessionStart")

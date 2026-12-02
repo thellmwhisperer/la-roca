@@ -103,6 +103,8 @@ var rootOf = map[string]struct {
 	dir             []string
 	optIn           bool
 }{
+	agentcfg.RuntimeAntigravity: {dir: []string{".gemini", "antigravity-cli"}, optIn: true},
+
 	agentcfg.RuntimeClaude:   {dirVar: "CLAUDE_CONFIG_DIR", dir: []string{".claude"}},
 	agentcfg.RuntimeCodex:    {dirVar: "CODEX_HOME", dir: []string{".codex"}},
 	agentcfg.RuntimeCursor:   {dirVar: "CURSOR_HOME", dir: []string{".cursor"}},
@@ -177,8 +179,7 @@ func ContentForPath(path string) (string, string) {
 	}
 }
 
-// Runtimes are the supported skill seats, sorted. Six of them are also MCP
-// runtimes agentcfg knows; grok, qwen, and cursor are skill seats only.
+// Runtimes are the supported skill seats, sorted.
 func Runtimes() []string {
 	return slices.Sorted(maps.Keys(rootOf))
 }
@@ -219,7 +220,7 @@ func Root(name, home string, env func(string) string) (string, error) {
 }
 
 // SeedsOnDetect reports whether init and update write skills for this runtime
-// when its config root exists. ZCode is opt-in and never auto-seeded.
+// when its config root exists. Antigravity and ZCode are opt-in.
 func SeedsOnDetect(name string) bool {
 	spec, ok := rootOf[name]
 	return ok && !spec.optIn

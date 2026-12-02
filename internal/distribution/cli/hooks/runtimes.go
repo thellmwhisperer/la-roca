@@ -44,6 +44,10 @@ type hookRuntime struct {
 }
 
 var hookRuntimes = map[string]hookRuntime{
+	agentcfg.RuntimeAntigravity: {
+		transport: transportJSONHooks, event: "SessionStart", nested: true,
+		locate: antigravitySettingsPath,
+	},
 	agentcfg.RuntimeClaude: {
 		transport: transportJSONHooks, event: claudeSessionStartEvent, nested: true,
 		locate: ClaudeSettingsPath,
@@ -154,6 +158,10 @@ func ClaudeSettingsPath() (string, error) {
 		root = filepath.Join(home, ".claude")
 	}
 	return filepath.Join(root, "settings.json"), nil
+}
+
+func antigravitySettingsPath() (string, error) {
+	return runtimeRoot("", ".gemini", "antigravity-cli", "settings.json")
 }
 
 func codexHooksPath() (string, error) {
