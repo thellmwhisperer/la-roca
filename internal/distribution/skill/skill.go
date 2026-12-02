@@ -103,15 +103,16 @@ var rootOf = map[string]struct {
 	dir             []string
 	optIn           bool
 }{
-	agentcfg.RuntimeClaude:   {dirVar: "CLAUDE_CONFIG_DIR", dir: []string{".claude"}},
-	agentcfg.RuntimeCodex:    {dirVar: "CODEX_HOME", dir: []string{".codex"}},
-	agentcfg.RuntimeCursor:   {dirVar: "CURSOR_HOME", dir: []string{".cursor"}},
-	agentcfg.RuntimeGrok:     {dirVar: "GROK_HOME", dir: []string{".grok"}},
-	agentcfg.RuntimeOpencode: {pathVar: "OPENCODE_CONFIG", dir: []string{".config", "opencode"}},
-	agentcfg.RuntimeHermes:   {dirVar: "HERMES_HOME", dir: []string{".hermes"}},
-	agentcfg.RuntimePi:       {dirVar: "PI_CODING_AGENT_DIR", dir: []string{".pi", "agent"}},
-	agentcfg.RuntimeQwen:     {dirVar: "QWEN_HOME", dir: []string{".qwen"}},
-	agentcfg.RuntimeZcode:    {dirVar: "ZCODE_HOME", dir: []string{".zcode"}, optIn: true},
+	agentcfg.RuntimeAntigravity: {dir: []string{".gemini", "config"}, optIn: true},
+	agentcfg.RuntimeClaude:      {dirVar: "CLAUDE_CONFIG_DIR", dir: []string{".claude"}},
+	agentcfg.RuntimeCodex:       {dirVar: "CODEX_HOME", dir: []string{".codex"}},
+	agentcfg.RuntimeCursor:      {dirVar: "CURSOR_HOME", dir: []string{".cursor"}},
+	agentcfg.RuntimeGrok:        {dirVar: "GROK_HOME", dir: []string{".grok"}},
+	agentcfg.RuntimeOpencode:    {pathVar: "OPENCODE_CONFIG", dir: []string{".config", "opencode"}},
+	agentcfg.RuntimeHermes:      {dirVar: "HERMES_HOME", dir: []string{".hermes"}},
+	agentcfg.RuntimePi:          {dirVar: "PI_CODING_AGENT_DIR", dir: []string{".pi", "agent"}},
+	agentcfg.RuntimeQwen:        {dirVar: "QWEN_HOME", dir: []string{".qwen"}},
+	agentcfg.RuntimeZcode:       {dirVar: "ZCODE_HOME", dir: []string{".zcode"}, optIn: true},
 }
 
 // Payload is the AGENTS.md whole-file source the definitive skill is generated
@@ -177,8 +178,7 @@ func ContentForPath(path string) (string, string) {
 	}
 }
 
-// Runtimes are the supported skill seats, sorted. Six of them are also MCP
-// runtimes agentcfg knows; grok, qwen, and cursor are skill seats only.
+// Runtimes are the supported skill seats, sorted.
 func Runtimes() []string {
 	return slices.Sorted(maps.Keys(rootOf))
 }

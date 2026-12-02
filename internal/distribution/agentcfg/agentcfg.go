@@ -33,13 +33,12 @@ const (
 	RuntimeZcode         = "zcode"
 )
 
-// Skill seats whose user skill directory this product measured but whose MCP
-// configuration surface it did not: they name skill destinations only and stay
-// outside the runtime map `roca mcp install` edits.
+// Runtimes with skill destinations outside the map `roca mcp install` edits.
 const (
-	RuntimeGrok   = "grok"
-	RuntimeQwen   = "qwen"
-	RuntimeCursor = "cursor"
+	RuntimeAntigravity = "antigravity"
+	RuntimeGrok        = "grok"
+	RuntimeQwen        = "qwen"
+	RuntimeCursor      = "cursor"
 )
 
 // ServerName is the entry Roca owns.
