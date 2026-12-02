@@ -29,9 +29,14 @@ type hookRuntime struct {
 	// event is the member holding the session-start hooks. Harnesses disagree
 	// about its capitalization and La Roca must write theirs, not its own.
 	event string
+	// member is the top-level member holding the hooks table; empty means
+	// "hooks". Antigravity names each hook by its owner, so La Roca owns "roca".
+	member string
 	// nested marks a document whose entries group their commands under a
 	// "hooks" array, the shape Claude Code introduced and Codex adopted.
 	nested bool
+	// typed marks a flat handler that still declares "type": "command".
+	typed bool
 	// timeoutKey and timeout declare the per-hook budget in the units the
 	// harness reads. An empty key writes no budget at all.
 	timeoutKey string
@@ -45,8 +50,8 @@ type hookRuntime struct {
 
 var hookRuntimes = map[string]hookRuntime{
 	agentcfg.RuntimeAntigravity: {
-		transport: transportJSONHooks, event: "SessionStart", nested: true,
-		locate: antigravitySettingsPath,
+		transport: transportJSONHooks, event: "SessionStart", member: "roca", typed: true,
+		timeoutKey: "timeout", timeout: 30, locate: antigravityHooksPath,
 	},
 	agentcfg.RuntimeClaude: {
 		transport: transportJSONHooks, event: claudeSessionStartEvent, nested: true,
@@ -70,6 +75,13 @@ var hookRuntimes = map[string]hookRuntime{
 	agentcfg.RuntimeOpencode: {
 		transport: transportScript, locate: opencodePluginPath,
 	},
+}
+
+func (spec hookRuntime) table() string {
+	if spec.member != "" {
+		return spec.member
+	}
+	return "hooks"
 }
 
 func RuntimeNames() []string {
@@ -160,8 +172,8 @@ func ClaudeSettingsPath() (string, error) {
 	return filepath.Join(root, "settings.json"), nil
 }
 
-func antigravitySettingsPath() (string, error) {
-	return runtimeRoot("", ".gemini", "antigravity-cli", "settings.json")
+func antigravityHooksPath() (string, error) {
+	return runtimeRoot("", ".gemini", "config", "hooks.json")
 }
 
 func codexHooksPath() (string, error) {

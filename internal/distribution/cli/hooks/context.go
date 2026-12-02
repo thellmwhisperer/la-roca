@@ -128,8 +128,12 @@ func SessionHookStdout(runtime, body string) string {
 		return jsonLine(map[string]any{"additional_context": body}, body)
 	case agentcfg.RuntimeZcode:
 		return jsonLine(map[string]any{"additionalContext": body}, body)
+	case agentcfg.RuntimeAntigravity:
+		return jsonLine(map[string]any{"injectSteps": []any{
+			map[string]any{"systemMessage": map[string]any{"systemMessage": body}},
+		}}, body)
 	default:
-		// Antigravity, Claude Code and Codex use hookSpecificOutput.
+		// Claude Code and Codex share one SessionStart output contract.
 		return jsonLine(map[string]any{"hookSpecificOutput": map[string]any{
 			"hookEventName": claudeSessionStartEvent, "additionalContext": body,
 		}}, body)

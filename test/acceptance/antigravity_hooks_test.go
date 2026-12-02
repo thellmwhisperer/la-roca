@@ -19,10 +19,16 @@ func TestRealBinaryInstallsAntigravityHooksAndSkills(t *testing.T) {
 	}
 	home := t.TempDir()
 	world := &distributionWorld{}
-	root := filepath.Join(home, ".gemini", "antigravity-cli")
-	settingsPath := filepath.Join(root, "settings.json")
-	original := `{"theme" : "operator","hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"operator-start"}]}],"SessionEnd":[{"hooks":[{"type":"command","command":"operator-end"}]}]}}`
-	if err := writeAcceptanceFixture(settingsPath, original); err != nil {
+	config := filepath.Join(home, ".gemini", "config")
+	hooksPath := filepath.Join(config, "hooks.json")
+	operatorHook := `"operator" : {"SessionStart":[{"type":"command","command":"operator-start","timeout":5}]}`
+	original := `{` + operatorHook + `}`
+	if err := writeAcceptanceFixture(hooksPath, original); err != nil {
+		t.Fatal(err)
+	}
+	cliSettingsPath := filepath.Join(home, ".gemini", "antigravity-cli", "settings.json")
+	cliSettings := `{"colorScheme":"dark","historySize":100}`
+	if err := writeAcceptanceFixture(cliSettingsPath, cliSettings); err != nil {
 		t.Fatal(err)
 	}
 	read := func(path string) string {
@@ -39,8 +45,8 @@ func TestRealBinaryInstallsAntigravityHooksAndSkills(t *testing.T) {
 	}
 	failed := world.runAtInput(home, binary, "", []string{"ROCA_CONFIG=" + brokenConfig},
 		"hooks", "install", "antigravity")
-	if failed.code == 0 || read(settingsPath) != original {
-		t.Fatalf("installation with invalid La Roca config changed Antigravity settings: %+v", failed)
+	if failed.code == 0 || read(hooksPath) != original {
+		t.Fatalf("installation with invalid La Roca config changed Antigravity hooks: %+v", failed)
 	}
 
 	for _, args := range [][]string{
@@ -51,46 +57,61 @@ func TestRealBinaryInstallsAntigravityHooksAndSkills(t *testing.T) {
 			t.Fatalf("install: %+v", result)
 		}
 	}
-	settings := read(settingsPath)
-	if !strings.Contains(settings, `"theme" : "operator"`) {
-		t.Fatalf("installation rewrote the operator's settings: %s", settings)
+	installed := read(hooksPath)
+	if !strings.Contains(installed, operatorHook) {
+		t.Fatalf("installation rewrote the operator's named hook: %s", installed)
 	}
-	commands, err := harnessHookCommands("antigravity", []byte(settings))
-	if err != nil {
+	var document map[string]struct {
+		SessionStart []struct {
+			Type    string
+			Command string
+			Timeout int
+		}
+	}
+	if err := json.Unmarshal([]byte(installed), &document); err != nil {
 		t.Fatal(err)
 	}
-	if len(commands) != 2 || commands[0] != "operator-start" ||
-		!strings.HasSuffix(commands[1], " hooks run session --runtime antigravity") {
-		t.Fatalf("SessionStart commands = %v", commands)
+	handlers := document["roca"].SessionStart
+	if len(document) != 2 || len(handlers) != 1 || handlers[0].Type != "command" ||
+		handlers[0].Timeout != 30 ||
+		!strings.HasSuffix(handlers[0].Command, " hooks run session --runtime antigravity") {
+		t.Fatalf("Antigravity hooks.json = %s", installed)
 	}
-	hook := exec.CommandContext(t.Context(), "sh", "-c", commands[1])
+	hook := exec.CommandContext(t.Context(), "sh", "-c", handlers[0].Command)
+	hook.Dir = config
 	hook.Env = distributionEnvironment(home, binary)
 	body, err := hook.Output()
 	if err != nil {
-		t.Fatalf("run installed hook %q: %v", commands[1], err)
+		t.Fatalf("run installed hook %q: %v", handlers[0].Command, err)
 	}
-	var result struct {
-		HookSpecificOutput struct {
-			HookEventName     string
-			AdditionalContext string
-		}
+	var output struct {
+		InjectSteps []struct {
+			SystemMessage struct {
+				SystemMessage string `json:"systemMessage"`
+			} `json:"systemMessage"`
+		} `json:"injectSteps"`
 	}
-	if err := json.Unmarshal(body, &result); err != nil {
+	if err := json.Unmarshal(body, &output); err != nil {
 		t.Fatal(err)
 	}
-	context := result.HookSpecificOutput
-	if context.HookEventName != "SessionStart" || !strings.Contains(context.AdditionalContext, "roca vector query") {
+	if len(output.InjectSteps) != 1 ||
+		!strings.Contains(output.InjectSteps[0].SystemMessage.SystemMessage, "roca vector query") {
 		t.Fatalf("SessionStart did not teach semantic search: %s", body)
 	}
 	for _, skill := range []string{"roca", "roca-operations", "roca-semantica", "roca-vector"} {
-		path := filepath.Join(root, "skills", skill, "SKILL.md")
+		path := filepath.Join(config, "skills", skill, "SKILL.md")
 		if body := read(path); !strings.Contains(body, "\nname: "+skill+"\n") {
 			t.Errorf("%s has no frontmatter name %q", path, skill)
 		}
 	}
-	if _, err := os.Stat(filepath.Join(root, "mcp_config.json")); !os.IsNotExist(err) ||
-		strings.Contains(settings, `"mcpServers"`) {
+	if _, err := os.Stat(filepath.Join(home, ".gemini", "antigravity-cli", "skills")); !os.IsNotExist(err) {
+		t.Errorf("skills were written outside Antigravity's customization root: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(config, "mcp_config.json")); !os.IsNotExist(err) {
 		t.Fatalf("Antigravity received MCP configuration: %v", err)
+	}
+	if got := read(cliSettingsPath); got != cliSettings {
+		t.Fatalf("Antigravity CLI settings changed to %s", got)
 	}
 
 	if result := world.runAt(home, binary, "hooks", "uninstall", "antigravity"); result.code != 0 {
@@ -100,10 +121,10 @@ func TestRealBinaryInstallsAntigravityHooksAndSkills(t *testing.T) {
 	if err := json.Unmarshal([]byte(original), &before); err != nil {
 		t.Fatal(err)
 	}
-	if err := json.Unmarshal([]byte(read(settingsPath)), &after); err != nil {
+	if err := json.Unmarshal([]byte(read(hooksPath)), &after); err != nil {
 		t.Fatal(err)
 	}
 	if !reflect.DeepEqual(before, after) {
-		t.Fatalf("operator's settings changed from %v to %v", before, after)
+		t.Fatalf("operator's hooks changed from %v to %v", before, after)
 	}
 }

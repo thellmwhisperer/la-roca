@@ -142,7 +142,7 @@ func TestRuntimesAreTheSkillSeatsThisProductMeasured(t *testing.T) {
 func TestPathResolvesEachRuntimeUnderATempHome(t *testing.T) {
 	home := t.TempDir()
 	roots := map[string][]string{
-		"antigravity": {".gemini", "antigravity-cli"},
+		"antigravity": {".gemini", "config"},
 
 		"claude":   {".claude"},
 		"codex":    {".codex"},
@@ -190,7 +190,7 @@ func TestPathHonoursRuntimeEnvOverrides(t *testing.T) {
 			}
 			wantRoot := elsewhere
 			if runtime == "antigravity" {
-				wantRoot = filepath.Join(home, ".gemini", "antigravity-cli")
+				wantRoot = filepath.Join(home, ".gemini", "config")
 			}
 			if !strings.HasPrefix(got, wantRoot) {
 				t.Errorf("%s %s path = %s, want under %s", runtime, owned.name, got, wantRoot)

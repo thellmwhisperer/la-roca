@@ -76,7 +76,7 @@ dist: $(DIST_TARGETS) vector-dist ## Build native vector payloads plus the Windo
 
 .PHONY: test
 test: ## Unit and contract tests
-	go test -timeout 30m ./...
+	go test ./...
 
 .PHONY: codex-identity-test
 codex-identity-test: build ## Paired Codex session identity regression on a declared lab

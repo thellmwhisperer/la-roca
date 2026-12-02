@@ -49,22 +49,23 @@ func decodeHookDocument(runtime, previous string) (map[string]any, error) {
 
 // jsonHookTree hands back the hooks table and the entries of one event, and
 // refuses a document shaped in a way this product cannot edit without guessing.
-func jsonHookTree(runtime, event string, settings map[string]any) (hooks map[string]any, entries []any, err error) {
-	raw, present := settings["hooks"]
+func jsonHookTree(runtime string, spec hookRuntime, settings map[string]any) (hooks map[string]any, entries []any, err error) {
+	member := spec.table()
+	raw, present := settings[member]
 	if !present || raw == nil {
 		return map[string]any{}, nil, nil
 	}
 	hooks, ok := raw.(map[string]any)
 	if !ok {
-		return nil, nil, fmt.Errorf("%s hooks must be an object", runtime)
+		return nil, nil, fmt.Errorf("%s %s must be an object", runtime, member)
 	}
-	rawEntries, present := hooks[event]
+	rawEntries, present := hooks[spec.event]
 	if !present || rawEntries == nil {
 		return hooks, nil, nil
 	}
 	entries, ok = rawEntries.([]any)
 	if !ok {
-		return nil, nil, fmt.Errorf("%s hooks.%s must be an array", runtime, event)
+		return nil, nil, fmt.Errorf("%s %s.%s must be an array", runtime, member, spec.event)
 	}
 	return hooks, entries, nil
 }
@@ -89,7 +90,7 @@ func hookCommandsOf(entry any, nested bool) []map[string]any {
 
 func jsonHookEntry(spec hookRuntime, command string) map[string]any {
 	hook := map[string]any{"command": command}
-	if spec.nested {
+	if spec.nested || spec.typed {
 		hook["type"] = "command"
 	}
 	if spec.timeoutKey != "" {
@@ -112,7 +113,7 @@ func installJSONSessionHook(runtime, path, executable string, req SessionRequest
 		if err != nil {
 			return "", err
 		}
-		hooks, entries, err := jsonHookTree(runtime, spec.event, settings)
+		hooks, entries, err := jsonHookTree(runtime, spec, settings)
 		if err != nil {
 			return "", err
 		}
@@ -130,7 +131,7 @@ func installJSONSessionHook(runtime, path, executable string, req SessionRequest
 			entries = append(entries, jsonHookEntry(spec, command))
 		}
 		hooks[spec.event] = entries
-		next, err := agentcfg.ReplaceMember(previous, "hooks", hooks)
+		next, err := agentcfg.ReplaceMember(previous, spec.table(), hooks)
 		if err != nil {
 			return "", err
 		}
@@ -174,12 +175,12 @@ func uninstallJSONSessionHook(runtime, path string) (agentcfg.Outcome, string, e
 	outcome, err := editHookDocument(runtime, path, func(previous string) (string, error) {
 		settings, err := decodeHookDocument(runtime, previous)
 		if err != nil {
-			warning = foreignHookDocumentWarning(runtime, path, spec.event)
+			warning = foreignHookDocumentWarning(runtime, path, spec)
 			return previous, nil
 		}
-		hooks, entries, err := jsonHookTree(runtime, spec.event, settings)
+		hooks, entries, err := jsonHookTree(runtime, spec, settings)
 		if err != nil {
-			warning = foreignHookDocumentWarning(runtime, path, spec.event)
+			warning = foreignHookDocumentWarning(runtime, path, spec)
 			return previous, nil
 		}
 		remaining, withdrawn := withoutJSONHook(entries, spec.nested, matcher)
@@ -192,9 +193,9 @@ func uninstallJSONSessionHook(runtime, path string) (agentcfg.Outcome, string, e
 			hooks[spec.event] = remaining
 		}
 		if len(hooks) == 0 {
-			return agentcfg.ReplaceMember(previous, "hooks", nil)
+			return agentcfg.ReplaceMember(previous, spec.table(), nil)
 		}
-		return agentcfg.ReplaceMember(previous, "hooks", hooks)
+		return agentcfg.ReplaceMember(previous, spec.table(), hooks)
 	}, false)
 	return outcome, warning, err
 }
@@ -248,8 +249,8 @@ func stringMember(object map[string]any, key string) string {
 	return value
 }
 
-func foreignHookDocumentWarning(runtime, path, event string) string {
+func foreignHookDocumentWarning(runtime, path string, spec hookRuntime) string {
 	return fmt.Sprintf("warning: %s is not readable as %s hooks, so nothing there was "+
-		"changed; remove the hooks.%s entry whose command contains "+
-		"`hooks run session --runtime %s` by hand", path, runtime, event, runtime)
+		"changed; remove the %s.%s entry whose command contains "+
+		"`hooks run session --runtime %s` by hand", path, runtime, spec.table(), spec.event, runtime)
 }

@@ -103,7 +103,7 @@ var rootOf = map[string]struct {
 	dir             []string
 	optIn           bool
 }{
-	agentcfg.RuntimeAntigravity: {dir: []string{".gemini", "antigravity-cli"}, optIn: true},
+	agentcfg.RuntimeAntigravity: {dir: []string{".gemini", "config"}, optIn: true},
 
 	agentcfg.RuntimeClaude:   {dirVar: "CLAUDE_CONFIG_DIR", dir: []string{".claude"}},
 	agentcfg.RuntimeCodex:    {dirVar: "CODEX_HOME", dir: []string{".codex"}},
