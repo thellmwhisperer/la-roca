@@ -52,7 +52,8 @@ you need the full-text leg fused with the semantic results.
 
 Init installs the skills into every runtime it detects. If your runtime was not
 detected, use `roca skill install codex` (or `claude`, `opencode`, `pi`,
-`hermes`, or `zcode`) as a fallback. ZCode is opt-in: init does not seed it.
+`hermes`, `zcode`, or `antigravity`) as a fallback. ZCode and Antigravity are
+opt-in: init does not seed them.
 
 Search needs no answering-model account or login. Supported on macOS and Linux.
 On Windows, use WSL (first class): Linux
@@ -102,13 +103,13 @@ One opt-in session hook loads both automatically, and it is the same hook on
 every harness La Roca supports:
 
 ```sh
-roca hooks install <claude|codex|cursor|opencode|pi|zcode> --pills --handoff
+roca hooks install <antigravity|claude|codex|cursor|opencode|pi|zcode> --pills --handoff
 roca hooks uninstall <runtime>
 ```
 
 Every install writes into the file that harness already reads — Claude's
 settings, Codex's and Cursor's `hooks.json`, a pi extension, an OpenCode
-plugin, ZCode's nested config and wrapper — beside whatever hooks are already
+plugin, ZCode's nested config and wrapper, Antigravity's `hooks.json` — beside whatever hooks are already
 there, never over them. On session start it injects La Roca's search craft plus
 the project's pills and latest handoff. A handoff is stored only when you
 explicitly ask. The session you open today knows what Codex did last night,

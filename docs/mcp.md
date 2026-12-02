@@ -305,6 +305,7 @@ runtime receives `skills/roca/SKILL.md`, `skills/roca-operations/SKILL.md`,
 | `pi` | `$PI_CODING_AGENT_DIR`/`~/.pi/agent` |
 | `qwen` | `$QWEN_HOME`/`~/.qwen` |
 | `zcode` | `$ZCODE_HOME`/`~/.zcode` (opt-in: init and update do not seed it) |
+| `antigravity` | `~/.gemini/config` (opt-in: init and update do not seed it; `roca hooks install antigravity` also writes it) |
 
 Only those files are created or refreshed. Explicit markers divide the shipped
 SYSTEM zone from the operator's USER zone. Re-running is a no-op when SYSTEM
