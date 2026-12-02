@@ -142,16 +142,17 @@ func TestRuntimesAreTheSkillSeatsThisProductMeasured(t *testing.T) {
 func TestPathResolvesEachRuntimeUnderATempHome(t *testing.T) {
 	home := t.TempDir()
 	roots := map[string][]string{
+		"claude":   {".claude"},
+		"codex":    {".codex"},
+		"cursor":   {".cursor"},
+		"grok":     {".grok"},
+		"hermes":   {".hermes"},
+		"opencode": {".config", "opencode"},
+		"pi":       {".pi", "agent"},
+		"qwen":     {".qwen"},
+		"zcode":    {".zcode"},
+
 		"antigravity": {".gemini", "config"},
-		"claude":      {".claude"},
-		"codex":       {".codex"},
-		"cursor":      {".cursor"},
-		"grok":        {".grok"},
-		"hermes":      {".hermes"},
-		"opencode":    {".config", "opencode"},
-		"pi":          {".pi", "agent"},
-		"qwen":        {".qwen"},
-		"zcode":       {".zcode"},
 	}
 	for runtime, dir := range roots {
 		for _, owned := range ownedSkillDestinations {
