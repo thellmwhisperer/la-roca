@@ -50,7 +50,8 @@ whose binary moved instead of adding a second one.
 `roca hooks install <runtime>` installs one session-start hook, and it is the
 same hook on every supported harness: `antigravity`, `claude`, `codex`,
 `cursor`, `opencode`, `pi` and `zcode`. Installing `antigravity` also writes
-the La Roca skills into `~/.gemini/config/skills/`. On session start it injects a fixed SYSTEM fragment — vectors
+the La Roca skills into `~/.gemini/config/skills/`, and uninstalling it
+removes them again; skill folders La Roca did not write stay. On session start it injects a fixed SYSTEM fragment — vectors
 first, `roca exec` with the semantic catalog, `roca query` as last resort, and
 never sqlite3 or python over the `.db` files — plus one line naming each alias
 `roca exec` attaches under the current features and its tables, so a fresh
