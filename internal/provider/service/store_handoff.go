@@ -14,7 +14,7 @@ import (
 // into source_agent. A handoff is a session-continuity record, not a worker
 // progress receipt.
 var sessionHandoffHarnesses = map[string]bool{
-	"claude": true, "claude-code": true,
+	"antigravity": true, "claude": true, "claude-code": true,
 	"codex": true, "cursor": true, "grok": true,
 	"hermes": true, "opencode": true, "pi": true, "qwen": true,
 	"zcode": true,
@@ -23,6 +23,7 @@ var sessionHandoffHarnesses = map[string]bool{
 // sessionAgentAliases map MCP clientInfo names and other runtime aliases onto
 // the canonical harness the allowlist already knows.
 var sessionAgentAliases = map[string]string{
+	"agy":            "antigravity",
 	"claude-desktop": "claude",
 	"claude desktop": "claude",
 	"cowork":         "claude",

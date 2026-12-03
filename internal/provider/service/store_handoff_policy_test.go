@@ -77,6 +77,25 @@ func TestStoreAcceptsAStructuredSessionHandoff(t *testing.T) {
 	}
 }
 
+func TestStoreHandoffAntigravity(t *testing.T) {
+	for _, surface := range []string{service.SurfaceCLI, service.SurfaceMCP} {
+		for _, agent := range []string{"antigravity", "agy"} {
+			t.Run(surface+"/"+agent, func(t *testing.T) {
+				svc, _ := serviceWithPaths(t)
+				req := sessionHandoff("Antigravity session")
+				req.Authorship = service.Authorship{Agent: agent, Surface: surface}
+				result, err := svc.Store(t.Context(), req)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if result.ID == 0 || result.Layer != "handoff" {
+					t.Fatalf("accepted write = %+v", result)
+				}
+			})
+		}
+	}
+}
+
 func TestCanonicalSessionAgentMapsRuntimeAliases(t *testing.T) {
 	tests := []struct {
 		in, want string
