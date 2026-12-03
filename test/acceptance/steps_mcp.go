@@ -190,7 +190,7 @@ func (m *world) iStoreASessionHandoffOverMCP() error {
 func (m *world) iStoreTheSameSessionHandoffThroughTheCLI() error {
 	_, err := m.runWith("roca store session handoff", []string{
 		"store", "--layer", "handoff", "--content", sessionHandoffContent,
-		"--origin", "agent", "--agent", "claude", "--model", "sonnet",
+		"--origin", "agent", "--agent", m.plug.clientName, "--model", "sonnet",
 	})
 	return err
 }
