@@ -74,7 +74,8 @@ func TestAntigravityHooksTeachTheBinary(t *testing.T) {
 		}
 		firstInstall, hookCommand = string(body), entries[0].Command
 	}
-	for _, name := range []string{"roca", "roca-operations", "roca-vector", "roca-semantica"} {
+	skillNames := []string{"roca", "roca-operations", "roca-vector", "roca-semantica"}
+	for _, name := range skillNames {
 		body, err := os.ReadFile(filepath.Join(config, "skills", name, "SKILL.md"))
 		if err != nil {
 			t.Fatal(err)
@@ -114,6 +115,85 @@ func TestAntigravityHooksTeachTheBinary(t *testing.T) {
 	}
 	if body, err := os.ReadFile(hooks); err != nil || string(body) != before {
 		t.Fatalf("hooks.json after withdrawal: %s (%v)", body, err)
+	}
+	for _, name := range skillNames {
+		path := filepath.Join(config, "skills", name)
+		if _, err := os.Lstat(path); !os.IsNotExist(err) {
+			t.Errorf("skill folder %s after withdrawal: want absent, stat error %v", path, err)
+		}
+	}
+	operatorSkill := filepath.Join(config, "skills", "operator", "SKILL.md")
+	if body, err := os.ReadFile(operatorSkill); err != nil || string(body) != operatorFiles[operatorSkill] {
+		t.Errorf("operator skill after withdrawal: %q (%v)", body, err)
+	}
+	// A later uninstall must leave a replacement skill at a withdrawn path alone.
+	replacement := filepath.Join(config, "skills", "roca", "SKILL.md")
+	const replacementBody = "---\nname: roca\ndescription: Local skill\n---\n"
+	if err := writeAcceptanceFixture(replacement, replacementBody); err != nil {
+		t.Fatal(err)
+	}
+	if run := world.run("hooks", "uninstall", "antigravity", "--read-only"); run.code != 0 {
+		t.Fatalf("repeat hooks uninstall antigravity: %+v", run)
+	}
+	if body, err := os.ReadFile(replacement); err != nil || string(body) != replacementBody {
+		t.Errorf("replacement skill after repeated withdrawal: %q (%v)", body, err)
+	}
+}
+
+func TestAntigravityHooksRetrySkillWithdrawal(t *testing.T) {
+	binary, err := rocaBinary()
+	if err != nil {
+		t.Fatal(err)
+	}
+	home := t.TempDir()
+	world := &distributionWorld{home: home, installed: binary}
+	if run := world.run("hooks", "install", "antigravity", "--read-only"); run.code != 0 {
+		t.Fatalf("hooks install antigravity: %+v", run)
+	}
+
+	registry := filepath.Join(home, ".roca", "artifacts.json")
+	registryBody, err := os.ReadFile(registry)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(registry, []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if run := world.run("hooks", "uninstall", "antigravity", "--read-only"); run.code == 0 ||
+		!strings.Contains(run.stderr, "read artifact registry") {
+		t.Fatalf("uninstall with unreadable registry: %+v", run)
+	}
+	if err := os.WriteFile(registry, registryBody, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	path := filepath.Join(home, ".gemini", "config", "skills", "roca", "SKILL.md")
+	saved := filepath.Join(home, "saved-skill.md")
+	if err := os.Rename(path, saved); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(path, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if run := world.run("hooks", "uninstall", "antigravity", "--read-only"); run.code == 0 ||
+		!strings.Contains(run.stderr, "read "+path) {
+		t.Fatalf("uninstall with an unreadable skill: %+v", run)
+	}
+	sibling := filepath.Join(filepath.Dir(filepath.Dir(path)), "roca-semantica")
+	if _, err := os.Lstat(sibling); !os.IsNotExist(err) {
+		t.Fatalf("sibling skill after partial withdrawal: want absent, stat error %v", err)
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(saved, path); err != nil {
+		t.Fatal(err)
+	}
+	if run := world.run("hooks", "uninstall", "antigravity", "--read-only"); run.code != 0 {
+		t.Fatalf("retry hooks uninstall antigravity: %+v", run)
+	}
+	if _, err := os.Lstat(filepath.Dir(path)); !os.IsNotExist(err) {
+		t.Errorf("skill folder after retry: want absent, stat error %v", err)
 	}
 }
 
