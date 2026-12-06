@@ -1,0 +1,18 @@
+name: Review label
+
+# review-required blocks the merge until the review swaps it for review-completed.
+on:
+  pull_request:
+    types: [opened, reopened, synchronize, labeled, unlabeled]
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  review-label:
+    name: Review label
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: sh scripts/review-label.sh "${{ join(github.event.pull_request.labels.*.name, ',') }}"
