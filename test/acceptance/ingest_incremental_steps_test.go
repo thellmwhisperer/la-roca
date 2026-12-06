@@ -3,9 +3,11 @@
 package acceptance
 
 import (
+	"database/sql"
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/cucumber/godog"
@@ -17,6 +19,14 @@ func registerIngestIncrementalSteps(ctx *godog.ScenarioContext, w *ingestAccepta
 			return err
 		}
 		return w.runIngest(false)
+	})
+	ctx.Given(`^an unchanged Claude transcript with a partial end time stored by the old reader$`, w.seedOldClaudeEndTime)
+	ctx.Then(`^the stored Claude session ends at its last answer$`, func() error {
+		if w.last.code != 0 {
+			return fmt.Errorf("ingest exited %d: %s%s", w.last.code, w.last.stdout, w.last.stderr)
+		}
+		return expectQueryCount(w, `SELECT COUNT(*) FROM sessions WHERE session_id = '`+claudeAcceptanceSession+
+			`' AND ended_at = '2026-08-01T10:05:30Z'`, 1)
 	})
 	ctx.Given(`^the unchanged session file can no longer be opened$`, func() error {
 		return os.Chmod(w.fixturePath, 0)
@@ -78,6 +88,26 @@ func registerIngestIncrementalSteps(ctx *godog.ScenarioContext, w *ingestAccepta
 		}
 		return w.runIngest(false)
 	})
+	ctx.Given(`^a Codex history file with one question has already been ingested$`, func() error {
+		w.fixturePath = filepath.Join(w.home, ".codex", "history.jsonl")
+		if err := writeFixture(w.fixturePath, `{"session_id":"repeated-history","ts":1785578401,"text":"sigue"}`+"\n"); err != nil {
+			return err
+		}
+		if err := w.runIngest(false); err != nil {
+			return err
+		}
+		return expectQueryCount(w, `SELECT COUNT(*) FROM exchanges WHERE session_id = 'repeated-history'`, 1)
+	})
+	ctx.Given(`^a running (Claude|Cowork) session( with a tool call)? has already been ingested$`, func(source, call string) error {
+		prefix := growingClaudePrefix
+		if call != "" {
+			prefix += growingClaudeFollowup + growingClaudeCall
+		}
+		if err := w.seedGrowingClaudeTranscript(source == "Cowork", prefix); err != nil {
+			return err
+		}
+		return w.runIngest(false)
+	})
 	ctx.When(`^I run ingest again$`, func() error { return w.runIngest(false) })
 	ctx.When(`^I run ingest twice in a row$`, func() error {
 		if err := w.runIngest(false); err != nil {
@@ -110,6 +140,24 @@ func registerIngestIncrementalSteps(ctx *godog.ScenarioContext, w *ingestAccepta
 		}
 		return w.runIngest(false)
 	})
+	ctx.When(`^the same question is appended and I run ingest again$`, func() error {
+		return w.ingestAppendedTail(`{"session_id":"repeated-history","ts":1785578402,"text":"sigue"}` + "\n")
+	})
+	ctx.Then(`^both questions are stored as in a fresh ingest$`, w.expectRepeatedHistoryMatchesFresh)
+	ctx.When(`^I append a turn with user text blocks and run ingest again$`, func() error {
+		return w.ingestAppendedTail(growingClaudeFollowup)
+	})
+	ctx.When(`^I append a tool call and run ingest again$`, func() error {
+		return w.ingestAppendedTail(growingClaudeCall)
+	})
+	ctx.When(`^I append its rejection with user text and a later answer and run ingest again$`, func() error {
+		return w.ingestAppendedTail(growingClaudeTail)
+	})
+	ctx.When(`^I append a user message followed by the tool error and run ingest again$`, func() error {
+		return w.ingestAppendedTail(lateClaudeToolErrorTail)
+	})
+	ctx.Then(`^the session end, tool count, verdict and token counts match a fresh ingest$`, w.expectGrowingClaudeMatchesFresh)
+	ctx.Then(`^a shorter transcript can be retried after a tool read failure without losing the call$`, w.expectGrowingClaudeRetry)
 	ctx.When(`^I select the newer OpenAI export and run ingest$`, func() error {
 		export := filepath.Join(w.home, "declared-openai-export-v2")
 		w.exportPath = export
@@ -270,6 +318,231 @@ func registerIngestIncrementalSteps(ctx *godog.ScenarioContext, w *ingestAccepta
 		return expectQueryCount(w, `SELECT COUNT(*) FROM sessions
 			WHERE source_agent IN ('claude-web', 'chatgpt-web')`, 0)
 	})
+}
+
+const growingClaudePrefix = `{"type":"user","timestamp":"2026-08-01T10:00:00Z","message":{"content":"Are you ready?"}}
+{"type":"assistant","timestamp":"2026-08-01T10:00:05Z","message":{"content":[{"type":"text","text":"Ready"}]}}
+`
+
+const growingClaudeFollowup = `{"type":"user","timestamp":"2026-08-01T10:00:06Z","message":{"content":[{"type":"text","text":"Read the contract"}]}}
+{"type":"assistant","timestamp":"2026-08-01T10:00:10Z","message":{"usage":{"input_tokens":3,"output_tokens":2},"content":[{"type":"text","text":"Working on it"}]}}
+`
+
+const growingClaudeCall = `{"type":"assistant","timestamp":"2026-08-01T10:00:11Z","message":{"usage":{"input_tokens":6,"output_tokens":4},"content":[{"type":"tool_use","id":"read-1","name":"Read","input":{"path":"contract"}}]}}
+`
+
+const growingClaudeTail = `{"type":"user","timestamp":"2026-08-01T10:05:00Z","message":{"content":[{"type":"text","text":"Stop reading"},{"type":"tool_result","tool_use_id":"read-1","is_error":true,"content":"rejected"}]}}
+{"type":"assistant","timestamp":"2026-08-01T10:05:30Z","message":{"usage":{"input_tokens":5,"output_tokens":3},"content":[{"type":"text","text":"Stopped"}]}}
+`
+
+const lateClaudeToolErrorTail = `{"type":"user","timestamp":"2026-08-01T10:05:00Z","message":{"content":"Stop reading"}}
+{"type":"user","timestamp":"2026-08-01T10:05:01Z","message":{"content":[{"type":"tool_result","tool_use_id":"read-1","is_error":true,"content":"rejected"}]}}
+{"type":"assistant","timestamp":"2026-08-01T10:05:30Z","message":{"usage":{"input_tokens":5,"output_tokens":3},"content":[{"type":"text","text":"Stopped"}]}}
+`
+
+func (w *ingestAcceptanceWorld) seedGrowingClaudeTranscript(cowork bool, content string) error {
+	if cowork {
+		if err := w.seedCoworkSession(); err != nil {
+			return err
+		}
+	} else {
+		w.sessionID = claudeAcceptanceSession
+		w.fixturePath = filepath.Join(w.home, ".claude", "projects", "-growing", claudeAcceptanceSession+".jsonl")
+	}
+	return writeFixture(w.fixturePath, content)
+}
+
+func (w *ingestAcceptanceWorld) seedOldClaudeEndTime() error {
+	if err := w.seedGrowingClaudeTranscript(false, growingClaudePrefix+growingClaudeFollowup+growingClaudeCall+growingClaudeTail); err != nil {
+		return err
+	}
+	if err := w.runIngest(false); err != nil {
+		return err
+	}
+	db, err := w.openDB()
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	// Recreate the old stored state without changing the transcript or the file's stamp.
+	const oldVersion = "claude-session-v6"
+	const partialEnd = "2026-08-01T10:00:05Z"
+	if _, err := db.Exec(`UPDATE ingest_file_state
+		SET fingerprint = substr(fingerprint, 1, instr(fingerprint, ':parser:') - 1) || ':parser:' || ?1,
+		    metadata = json_set(metadata, '$.parser_version', ?1)
+		WHERE path = ?2`, oldVersion, w.fixturePath); err != nil {
+		return err
+	}
+	if _, err := db.Exec(`UPDATE sessions SET ended_at = ? WHERE session_id = ?`,
+		partialEnd, claudeAcceptanceSession); err != nil {
+		return err
+	}
+	return expectQueryCount(w, `SELECT COUNT(*) FROM sessions WHERE session_id = '`+claudeAcceptanceSession+
+		`' AND ended_at = '`+partialEnd+`'`, 1)
+}
+
+func (w *ingestAcceptanceWorld) ingestAppendedTail(tail string) error {
+	f, err := os.OpenFile(w.fixturePath, os.O_WRONLY|os.O_APPEND, 0o600)
+	if err != nil {
+		return err
+	}
+	_, writeErr := f.WriteString(tail)
+	closeErr := f.Close()
+	if writeErr != nil {
+		return writeErr
+	}
+	if closeErr != nil {
+		return closeErr
+	}
+	return w.runIngest(false)
+}
+
+func (w *ingestAcceptanceWorld) withFreshIngest(check func(*ingestAcceptanceWorld) error) error {
+	home, err := acceptanceTempDir("ingest-fresh-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(home)
+	fresh := ingestAcceptanceWorld{binary: w.binary, home: home, dbPath: filepath.Join(home, ".roca", "roca.db")}
+	result, err := fresh.runCommand("init", "--db-path", fresh.dbPath, "--json")
+	if err != nil {
+		return err
+	}
+	if result.code != 0 {
+		return fmt.Errorf("initialize fresh home: code %d: %s", result.code, result.stderr)
+	}
+	transcript, err := os.ReadFile(w.fixturePath)
+	if err != nil {
+		return err
+	}
+	if filepath.Base(w.fixturePath) == "audit.jsonl" {
+		err = fresh.seedGrowingClaudeTranscript(true, string(transcript))
+	} else {
+		fresh.sessionID = w.sessionID
+		var path string
+		if path, err = filepath.Rel(w.home, w.fixturePath); err == nil {
+			err = writeFixture(filepath.Join(home, path), string(transcript))
+		}
+	}
+	if err != nil {
+		return err
+	}
+	if err := fresh.runIngest(false); err != nil {
+		return err
+	}
+	return check(&fresh)
+}
+
+func (w *ingestAcceptanceWorld) expectRepeatedHistoryMatchesFresh() error {
+	const query = `SELECT exchange_number || ' ' || human_timestamp || ' ' || human_text
+		FROM exchanges WHERE session_id = 'repeated-history' ORDER BY exchange_number`
+	return w.withFreshIngest(func(fresh *ingestAcceptanceWorld) error {
+		want, err := fresh.queryStrings(query)
+		if err != nil {
+			return err
+		}
+		got, err := w.queryStrings(query)
+		if err != nil {
+			return err
+		}
+		expected := []string{"1 2026-08-01T10:00:01Z sigue", "2 2026-08-01T10:00:02Z sigue"}
+		if !slices.Equal(want, expected) || !slices.Equal(got, want) {
+			return fmt.Errorf("repeated ingests = %q, fresh ingest = %q, want %q", got, want, expected)
+		}
+		return nil
+	})
+}
+
+func (w *ingestAcceptanceWorld) expectGrowingClaudeMatchesFresh() error {
+	return w.withFreshIngest(func(fresh *ingestAcceptanceWorld) error {
+		want, err := fresh.growingClaudeSnapshot()
+		if err != nil {
+			return fmt.Errorf("read fresh ingest: %w", err)
+		}
+		if expected := (growingClaudeSnapshot{"2026-08-01T10:05:30Z", 5, 1, 1, 9, 6, "rejected"}); want != expected {
+			return fmt.Errorf("fresh ingest = %+v, want %+v", want, expected)
+		}
+		got, err := w.growingClaudeSnapshot()
+		if err != nil {
+			return fmt.Errorf("read repeated ingests: %w", err)
+		}
+		if got != want {
+			return fmt.Errorf("repeated ingests = %+v, fresh ingest = %+v", got, want)
+		}
+		return nil
+	})
+}
+
+func (w *ingestAcceptanceWorld) expectGrowingClaudeRetry() error {
+	if err := os.WriteFile(w.fixturePath, []byte(growingClaudePrefix+growingClaudeFollowup), 0o600); err != nil {
+		return err
+	}
+	db, err := w.openDB()
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	// Keep the catalogue's column names valid and fail only a read of the stored tool.
+	if _, err := db.Exec(`ALTER TABLE tool_uses RENAME TO pragma_saved_tool_uses;
+		CREATE VIEW tool_uses AS SELECT id, session_id, exchange_number, tool_name,
+			tool_params_summary, had_error, error_message,
+			abs(-9223372036854775808) AS initiative_type, machine FROM pragma_saved_tool_uses`); err != nil {
+		return err
+	}
+	if err := w.runIngest(false); err != nil {
+		return err
+	}
+	if w.last.code == 0 || !strings.Contains(w.last.stdout, "read the attached tools") {
+		return fmt.Errorf("ingest exit %d, want a stored tool read failure: %s%s", w.last.code, w.last.stdout, w.last.stderr)
+	}
+	if _, err := db.Exec(`DROP VIEW tool_uses;
+		ALTER TABLE pragma_saved_tool_uses RENAME TO tool_uses`); err != nil {
+		return err
+	}
+	if err := w.runIngest(false); err != nil {
+		return err
+	}
+	skipped, failures, _, err := w.reportFileCounts()
+	if err != nil {
+		return err
+	}
+	if w.last.code != 0 || skipped != 0 || failures != 0 {
+		return fmt.Errorf("ingest retry exit %d, skipped files %d, errors %d", w.last.code, skipped, failures)
+	}
+	got, err := w.growingClaudeSnapshot()
+	if err != nil {
+		return err
+	}
+	if got.tools != 1 || got.hadError != 0 || got.tokensIn != 9 || got.tokensOut != 6 {
+		return fmt.Errorf("ingest retry lost the recorded call or its tokens: %+v", got)
+	}
+	return nil
+}
+
+type growingClaudeSnapshot struct {
+	endedAt                   string
+	duration, tools, hadError int
+	tokensIn, tokensOut       int
+	errorMessage              string
+}
+
+func (w *ingestAcceptanceWorld) growingClaudeSnapshot() (growingClaudeSnapshot, error) {
+	var snapshot growingClaudeSnapshot
+	db, err := sql.Open("sqlite", "file:"+w.corpusPath()+"?mode=ro")
+	if err != nil {
+		return snapshot, err
+	}
+	defer db.Close()
+	err = db.QueryRow(`SELECT s.ended_at, s.duration_minutes,
+		(SELECT COUNT(*) FROM tool_uses t WHERE t.session_id = s.session_id),
+		COALESCE(t.had_error, -1), e.tokens_in, e.tokens_out, COALESCE(t.error_message, '')
+		FROM sessions s JOIN exchanges e ON e.session_id = s.session_id
+		LEFT JOIN tool_uses t ON t.session_id = s.session_id
+			AND t.exchange_number = e.exchange_number AND t.tool_name = 'Read'
+		WHERE s.session_id = ? AND e.exchange_number = 2`, w.sessionID).
+		Scan(&snapshot.endedAt, &snapshot.duration, &snapshot.tools, &snapshot.hadError,
+			&snapshot.tokensIn, &snapshot.tokensOut, &snapshot.errorMessage)
+	return snapshot, err
 }
 
 func copyAnthropicExportFixture(target string) error {

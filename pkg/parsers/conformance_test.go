@@ -68,6 +68,7 @@ var expectedCanonicalHarnesses = map[Kind]string{
 	KindSubagent:                "Claude Code",
 	KindPiSession:               "Pi",
 	KindQwenCode:                "Qwen Code",
+	KindAntigravitySession:      "Antigravity",
 	KindGLMSkill:                "GLM",
 	KindClaudeWebConversations:  "Claude Web",
 	KindClaudeWebMemories:       "Claude Web",

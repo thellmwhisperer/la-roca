@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -245,6 +246,7 @@ func (w *writer) sessionWithPolicy(ctx context.Context, session parsers.Session,
 
 	reconcileOrphans := session.OrphanedTools != nil && !session.Incremental
 	var unresolvedOrphanTools []parsers.ToolUse
+	var attached map[int][]parsers.ToolUse
 	for _, exchange := range session.Exchanges {
 		number := exchange.Number
 		known, identityKnown := assigned[exchange.SourceID]
@@ -285,7 +287,13 @@ func (w *writer) sessionWithPolicy(ctx context.Context, session parsers.Session,
 		if session.ExchangeNumbersAuthoritative && !identityKnown && exchange.SourceID == "" {
 			if stored, exists := matcher.byNumber[number]; exists {
 				_, conflicts := compareContent(stored, exchange)
-				if conflicts {
+				conflicts = conflicts || stored.agentText == "" && exchange.AgentText != ""
+				if !conflicts && attached == nil {
+					if attached, err = w.attachedTools(ctx, session.ID); err != nil {
+						return counts, err
+					}
+				}
+				if conflicts || toolsGrew(attached[number], exchange.Tools) {
 					thinking, tools, err := w.replaceExchange(ctx, session.ID, stored, exchange)
 					if err != nil {
 						return counts, err
@@ -321,7 +329,12 @@ func (w *writer) sessionWithPolicy(ctx context.Context, session parsers.Session,
 			}
 		}
 		if !identityKnown {
-			matched, outcome = matcher.match(number, exchange, session.HistoryFallback)
+			if session.SourceAgent != "antigravity" {
+				matched, outcome = matcher.match(number, exchange, session.HistoryFallback, session.Incremental)
+			} else if stored, exists := matcher.byNumber[number]; exists {
+				// A transcript's turn ordinal distinguishes repeated visible text.
+				matched, outcome = stored, exchangeMatched
+			}
 		}
 		if outcome == exchangeMatched {
 			if !matched.numberValid {
@@ -770,7 +783,7 @@ func (m *exchangeMatcher) addStored(stored storedExchange) {
 }
 
 func (m *exchangeMatcher) match(number int, exchange parsers.Exchange,
-	historyFallback bool) (storedExchange, exchangeMatch) {
+	historyFallback, incremental bool) (storedExchange, exchangeMatch) {
 	identity := incomingIdentity(number, exchange)
 	timestampsPresent := false
 	timestampsAmbiguous := false
@@ -802,7 +815,9 @@ func (m *exchangeMatcher) match(number int, exchange parsers.Exchange,
 		}
 		timestampsAmbiguous = len(candidates) > 1
 	}
-	if key, ok := contentAnchor(exchange.HumanText, exchange.AgentText); ok {
+	// A cursor tail omits the earlier turns that would have claimed their rows
+	// during a full read. Matching their text alone can swallow a new turn.
+	if key, ok := contentAnchor(exchange.HumanText, exchange.AgentText); ok && !incremental {
 		stored := compatibleCandidates(m.byContent[key], exchange)
 		candidates, sameClaim, _ := m.unclaimed(stored, identity)
 		if sameClaim {
@@ -1179,9 +1194,11 @@ func (w *writer) registerSession(ctx context.Context, session parsers.Session,
 //
 // A snapshot artefact (a desktop
 // metadata file, a database row) states the session's current state, so its
-// non-empty fields win. A cursor tail advances the observed time span. Other
-// transcript readings only fill NULL identity fields because they cannot know
-// better than the metadata file that named the session.
+// non-empty fields win. A cursor tail advances the observed time span, and so
+// does a full reading that starts at the instant the row already holds: that
+// is the same transcript read again after it grew. Other transcript readings
+// only fill NULL identity fields because they cannot know better than the
+// metadata file that named the session.
 //
 // The title never overwrites a title that is already there: the first writer with
 // a real one keeps it, or two sources would take turns renaming the session.
@@ -1202,7 +1219,8 @@ func (w *writer) refreshSession(ctx context.Context, session parsers.Session, cu
 		setSurface, setProject, setStarted, setEnded, setDuration =
 			"COALESCE(?, source_surface)",
 			"COALESCE(?, project)", "COALESCE(?, started_at)", "COALESCE(?, ended_at)", "COALESCE(?, duration_minutes)"
-	} else if session.Incremental {
+	} else if session.Incremental ||
+		session.StartedAt != "" && session.StartedAt == current.text("started_at") {
 		session.StartedAt = earlierSessionInstant(current.text("started_at"), session.StartedAt)
 		session.EndedAt = laterSessionInstant(current.text("ended_at"), session.EndedAt)
 		session.DurationMinutes = mergedSessionDuration(current, session)
@@ -1531,6 +1549,42 @@ func (w *writer) insertTools(ctx context.Context, sessionID string, number any,
 		}
 	}
 	return inserted, nil
+}
+
+// attachedTools reads the calls every exchange of the session holds, in the
+// order they landed, keyed by exchange number.
+func (w *writer) attachedTools(ctx context.Context,
+	sessionID string) (map[int][]parsers.ToolUse, error) {
+	rows, err := queryRows(ctx, w.tx, `
+		SELECT exchange_number, tool_name, tool_params_summary, had_error, error_message,
+		  initiative_type
+		FROM tool_uses WHERE session_id = ? AND exchange_number IS NOT NULL ORDER BY id`, sessionID)
+	if err != nil {
+		return nil, fmt.Errorf("read the attached tools of %s: %w", sessionID, err)
+	}
+	held := map[int][]parsers.ToolUse{}
+	for _, record := range rows {
+		number, _ := record.number("exchange_number")
+		failed, _ := record.number("had_error")
+		held[int(number)] = append(held[int(number)], parsers.ToolUse{
+			Name: record.text("tool_name"), ParamsSummary: record.text("tool_params_summary"),
+			HadError: failed != 0, ErrorMessage: record.text("error_message"),
+			InitiativeType: record.text("initiative_type"),
+		})
+	}
+	return held, nil
+}
+
+// toolsGrew says whether a reading states calls or verdicts the stored ones
+// lack. A reading with fewer calls is not growth and removes nothing.
+func toolsGrew(held, read []parsers.ToolUse) bool {
+	if len(read) < len(held) {
+		return false
+	}
+	return !slices.EqualFunc(held, read, func(stored, incoming parsers.ToolUse) bool {
+		incoming.SourceID = ""
+		return stored == incoming
+	})
 }
 
 // storedOrphanedTools reads the session-level calls with the call identity

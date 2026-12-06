@@ -69,12 +69,14 @@ Feature: The MCP is a thin plug over the same core
     And the MCP store audit names agent, surface and origin
 
     Examples:
-      | client         | agent  |
-      | claude-code    | claude |
-      | claude-desktop | claude |
-      | Claude Code    | claude |
-      | codex          | codex  |
-      | ZCode          | zcode  |
+      | client         | agent       |
+      | claude-code    | claude      |
+      | claude-desktop | claude      |
+      | Claude Code    | claude      |
+      | codex          | codex       |
+      | ZCode          | zcode       |
+      | antigravity    | antigravity |
+      | agy            | antigravity |
 
   @fast
   Scenario: A worker progress note over MCP is refused with the reason named

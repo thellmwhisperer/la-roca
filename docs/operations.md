@@ -48,8 +48,10 @@ whose binary moved instead of adding a second one.
 ### Session hooks
 
 `roca hooks install <runtime>` installs one session-start hook, and it is the
-same hook on every supported harness: `claude`, `codex`, `cursor`, `opencode`,
-`pi` and `zcode`. On session start it injects a fixed SYSTEM fragment — vectors
+same hook on every supported harness: `antigravity`, `claude`, `codex`,
+`cursor`, `opencode`, `pi` and `zcode`. Installing `antigravity` also writes
+the La Roca skills into `~/.gemini/config/skills/`, and uninstalling it
+removes them again; skill folders La Roca did not write stay. On session start it injects a fixed SYSTEM fragment — vectors
 first, `roca exec` with the semantic catalog, `roca query` as last resort, and
 never sqlite3 or python over the `.db` files — plus one line naming each alias
 `roca exec` attaches under the current features and its tables, so a fresh
@@ -71,6 +73,7 @@ moved, rewritten or removed, on any of the files below.
 
 | Runtime | File this install touches | How to verify it |
 | --- | --- | --- |
+| `antigravity` | `~/.gemini/config/hooks.json` | the named hook `roca` holds a `SessionStart` command with `--runtime antigravity` and a `timeout` |
 | `claude` | `~/.claude/settings.json` (`CLAUDE_CONFIG_DIR`) | `hooks.SessionStart` holds a command ending in `hooks run session --runtime claude` |
 | `codex` | `~/.codex/hooks.json` (`CODEX_HOME`) | `hooks.SessionStart` holds the same command with `--runtime codex` and a `timeout` |
 | `cursor` | `~/.cursor/hooks.json` (`CURSOR_HOME`) | `version` is 1 and `hooks.sessionStart` holds the command with `--runtime cursor` |
@@ -90,14 +93,16 @@ The quickest end-to-end check on any of them is to run the installed command by
 hand and read its stdout: `roca hooks run session --runtime <runtime> --pills`.
 Each harness reads a different envelope, so that is what the runner writes:
 `hookSpecificOutput.additionalContext` for Claude Code and Codex,
-`additional_context` for Cursor, `additionalContext` for ZCode, and plain text
+`additional_context` for Cursor, `additionalContext` for ZCode,
+`injectSteps[].systemMessage.systemMessage` for Antigravity, and plain text
 for pi and OpenCode, whose extension and plugin inject it themselves. A runner
 that cannot reach the database still emits the fixed fragment; a harness is
 never shown a read error where its project context belongs.
 
 Each harness's own file shape decides what La Roca owns inside it. In Claude's
 and Codex's documents it is the command object; in Cursor's it is the one
-`sessionStart` entry; in ZCode's it is the nested command plus the wrapper it
+`sessionStart` entry; in Antigravity's it is the command inside the `roca`
+named hook, and other named hooks are left alone; in ZCode's it is the nested command plus the wrapper it
 names, and parent containers (`hooks`, `hooks.events`,
 `hooks.events.SessionStart`) this install created are recorded beside the config
 and pruned on uninstall only when removing La Roca's command left them empty.
@@ -157,8 +162,8 @@ The implementation is owned by the
 fragment and the per-harness envelopes),
 [`runtimes.go`](../internal/distribution/cli/hooks/runtimes.go) (the table
 of harnesses and their files),
-[`json.go`](../internal/distribution/cli/hooks/json.go) (Claude, Codex and
-Cursor), [`script.go`](../internal/distribution/cli/hooks/script.go) (pi
+[`json.go`](../internal/distribution/cli/hooks/json.go) (Claude, Codex,
+Cursor and Antigravity), [`script.go`](../internal/distribution/cli/hooks/script.go) (pi
 and OpenCode) and
 [`zcode.go`](../internal/distribution/cli/hooks/zcode.go) (ZCode). Claude
 Desktop is not part of this installer.
@@ -507,20 +512,25 @@ structured output. `--apply` performs the repair in one transaction and refuses
 read-only mode. Without a
 path it selects the installed corpus next to the selected `--db-path`.
 
-The repair keeps the lowest non-empty session ID when every non-empty copy
-has identical human and agent text at each turn number, including duplicate
-turn counts. It removes the other sessions and their exchanges, thinking
-blocks and tool uses. In the same transaction, existing session, exchange and
-thinking-block remaps that point to removed rows are redirected to the kept
-rows. Memory references move to the surviving session; if that would make a
-memory an exact duplicate of one already there, the existing memory stays and
-the duplicate is removed. Existing remaps to that duplicate memory point to
-the kept memory.
-Empty shells are removed when another copy survives. An all-empty group keeps
-its lowest session ID and removes the other shells. A group with different
-non-empty copies is listed as `different` and stays entirely unchanged,
-including its empty shells. Each plan lists the IDs to remove and their
-exchange count.
+The repair keeps the most complete copy of each group: the one with the most
+exchanges, then the most characters of human and agent text, then the lowest
+session ID. It removes the other sessions and their exchanges, thinking blocks
+and tool uses. This holds for every group, including empty shells and groups
+whose non-empty copies differ; an all-empty group keeps its lowest session ID.
+The plan marks a group whose non-empty copies have different human or agent
+text at some turn number, or different duplicate turn counts, as `different`;
+`--apply` collapses it like the others, so the shorter copies are deleted.
+Each plan lists the kept ID, the IDs to remove and their exchange count.
+In the same transaction, existing session, exchange and thinking-block remaps
+that point to removed rows are redirected to the kept rows. A removed exchange
+matches the kept exchange with the same turn number and text, or the kept
+exchange at its turn number when each copy has only one exchange there, even
+if their text differs. A removed thinking block matches the kept block with the
+same turn number and text. A remap whose removed exchange or thinking block has
+no counterpart in the kept copy is deleted. Memory references move to the
+surviving session; if that would make a memory an exact duplicate of one
+already there, the existing memory stays and the duplicate is removed. Existing
+remaps to that duplicate memory point to the kept memory.
 The archive and vector index are outside this repair; a later vector delta
 pass refreshes the index.
 
@@ -568,8 +578,9 @@ under [Memory authorship](#memory-authorship). CLI retries match the stored
 agent exactly, so distinct harness names stay distinct authors.
 
 For historical sibling session cleanup, see the [`roca dedup sessions`
-procedure](#exact-duplicate-maintenance). `roca doctor` still reports sibling
-groups and lists a query for inspecting them.
+procedure](#exact-duplicate-maintenance). `roca doctor` reports remaining sibling
+groups, names `roca dedup sessions` as the repair, and lists a query for
+inspecting them.
 
 ## Data directory
 

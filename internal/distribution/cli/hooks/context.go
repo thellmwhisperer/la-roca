@@ -117,6 +117,10 @@ func newestHandoff(svc *service.Service, ctx context.Context, project string) (s
 func SessionHookStdout(runtime, body string) string {
 	body = strings.TrimSpace(body)
 	switch runtime {
+	case agentcfg.RuntimeAntigravity:
+		return jsonLine(map[string]any{"injectSteps": []any{
+			map[string]any{"systemMessage": map[string]string{"systemMessage": body}},
+		}}, body)
 	case agentcfg.RuntimePi, agentcfg.RuntimeOpencode:
 		// pi's extension and OpenCode's plugin read stdout and inject it
 		// themselves.

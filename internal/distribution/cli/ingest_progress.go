@@ -10,6 +10,12 @@ import (
 	"github.com/thellmwhisperer/la-roca/internal/ingest"
 )
 
+var spinnerTick = 70 * time.Millisecond
+
+const clearLine = "\r\x1b[2K"
+
+var spinnerFrames = []string{"⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"}
+
 // ingestRows owns the temporary terminal block shown while sources are read.
 // It is erased before the ordered summary is printed, so the moving narration
 // becomes one final transcript instead of being repeated above it.

@@ -227,8 +227,7 @@ func (s *Service) bedrock(ctx context.Context) (*Bedrock, error) {
 
 // duplicateSessions reports historical sibling sessions: ids that differ only
 // in the last character with the same start and title. A shared stem alone is
-// not enough, two distinct conversations can share 35 characters. It only
-// reads; the copies differ in text, so which one to keep is the operator's call.
+// not enough, two distinct conversations can share 35 characters.
 func (s *Service) duplicateSessions(ctx context.Context) []string {
 	listing := `SELECT substr(session_id, 1, 35) AS stem, started_at, title, COUNT(*) AS copies, ` +
 		`group_concat(session_id, ' ') AS session_ids FROM plugin_roca_corpus.sessions ` +
@@ -248,17 +247,34 @@ func (s *Service) duplicateSessions(ctx context.Context) []string {
 		return fmt.Sprintf("%d %s%s", n, noun, strings.Repeat("s", min(n-1, 1)))
 	}
 	return []string{fmt.Sprintf("duplicate sessions: %s in %s share the id stem, started_at and title; "+
-		"nothing was changed. List them: roca exec \"%s\" --db-path %s",
-		count(extra, "extra row"), count(groups, "group"), listing, shellQuoted(s.db.Path()))}
+		"nothing was changed. Repair: roca dedup sessions --db-path %s (add --apply to write). List them: roca exec \"%s\" --db-path %s",
+		count(extra, "extra row"), count(groups, "group"), shellQuoted(s.db.Path()), listing, shellQuoted(s.db.Path()))}
 }
 
 func (s *Service) memoryCount(ctx context.Context) int {
-	statement := "SELECT COUNT(*) FROM memories"
+	var corpus string
 	for _, database := range s.resident {
 		if database.Name == rocaCorpusPluginName {
-			statement += " UNION ALL SELECT COUNT(*) FROM " + quoteSchema(database.Schema) + ".memories"
+			corpus = quoteSchema(database.Schema)
 			break
 		}
+	}
+	statement := "SELECT COUNT(*) FROM memories"
+	if database := databaseForVerb(s.resident, StoreVerb, rocaOpsPluginName); database != nil {
+		ops := quoteSchema(database.Schema)
+		// Cutover serves core custody from the ops view without opening the old core database.
+		coreOnly := "SELECT content FROM " + ops + ".core_memories"
+		if s.legacy != nil {
+			coreOnly += " UNION SELECT content FROM main.memories"
+		}
+		coreOnly += " EXCEPT SELECT content FROM " + ops + ".memories"
+		if corpus != "" {
+			coreOnly += " EXCEPT SELECT content FROM " + corpus + ".memories"
+		}
+		statement = "SELECT COUNT(*) FROM " + ops + ".memories UNION ALL SELECT COUNT(*) FROM (" + coreOnly + ")"
+	}
+	if corpus != "" {
+		statement += " UNION ALL SELECT COUNT(*) FROM " + corpus + ".memories"
 	}
 	connection, attached, err := s.openQueryConnection(ctx)
 	if err != nil {

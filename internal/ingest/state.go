@@ -23,12 +23,12 @@ import (
 // fixture folder, one parser file and one registry line.
 var parserVersions = map[parsers.Kind]string{
 	parsers.KindClaudeMemory:            "claude-memory-v2",
-	parsers.KindClaudeSession:           "claude-session-v6",
-	parsers.KindCoworkAudit:             "cowork-audit-v6",
-	parsers.KindSubagent:                "subagent-v6",
-	parsers.KindCodexSession:            "codex-session-v8",
+	parsers.KindClaudeSession:           "claude-session-v7",
+	parsers.KindCoworkAudit:             "cowork-audit-v7",
+	parsers.KindSubagent:                "subagent-v7",
+	parsers.KindCodexSession:            "codex-session-v9",
 	parsers.KindCodexHistory:            "codex-history-v2",
-	parsers.KindPiSession:               "pi-session-v7",
+	parsers.KindPiSession:               "pi-session-v8",
 	parsers.KindOpenCodeDB:              "opencode-v9",
 	parsers.KindZCodeDB:                 "zcode-3.10.2-v1",
 	parsers.KindHermesDB:                "hermes-v8",
@@ -39,7 +39,7 @@ var parserVersions = map[parsers.Kind]string{
 	parsers.KindClaudeWebDesignChats:    "claude-web-design-chats-v1",
 	parsers.KindChatGPTWebConversations: "chatgpt-web-conversations-v4",
 	parsers.KindChatGPTCodex:            "chatgpt-codex-v1",
-	parsers.KindGrokSession:             "grok-session-v4",
+	parsers.KindGrokSession:             "grok-session-v5",
 	parsers.KindGrokSessionMetadata:     "grok-session-metadata-v1",
 }
 
@@ -75,7 +75,8 @@ func readingVersion(kind parsers.Kind) string {
 }
 
 func targetFingerprint(target Target, previous ...incrementality.FileState) (string, error) {
-	if len(previous) != 0 && (target.Kind == parsers.KindZCodeMemory || target.Kind == parsers.KindGrokMemory) {
+	if len(previous) != 0 && (target.Kind == parsers.KindZCodeMemory ||
+		target.Kind == parsers.KindGrokMemory || target.Kind == parsers.KindAntigravitySession) {
 		return incrementality.CachedTargetFingerprint(incrementalityTarget(target), previous[0])
 	}
 	return incrementality.TargetFingerprint(incrementalityTarget(target))

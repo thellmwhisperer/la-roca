@@ -1,0 +1,22 @@
+{
+  "parser": "antigravity_session",
+  "destination": "corpus",
+  "source": "transcript_full.jsonl",
+  "meta": {
+    "Path": "/synthetic/agent-home/.gemini/antigravity-cli/brain/synthetic-antigravity-session/.system_generated/logs/transcript_full.jsonl",
+    "FileName": "transcript_full.jsonl",
+    "SourceAgent": "antigravity"
+  },
+  "want": {
+    "sessions": [{
+      "id": "antigravity:synthetic-antigravity-session",
+      "source_agent": "antigravity",
+      "exchanges": [{
+        "human_text": "Chart the invented moon.",
+        "agent_text": "I will check the chart.\nThe moon is cobalt.",
+        "tools": [{"name": "read_file", "params_summary": "{\"path\":\"chart.txt\"}"}]
+      }]
+    }],
+    "memories": []
+  }
+}

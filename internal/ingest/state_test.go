@@ -48,7 +48,7 @@ func TestVersionedFingerprintsForceParserBackfills(t *testing.T) {
 		version string
 	}{
 		{name: "Codex history", kind: parsers.KindCodexHistory, version: "codex-history-v2"},
-		{name: "complete Pi session", kind: parsers.KindPiSession, version: "pi-session-v7"},
+		{name: "complete Pi session", kind: parsers.KindPiSession, version: "pi-session-v8"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

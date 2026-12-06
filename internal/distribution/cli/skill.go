@@ -548,9 +548,24 @@ func hooksInstallCommand(env *cliEnv) *cobra.Command {
 	cmd := hooksEditCommand(env, "install [runtime]",
 		"Install a runtime's La Roca session hooks", "updated",
 		func(runtime, path string) (agentcfg.Outcome, string, error) {
-			return hooks.InstallRuntimeHooks(
+			var catalog string
+			if runtime == agentcfg.RuntimeAntigravity {
+				var err error
+				catalog, err = env.composedCatalogSkill()
+				if err != nil {
+					return agentcfg.Outcome{}, "", err
+				}
+			}
+			outcome, warning, err := hooks.InstallRuntimeHooks(
 				env.hooksEnv(), runtime, path, chosenExecutable(executable), force, pills, handoff)
+			if err != nil || runtime != agentcfg.RuntimeAntigravity {
+				return outcome, warning, err
+			}
+			_, failures := env.installRuntimeSkills(runtime, catalog, false, true, true)
+			return outcome, warning, errors.Join(failures...)
 		})
+	cmd.Long = cmd.Short + ". Antigravity also receives the La Roca skills.\n\n" +
+		"Supported runtimes: " + strings.Join(hooks.RuntimeNames(), ", ")
 	cmd.Flags().StringVar(&executable, "executable", "",
 		"the binary the hook launches (default: this executable; override with "+EnvExecutable+")")
 	cmd.Flags().BoolVar(&force, "force", false, "replace an edited SYSTEM fragment")
@@ -563,8 +578,37 @@ func hooksUninstallCommand(env *cliEnv) *cobra.Command {
 	return hooksEditCommand(env, "uninstall [runtime]",
 		"Withdraw a runtime's La Roca hooks, leaving its other settings in place", "withdrawn",
 		func(runtime, path string) (agentcfg.Outcome, string, error) {
-			return hooks.UninstallRuntimeHooks(env.hooksEnv(), runtime, path)
+			outcome, warning, err := hooks.UninstallRuntimeHooks(env.hooksEnv(), runtime, path)
+			if err == nil && runtime == agentcfg.RuntimeAntigravity {
+				err = env.uninstallAntigravitySkills(filepath.Dir(path))
+			}
+			return outcome, warning, err
 		})
+}
+
+func (env *cliEnv) uninstallAntigravitySkills(configDir string) error {
+	const runtime = agentcfg.RuntimeAntigravity
+	var failures []error
+	for _, name := range skill.OwnedNames() {
+		kind := artifactKindSkill
+		if name == skill.CatalogName {
+			kind = artifactKindSkillCatalog
+		}
+		path := filepath.Join(configDir, "skills", name, "SKILL.md")
+		entry, found, err := env.registeredArtifact(kind, runtime, path)
+		if err != nil {
+			return err
+		}
+		if !found {
+			continue
+		}
+		if _, err := skill.UninstallWithChecksum(runtime, path, entry.SystemSHA256); err != nil {
+			failures = append(failures, err)
+			continue
+		}
+		failures = append(failures, env.unregisterArtifact(kind, runtime, path))
+	}
+	return errors.Join(failures...)
 }
 
 func hooksRunCommand(env *cliEnv) *cobra.Command {

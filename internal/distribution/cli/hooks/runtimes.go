@@ -29,6 +29,9 @@ type hookRuntime struct {
 	// event is the member holding the session-start hooks. Harnesses disagree
 	// about its capitalization and La Roca must write theirs, not its own.
 	event string
+	// namedHook is the top-level member holding the event handlers in a
+	// named-hook document. Other JSON runtimes use the shared "hooks" member.
+	namedHook string
 	// nested marks a document whose entries group their commands under a
 	// "hooks" array, the shape Claude Code introduced and Codex adopted.
 	nested bool
@@ -44,6 +47,10 @@ type hookRuntime struct {
 }
 
 var hookRuntimes = map[string]hookRuntime{
+	agentcfg.RuntimeAntigravity: {
+		transport: transportJSONHooks, event: "SessionStart", namedHook: "roca",
+		timeoutKey: "timeout", timeout: 30, locate: antigravityHooksPath,
+	},
 	agentcfg.RuntimeClaude: {
 		transport: transportJSONHooks, event: claudeSessionStartEvent, nested: true,
 		locate: ClaudeSettingsPath,
@@ -162,6 +169,14 @@ func codexHooksPath() (string, error) {
 		return "", err
 	}
 	return filepath.Join(root, "hooks.json"), nil
+}
+
+func antigravityHooksPath() (string, error) {
+	home, err := homeDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(home, ".gemini", "config", "hooks.json"), nil
 }
 
 func cursorHooksPath() (string, error) {

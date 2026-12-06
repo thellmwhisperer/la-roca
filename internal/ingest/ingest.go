@@ -989,7 +989,7 @@ func appendableSessionKind(kind parsers.Kind) bool {
 	switch kind {
 	case parsers.KindClaudeSession, parsers.KindCoworkAudit, parsers.KindCodexSession,
 		parsers.KindCodexHistory, parsers.KindSubagent, parsers.KindPiSession,
-		parsers.KindQwenCode, parsers.KindGrokSession:
+		parsers.KindQwenCode, parsers.KindGrokSession, parsers.KindAntigravitySession:
 		return true
 	default:
 		return false
@@ -1012,6 +1012,8 @@ func prepareCursorTail(kind parsers.Kind, prefix, tail []byte) ([]byte, bool) {
 		return tail, qwenTailStartsTurn(tail)
 	case parsers.KindGrokSession:
 		return tail, grokTailStartsTurn(tail)
+	case parsers.KindAntigravitySession:
+		return tail, parsers.AntigravityStartsTurn(tail)
 	default:
 		return nil, false
 	}
@@ -1060,12 +1062,14 @@ func claudeTailStartsTurn(content []byte) bool {
 	if json.Unmarshal(line.Message.Content, &blocks) != nil {
 		return false
 	}
+	// A tool result answers a call that lives in the prefix, so a tail that
+	// opens with one cannot be read apart from it.
 	for _, block := range blocks {
-		if block.Type != "tool_result" {
-			return true
+		if block.Type == "tool_result" {
+			return false
 		}
 	}
-	return len(blocks) == 0
+	return true
 }
 
 func codexTailStartsTurn(content []byte) bool {
@@ -1314,6 +1318,9 @@ func resolveProjects(ctx context.Context, opts Options, target Target, records *
 			// deliberately not passed through path heuristics in v1.
 			continue
 		}
+		if target.Kind == parsers.KindAntigravitySession {
+			enrichAntigravitySession(ctx, target.Path, session)
+		}
 		cwd, _ := session.Metadata["cwd"].(string)
 		fromContent := ""
 		switch target.Kind {
@@ -1325,7 +1332,7 @@ func resolveProjects(ctx context.Context, opts Options, target Target, records *
 		}
 		if fromContent != "" {
 			session.Project = fromContent
-		} else if session.Project == "" {
+		} else if session.Project == "" && target.Kind != parsers.KindAntigravitySession {
 			if fromPath, ok := ProjectFromPath(target.Path, roots.Workspace); ok {
 				session.Project = fromPath
 			}

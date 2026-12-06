@@ -802,11 +802,6 @@ func btoi(value bool) int {
 	return 0
 }
 
-func matchPosition(text, term string) int {
-	position, _ := matchSpan(text, term)
-	return position
-}
-
 func matchSpan(text, term string) (int, int) {
 	lower, positions := lowerWithPositions(text)
 	for _, part := range strings.Split(term, "+") {

@@ -72,14 +72,14 @@ func TestCollapseHistoricalSiblingSessions(t *testing.T) {
 		execute(db, `UPDATE exchanges SET human_text = NULL, agent_text = '' WHERE session_id = ? AND exchange_number = 2`, id("b", suffix))
 	}
 	add("c", "0", "2026-01-01", "different sizes", 1)
-	add("c", "1", "2026-01-01", "different sizes", 2)
+	add("c", "1", "2026-01-01", "different sizes", 4)
 	add("c", "2", "2026-01-01", "different sizes", 0)
 	for _, group := range []string{"d", "e", "f", "g", "h", "j"} {
 		add(group, "0", "2026-01-01", group, 1)
 		add(group, "1", "2026-01-01", group, 1)
 	}
-	execute(db, `UPDATE exchanges SET human_text = 'different human' WHERE session_id = ?`, id("d", "1"))
-	execute(db, `UPDATE exchanges SET agent_text = 'different agent' WHERE session_id = ?`, id("e", "1"))
+	execute(db, `UPDATE exchanges SET human_text = 'different human question' WHERE session_id = ?`, id("d", "1"))
+	execute(db, `UPDATE exchanges SET agent_text = 'sapphire ans' WHERE session_id = ?`, id("e", "0"))
 	execute(db, `UPDATE exchanges SET exchange_number = 2 WHERE session_id = ?`, id("f", "1"))
 	execute(db, `UPDATE sessions SET title = 'different title' WHERE session_id = ?`, id("g", "1"))
 	execute(db, `UPDATE sessions SET started_at = '2026-01-02' WHERE session_id = ?`, id("h", "1"))
@@ -114,14 +114,32 @@ func TestCollapseHistoricalSiblingSessions(t *testing.T) {
 		}
 		return plan
 	}
+	doctorWarnings := func() []string {
+		t.Helper()
+		doctor := world.runAt(home, binary, "doctor", "--json", "--read-only")
+		var doc map[string]any
+		if err := json.Unmarshal([]byte(doctor.stdout), &doc); err != nil || doctor.code != 0 {
+			t.Fatalf("doctor: %v: %+v", err, doctor)
+		}
+		return duplicateSessionWarnings(doc)
+	}
 	beforeCounts := counts()
 	beforeBytes, err := os.ReadFile(corpus)
 	if err != nil {
 		t.Fatal(err)
 	}
+	if warnings := doctorWarnings(); len(warnings) != 1 || !strings.Contains(warnings[0], "10 extra rows in 7 groups") ||
+		!strings.Contains(warnings[0], "Repair: roca dedup sessions") {
+		t.Fatalf("doctor before collapse = %q", warnings)
+	}
 	plain := world.runAt(home, binary, "dedup", "sessions")
 	if plain.code != 0 || !strings.Contains(plain.stdout, "dry-run") || !strings.Contains(plain.stdout, id("b", "1")) || !strings.Contains(plain.stdout, "different") {
 		t.Fatalf("human dry-run plan = %+v", plain)
+	}
+	for _, group := range []string{"c", "e"} {
+		if !strings.Contains(plain.stdout, "keep "+id(group, "1")+"; remove ["+id(group, "0")) {
+			t.Fatalf("human dry-run plan for group %s = %+v", group, plain)
+		}
 	}
 	plan := readPlan(run(nil)) // Default target and default dry run.
 	if plan.Applied || len(plan.Groups) != 7 {
@@ -138,7 +156,16 @@ func TestCollapseHistoricalSiblingSessions(t *testing.T) {
 				t.Fatalf("identical-copy plan = %+v", group)
 			}
 		default:
-			if group.Status != "different" || len(group.Remove) != 0 || group.Exchanges != 0 {
+			stem := []string{"c", "d", "e", "f", "j"}[i-2]
+			kept, removed := "1", "0"
+			if stem == "f" || stem == "j" {
+				kept, removed = "0", "1"
+			}
+			remove := []string{id(stem, removed)}
+			if stem == "c" {
+				remove = append(remove, id(stem, "2"))
+			}
+			if group.Status != "different" || group.Keep != id(stem, kept) || !reflect.DeepEqual(group.Remove, remove) || group.Exchanges != 1 {
 				t.Fatalf("different-copy plan = %+v", group)
 			}
 		}
@@ -176,9 +203,10 @@ func TestCollapseHistoricalSiblingSessions(t *testing.T) {
 		t.Fatalf("applied plan differs from dry run: %+v", written)
 	}
 	wantCounts := beforeCounts
-	for _, index := range []int{0, 1, 2, 3} {
-		wantCounts[index] -= 4
-	}
+	wantCounts[0] -= 10
+	wantCounts[1] -= 9
+	wantCounts[2] -= 10
+	wantCounts[3] -= 10
 	if got := counts(); got != wantCounts {
 		t.Fatalf("applied counts = %v, want %v", got, wantCounts)
 	}
@@ -187,11 +215,28 @@ func TestCollapseHistoricalSiblingSessions(t *testing.T) {
 		t.Fatalf("memory lost its surviving parent: %q, %v", source, err)
 	}
 	for _, table := range []string{"sessions", "exchanges", "thinking_blocks", "tool_uses"} {
-		var removed int
-		if err := db.QueryRow(`SELECT COUNT(*) FROM `+table+` WHERE session_id IN (?, ?, ?, ?)`,
-			id("a", "0"), id("a", "2"), id("b", "1"), id("b", "2")).Scan(&removed); err != nil || removed != 0 {
-			t.Fatalf("removed copies remain in %s: %d, %v", table, removed, err)
+		for _, group := range plan.Groups {
+			for _, session := range group.Remove {
+				var removed int
+				if err := db.QueryRow(`SELECT COUNT(*) FROM `+table+` WHERE session_id = ?`, session).Scan(&removed); err != nil || removed != 0 {
+					t.Fatalf("removed copy %s remains in %s: %d, %v", session, table, removed, err)
+				}
+			}
 		}
+	}
+	for _, group := range plan.Groups {
+		var kept int
+		if err := db.QueryRow(`SELECT COUNT(*) FROM sessions WHERE session_id = ?`, group.Keep).Scan(&kept); err != nil || kept != 1 {
+			t.Fatalf("kept session %s = %d, %v", group.Keep, kept, err)
+		}
+	}
+	var turns int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM exchanges WHERE session_id = ?`, id("c", "1")).Scan(&turns); err != nil || turns != 4 {
+		t.Fatalf("kept prefix group turns = %d, %v", turns, err)
+	}
+	var agentText string
+	if err := db.QueryRow(`SELECT agent_text FROM exchanges WHERE session_id = ?`, id("e", "1")).Scan(&agentText); err != nil || agentText != "sapphire answer" {
+		t.Fatalf("kept agent text = %q, %v", agentText, err)
 	}
 	var indexed int
 	if err := db.QueryRow(`SELECT COUNT(*) FROM exchanges_fts WHERE exchanges_fts MATCH 'sapphire'`).Scan(&indexed); err != nil || indexed != wantCounts[1]-1 {
@@ -199,26 +244,15 @@ func TestCollapseHistoricalSiblingSessions(t *testing.T) {
 	}
 	db.Close()
 	query := world.runAt(home, binary, "exec", "SELECT COUNT(*) AS n FROM plugin_roca_corpus.exchanges", "--json", "--read-only")
-	if query.code != 0 || !strings.Contains(query.stdout, `"n": 18`) {
+	if query.code != 0 || !strings.Contains(query.stdout, fmt.Sprintf(`"n": %d`, wantCounts[1])) {
 		t.Fatalf("served exchange count = %+v", query)
 	}
-	doctor := world.runAt(home, binary, "doctor", "--json", "--read-only")
-	var doc map[string]any
-	if err := json.Unmarshal([]byte(doctor.stdout), &doc); err != nil || doctor.code != 0 {
-		t.Fatalf("doctor after collapse: %v: %+v", err, doctor)
-	}
-	warnings := duplicateSessionWarnings(doc)
-	if len(warnings) != 1 || !strings.Contains(warnings[0], "6 extra rows in 5 groups") {
-		t.Fatalf("doctor retained groups other than the listed variants: %q", warnings)
+	if warnings := doctorWarnings(); len(warnings) != 0 {
+		t.Fatalf("doctor after collapse still reports duplicates: %q", warnings)
 	}
 	repeated := readPlan(run(nil, "--apply"))
-	if len(repeated.Groups) != 5 || counts() != wantCounts {
+	if !repeated.Applied || len(repeated.Groups) != 0 || counts() != wantCounts {
 		t.Fatalf("repeat apply = %+v, counts %v", repeated, counts())
-	}
-	for _, group := range repeated.Groups {
-		if group.Status != "different" || len(group.Remove) != 0 {
-			t.Fatalf("repeat apply removed a variant: %+v", group)
-		}
 	}
 	plain = world.runAt(home, binary, "dedup", "sessions", "--apply")
 	if plain.code != 0 || !strings.Contains(plain.stdout, "applied") || counts() != wantCounts {
@@ -260,7 +294,8 @@ func TestCollapseSiblingMemoriesAndIdRemaps(t *testing.T) {
 	}
 	home, world := initializedDistributionHome(t, "roca-sibling-remaps-", binary)
 	corpus := filepath.Join(home, ".roca", "plugins", "roca-corpus", "roca-corpus.db")
-	kept, removed := strings.Repeat("m", 35)+"0", strings.Repeat("m", 35)+"1"
+	stem := strings.Repeat("m", 35)
+	kept, removed, shorter := stem+"0", stem+"1", stem+"2"
 	db, err := bundledplugin.OpenDatabase(corpus, false)
 	if err != nil {
 		t.Fatal(err)
@@ -269,23 +304,32 @@ func TestCollapseSiblingMemoriesAndIdRemaps(t *testing.T) {
 		`INSERT INTO sessions(session_id, started_at, title, metadata) VALUES ('` + kept + `', '2026-01-01', 'remaps', '{"copy":0}'), ('` + removed + `', '2026-01-01', 'remaps', '{"copy":1}')`,
 		`INSERT INTO exchanges(session_id, exchange_number, human_text, agent_text) VALUES ('` + kept + `', 1, 'same', 'answer'), ('` + removed + `', 1, 'same', 'answer')`,
 		`INSERT INTO thinking_blocks(session_id, exchange_number, full_text) VALUES ('` + kept + `', 1, 'thought'), ('` + removed + `', 1, 'thought')`,
+		`INSERT INTO sessions(session_id, started_at, title, metadata) VALUES ('` + shorter + `', '2026-01-01', 'remaps', '{"copy":2}')`,
+		`INSERT INTO exchanges(session_id, exchange_number, human_text, agent_text) VALUES ('` + kept + `', 2, 'next', 'answer'), ('` + removed + `', 2, 'next', 'answer'), ('` + shorter + `', 1, 'same', 'ans')`,
+		`INSERT INTO exchanges(session_id, exchange_number, human_text) VALUES ('` + kept + `', 3, 'last'), ('` + removed + `', 3, 'last'), ('` + shorter + `', 4, 'no counterpart')`,
+		`INSERT INTO thinking_blocks(session_id, exchange_number, full_text) VALUES ('` + shorter + `', 4, 'no counterpart')`,
 	} {
 		if _, err := db.Exec(statement); err != nil {
 			t.Fatal(err)
 		}
 	}
 	if _, err := db.Exec(`INSERT INTO memories(layer, content, origin, source_session) VALUES
-		('fact', 'same memory', 'agent', ?), ('fact', 'same memory', 'agent', ?)`, kept, removed); err != nil {
+		('fact', 'same memory', 'agent', ?), ('fact', 'same memory', 'agent', ?), ('fact', 'same memory', 'agent', ?)`, kept, removed, shorter); err != nil {
 		t.Fatal(err)
 	}
 	var keptExchange, removedExchange, keptThinking, removedThinking, keptMemory, removedMemory int64
+	var shorterExchange, shorterMemory, unmatchedExchange, unmatchedThinking int64
 	for query, dest := range map[string]*int64{
-		`SELECT id FROM exchanges WHERE session_id = '` + kept + `'`:          &keptExchange,
-		`SELECT id FROM exchanges WHERE session_id = '` + removed + `'`:       &removedExchange,
-		`SELECT id FROM thinking_blocks WHERE session_id = '` + kept + `'`:    &keptThinking,
-		`SELECT id FROM thinking_blocks WHERE session_id = '` + removed + `'`: &removedThinking,
-		`SELECT id FROM memories WHERE source_session = '` + kept + `'`:       &keptMemory,
-		`SELECT id FROM memories WHERE source_session = '` + removed + `'`:    &removedMemory,
+		`SELECT id FROM exchanges WHERE session_id = '` + kept + `' AND exchange_number = 1`:    &keptExchange,
+		`SELECT id FROM exchanges WHERE session_id = '` + removed + `' AND exchange_number = 1`: &removedExchange,
+		`SELECT id FROM exchanges WHERE session_id = '` + shorter + `' AND exchange_number = 1`: &shorterExchange,
+		`SELECT id FROM exchanges WHERE session_id = '` + shorter + `' AND exchange_number = 4`: &unmatchedExchange,
+		`SELECT id FROM thinking_blocks WHERE session_id = '` + shorter + `'`:                   &unmatchedThinking,
+		`SELECT id FROM thinking_blocks WHERE session_id = '` + kept + `'`:                      &keptThinking,
+		`SELECT id FROM thinking_blocks WHERE session_id = '` + removed + `'`:                   &removedThinking,
+		`SELECT id FROM memories WHERE source_session = '` + kept + `'`:                         &keptMemory,
+		`SELECT id FROM memories WHERE source_session = '` + removed + `'`:                      &removedMemory,
+		`SELECT id FROM memories WHERE source_session = '` + shorter + `'`:                      &shorterMemory,
 	} {
 		if err := db.QueryRow(query).Scan(dest); err != nil {
 			t.Fatal(err)
@@ -304,10 +348,15 @@ func TestCollapseSiblingMemoriesAndIdRemaps(t *testing.T) {
 		}
 	}
 	for statement, args := range map[string][]any{
-		`INSERT INTO session_id_remaps VALUES ('old-session', ?, 'run', 'sha', 'now')`: {removed},
-		`INSERT INTO exchange_id_remaps VALUES (9001, ?, 'run', 'sha', 'now')`:         {removedExchange},
-		`INSERT INTO thinking_block_id_remaps VALUES (9002, ?, 'run', 'sha', 'now')`:   {removedThinking},
-		`INSERT INTO memory_id_remaps VALUES (9003, ?, 'run', 'sha', 'then', 'now')`:   {removedMemory},
+		`INSERT INTO session_id_remaps VALUES ('old-session', ?, 'run', 'sha', 'now')`:     {removed},
+		`INSERT INTO exchange_id_remaps VALUES (9001, ?, 'run', 'sha', 'now')`:             {removedExchange},
+		`INSERT INTO thinking_block_id_remaps VALUES (9002, ?, 'run', 'sha', 'now')`:       {removedThinking},
+		`INSERT INTO memory_id_remaps VALUES (9003, ?, 'run', 'sha', 'then', 'now')`:       {removedMemory},
+		`INSERT INTO session_id_remaps VALUES ('shorter-session', ?, 'run', 'sha', 'now')`: {shorter},
+		`INSERT INTO exchange_id_remaps VALUES (9004, ?, 'run', 'sha', 'now')`:             {shorterExchange},
+		`INSERT INTO memory_id_remaps VALUES (9005, ?, 'run', 'sha', 'then', 'now')`:       {shorterMemory},
+		`INSERT INTO exchange_id_remaps VALUES (9006, ?, 'run', 'sha', 'now')`:             {unmatchedExchange},
+		`INSERT INTO thinking_block_id_remaps VALUES (9007, ?, 'run', 'sha', 'now')`:       {unmatchedThinking},
 	} {
 		if _, err := db.Exec(statement, args...); err != nil {
 			t.Fatal(err)
@@ -337,6 +386,11 @@ func TestCollapseSiblingMemoriesAndIdRemaps(t *testing.T) {
 		{`SELECT canonical_id FROM exchange_id_remaps WHERE old_id = 9001`, keptExchange},
 		{`SELECT canonical_id FROM thinking_block_id_remaps WHERE old_id = 9002`, keptThinking},
 		{`SELECT canonical_id FROM memory_id_remaps WHERE old_id = 9003`, keptMemory},
+		{`SELECT canonical_id FROM session_id_remaps WHERE old_id = 'shorter-session'`, kept},
+		{`SELECT canonical_id FROM exchange_id_remaps WHERE old_id = 9004`, keptExchange},
+		{`SELECT canonical_id FROM memory_id_remaps WHERE old_id = 9005`, keptMemory},
+		{`SELECT COUNT(*) FROM exchange_id_remaps WHERE old_id = 9006`, 0},
+		{`SELECT COUNT(*) FROM thinking_block_id_remaps WHERE old_id = 9007`, 0},
 	}
 	for _, check := range checks {
 		var got any

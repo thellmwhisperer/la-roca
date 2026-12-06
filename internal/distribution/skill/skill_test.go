@@ -125,7 +125,7 @@ func TestDetectedFindsCursorFromTheConfigRootWithoutASkillsDir(t *testing.T) {
 }
 
 func TestRuntimesAreTheSkillSeatsThisProductMeasured(t *testing.T) {
-	want := []string{"claude", "codex", "cursor", "grok", "hermes", "opencode", "pi", "qwen", "zcode"}
+	want := []string{"antigravity", "claude", "codex", "cursor", "grok", "hermes", "opencode", "pi", "qwen", "zcode"}
 	got := skill.Runtimes()
 	if len(got) != len(want) {
 		t.Fatalf("runtimes = %v, want %v", got, want)
@@ -151,6 +151,8 @@ func TestPathResolvesEachRuntimeUnderATempHome(t *testing.T) {
 		"pi":       {".pi", "agent"},
 		"qwen":     {".qwen"},
 		"zcode":    {".zcode"},
+
+		"antigravity": {".gemini", "config"},
 	}
 	for runtime, dir := range roots {
 		for _, owned := range ownedSkillDestinations {
@@ -186,8 +188,12 @@ func TestPathHonoursRuntimeEnvOverrides(t *testing.T) {
 			if err != nil {
 				t.Fatalf("%s: %v", runtime, err)
 			}
-			if !strings.HasPrefix(got, elsewhere) {
-				t.Errorf("%s %s path = %s, want under %s", runtime, owned.name, got, elsewhere)
+			wantRoot := elsewhere
+			if runtime == "antigravity" {
+				wantRoot = filepath.Join(home, ".gemini", "config")
+			}
+			if !strings.HasPrefix(got, wantRoot+string(filepath.Separator)) {
+				t.Errorf("%s %s path = %s, want under %s", runtime, owned.name, got, wantRoot)
 			}
 			wantSuffix := filepath.Join("skills", owned.name, "SKILL.md")
 			if !strings.HasSuffix(got, wantSuffix) {

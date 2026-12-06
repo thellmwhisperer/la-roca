@@ -37,6 +37,26 @@ Feature: Normalizing each family
     When I run ingest
     Then the ZCode session and every exchange carry their recorded provenance
 
+  Scenario Outline: Antigravity keeps conversations, tools and reasoning summaries
+    Given an Antigravity transcript in "<root>" is ready to ingest
+    And the Antigravity root keeps the conversation's "<metadata>"
+    When I run a human ingest dry-run
+    Then the dry-run detects Antigravity and reports one transcript
+    When I run ingest
+    Then the Antigravity exchange has its visible text, tools, thinking and provenance
+    And the Antigravity session is titled "<title>" in project "<project>"
+    When I run ingest again
+    Then the file is skipped by fingerprint without an error
+    And the second ingest has a zero delta
+    When a second Antigravity turn is appended with "<boundary>" and I run ingest again
+    Then exactly one exchange is added
+    And the second Antigravity exchange has the appended text
+
+    Examples:
+      | root            | boundary    | metadata   | title                    | project    |
+      | antigravity-cli | user input  | summary    | Chart the invented moon. | moon-atlas |
+      | antigravity     | system note | annotation | Invented "Moon" Chart    |            |
+
   Scenario: An exchange carries the provenance its own source recorded
     Given a Codex rollout with runtime machinery is ready to ingest
     When I run ingest
