@@ -239,7 +239,7 @@ func (w *writer) sessionWithPolicy(ctx context.Context, session parsers.Session,
 			// later ingest register the session if the transcript gains exchanges.
 			if isSessionExactPayloadConflict(err) && session.SourceAgent == "claude" &&
 				len(session.Exchanges) == 0 && len(session.Thinking) == 0 &&
-				len(session.OrphanedTools) == 0 && len(metadata) == 0 {
+				len(session.OrphanedTools) == 0 {
 				return counts, nil
 			}
 			return counts, err
