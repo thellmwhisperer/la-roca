@@ -67,16 +67,25 @@ func CollapseSessions(ctx context.Context, path string, apply bool) (SessionColl
 		  HAVING COUNT(*) FILTER (WHERE e.session_id = copies.session_id)
 		    <> COUNT(*) FILTER (WHERE e.session_id = copies.keep_id)
 		) ELSE 0 END)
-		  OVER (PARTITION BY stem, started_at, title) AS differs
+		  OVER (PARTITION BY stem, started_at, title) AS differs,
+		  session_id <> keep_id AND EXISTS (
+		    SELECT 1 FROM exchanges removed WHERE removed.session_id = copies.session_id
+		    AND NOT EXISTS (
+		      SELECT 1 FROM exchanges kept WHERE kept.session_id = copies.keep_id
+		        AND kept.exchange_number IS removed.exchange_number
+		        AND instr(COALESCE(CAST(kept.human_text AS BLOB), x''), COALESCE(CAST(removed.human_text AS BLOB), x'')) = 1
+		        AND instr(COALESCE(CAST(kept.agent_text AS BLOB), x''), COALESCE(CAST(removed.agent_text AS BLOB), x'')) = 1
+		    )
+		  ) AS uncontained
 		FROM copies`)
 	}
 	if err == nil {
 		err = tx.QueryRowContext(ctx, `SELECT json_object('applied', json(CASE WHEN ? THEN 'true' ELSE 'false' END), 'groups', json_group_array(json(group_report)))
 		  FROM (SELECT json_object('stem', stem, 'started_at', started_at, 'title', title,
 		    'session_ids', json_group_array(session_id), 'keep', keep_id,
-		    'status', CASE WHEN differs THEN 'different' ELSE 'collapse' END,
-		    'remove', json_group_array(session_id) FILTER (WHERE session_id <> keep_id),
-		    'exchanges_to_remove', SUM(CASE WHEN session_id <> keep_id THEN turns ELSE 0 END)) AS group_report
+		    'status', CASE WHEN MAX(uncontained) THEN 'uncontained' WHEN differs THEN 'different' ELSE 'collapse' END,
+		    'remove', json_group_array(session_id) FILTER (WHERE session_id <> keep_id AND NOT uncontained),
+		    'exchanges_to_remove', SUM(CASE WHEN session_id <> keep_id AND NOT uncontained THEN turns ELSE 0 END)) AS group_report
 		  FROM (SELECT * FROM sibling_plan ORDER BY session_id)
 		  GROUP BY stem, started_at, title ORDER BY stem, started_at, title)`,
 			apply).Scan(&report)
@@ -96,13 +105,14 @@ func CollapseSessions(ctx context.Context, path string, apply bool) (SessionColl
 func collapseSessionData(ctx context.Context, tx *sql.Tx) (err error) {
 	_, err = tx.ExecContext(ctx, `CREATE TEMP TABLE session_collapse_map AS
 		SELECT session_id AS old_id, keep_id AS new_id FROM sibling_plan
-		WHERE session_id <> keep_id;
+		WHERE session_id <> keep_id AND NOT uncontained;
 		CREATE TEMP TABLE exchange_collapse_map AS
 		WITH copies AS (
 		  SELECT e.id, e.session_id, p.keep_id, e.exchange_number, e.human_text, e.agent_text,
 		    ROW_NUMBER() OVER (PARTITION BY e.session_id, e.exchange_number, e.human_text, e.agent_text ORDER BY e.id) AS n,
 		    COUNT(*) OVER (PARTITION BY e.session_id, e.exchange_number) AS at_turn
 		  FROM exchanges e JOIN sibling_plan p ON p.session_id = e.session_id
+		  WHERE NOT p.uncontained
 		)
 		SELECT removed.id AS old_id, kept.id AS new_id FROM copies removed LEFT JOIN copies kept
 		  ON kept.session_id = removed.keep_id AND kept.exchange_number IS removed.exchange_number
