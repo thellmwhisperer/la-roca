@@ -16,6 +16,11 @@ Feature: The honest summary
     When I run ingest
     Then the summary counts every skipped file and error detail
 
+  Scenario: Two empty transcripts of one project ingest without error
+    Given two empty Claude transcripts of one project are ready to ingest
+    When I run ingest for a human
+    Then the summary reports two parsed files and zero errors
+
   Scenario: Every malformed record inside a session is counted
     Given a Claude session with 3 malformed records is ready to ingest
     When I run ingest
