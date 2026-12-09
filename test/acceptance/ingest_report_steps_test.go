@@ -27,11 +27,8 @@ func registerIngestReportSteps(ctx *godog.ScenarioContext, w *ingestAcceptanceWo
 	})
 	ctx.When(`^I run ingest for a human$`, w.runHumanIngest)
 	ctx.Then(`^the summary reports two parsed files and zero errors$`, func() error {
-		for _, line := range strings.Split(w.last.stdout, "\n") {
-			if strings.HasPrefix(line, "ingest: ") && strings.Contains(line, " · 2 files parsed · ") &&
-				strings.Contains(line, " · 0 errors · ") {
-				return nil
-			}
+		if regexp.MustCompile(`(?m)^ingest: .* · 2 files parsed · .* · 0 errors · `).MatchString(w.last.stdout) {
+			return nil
 		}
 		return fmt.Errorf("ingest summary did not report two parsed files and zero errors:\n%s", w.last.stdout)
 	})
