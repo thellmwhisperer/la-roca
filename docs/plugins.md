@@ -996,6 +996,12 @@ leaving `roca cron list` and `--dry-run` available. Journey history is kept
 whole: unlike the operational log, it is neither rotated nor pruned. See
 [Operations](operations.md) for logs, redaction, and retention.
 
+Bare `roca` reads the same table. When a ride in the latest `nightly` journey
+(counted from its core `ingest` ride) exited non-zero, the menu opens with one
+`warning: nightly ride ... failed on <date>` line naming the `roca exec`
+command that prints that ride's error and streams. A later nightly train whose
+rides all succeed clears it. `roca --json` does not carry the warning.
+
 ### Calling it from system cron
 
 The train expects an ordinary crontab entry. The built-in ingest ride and the
