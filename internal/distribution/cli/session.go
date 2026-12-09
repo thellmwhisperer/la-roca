@@ -348,9 +348,7 @@ func (env *cliEnv) printNightlyFailure(ctx context.Context, paths config.Paths) 
 	err = db.QueryRowContext(ctx, `SELECT id, ride, substr(started_at, 1, 10)
 		FROM journeys
 		WHERE train = 'nightly' AND exit_code <> 0 AND id >= (
-			SELECT id FROM journeys
-			WHERE train = 'nightly' AND plugin = 'core' AND ride = 'ingest'
-			ORDER BY id DESC LIMIT 1
+			SELECT MAX(id) FROM journeys WHERE train = 'nightly' AND plugin = 'core' AND ride = 'ingest'
 		)
 		ORDER BY id DESC LIMIT 1`).Scan(&id, &ride, &date)
 	if err == nil {
