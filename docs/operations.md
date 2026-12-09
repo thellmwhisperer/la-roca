@@ -515,12 +515,19 @@ path it selects the installed corpus next to the selected `--db-path`.
 The repair keeps the most complete copy of each group: the one with the most
 exchanges, then the most characters of human and agent text, then the lowest
 session ID. It removes the other sessions and their exchanges, thinking blocks
-and tool uses. This holds for every group, including empty shells and groups
-whose non-empty copies differ; an all-empty group keeps its lowest session ID.
+and tool uses, except the uncontained copies described below. This holds for
+every group, including empty shells and groups whose non-empty copies differ;
+an all-empty group keeps its lowest session ID.
 The plan marks a group whose non-empty copies have different human or agent
 text at some turn number, or different duplicate turn counts, as `different`;
 `--apply` collapses it like the others, so the shorter copies are deleted.
-Each plan lists the kept ID, the IDs to remove and their exchange count.
+A copy is removed only when each of its exchanges is contained in the kept
+copy: some kept exchange with the same turn number has human and agent text
+that start with the removed exchange's text. A copy holding text the kept copy
+lacks stays, and the plan marks its group `uncontained`; `--apply` keeps it
+and removes only the group's contained copies, so `roca doctor` still reports
+that group. Each plan lists the kept ID, the IDs to remove and their exchange
+count.
 In the same transaction, existing session, exchange and thinking-block remaps
 that point to removed rows are redirected to the kept rows. A removed exchange
 matches the kept exchange with the same turn number and text, or the kept
