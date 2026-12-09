@@ -1,0 +1,18 @@
+schema: 1
+id: T-PONYTAIL-20261209-231146-2
+status: accepted
+category: alien_code
+title: "Quité la comparación por posiciones entre el primer plan y el segundo `--apply`. La prueba sigue comprobando que quedan tres grupos y que la segunda ejecución no borra más filas."
+created_at: 2026-12-09
+incident:
+  pattern: "Quité la comparación por posiciones entre el primer plan y el segundo `--apply`. La prueba sigue comprobando que quedan tres grupos y que la segunda ejecución no borra más filas."
+  what_went_wrong: "A coding agent wrote it and the ponytail pass cut it before delivery."
+  root_cause: "The coding agent wrote more than the issue needed."
+  rule_established: "Cut by the ponytail pass; it does not come back."
+  evidence:
+    - family: speculative_hardening
+      example: "Quité la comparación por posiciones entre el primer plan y el segundo `--apply`. La prueba sigue comprobando que quedan tres grupos y que la segunda ejecución no borra más filas."
+      artifact: "test/acceptance/collapse_sessions_test.go"
+match:
+  family: speculative_hardening
+  artifact: "test/acceptance/collapse_sessions_test.go"
