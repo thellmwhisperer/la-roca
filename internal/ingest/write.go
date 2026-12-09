@@ -235,6 +235,13 @@ func (w *writer) sessionWithPolicy(ctx context.Context, session parsers.Session,
 				counts.SessionsSkipped = 1
 				return counts, nil
 			}
+			// The duplicate has no content to write. Its own file state lets a
+			// later ingest register the session if the transcript gains exchanges.
+			if isSessionExactPayloadConflict(err) && session.SourceAgent == "claude" &&
+				len(session.Exchanges) == 0 && len(session.Thinking) == 0 &&
+				len(session.OrphanedTools) == 0 && len(metadata) == 0 {
+				return counts, nil
+			}
 			return counts, err
 		}
 		if skipExisting && !inserted {

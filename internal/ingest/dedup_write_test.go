@@ -12,6 +12,22 @@ import (
 	"github.com/thellmwhisperer/la-roca/pkg/parsers"
 )
 
+func TestIngestEmptyTranscriptsSameProject(t *testing.T) {
+	w, roots := collisionWorld(t)
+	project := filepath.Join(roots.ClaudeProjects, w.projectDir())
+	w.write(t, filepath.Join(project, "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee.jsonl"), "")
+	w.write(t, filepath.Join(project, "99999999-8888-7777-6666-555555555555.jsonl"), "")
+	db := rocaDatabase(t)
+	if err := exactdedup.EnsureGuards(t.Context(), db.SQL()); err != nil {
+		t.Fatal(err)
+	}
+	result := runIngestOn(t, db, roots)
+	if result.FilesRead != 2 || result.Errors != 0 || result.WriteFailed != 0 {
+		t.Fatalf("read=%d errors=%d write failures=%d, want 2/0/0: %+v",
+			result.FilesRead, result.Errors, result.WriteFailed, result.ErrorDetails)
+	}
+}
+
 func TestPatchMetadataDoesNotBreakTheExactPayloadIndex(t *testing.T) {
 	db := rocaDatabase(t)
 	if err := exactdedup.EnsureGuards(context.Background(), db.SQL()); err != nil {
