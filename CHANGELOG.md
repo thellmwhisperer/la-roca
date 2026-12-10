@@ -24,6 +24,13 @@ Most users need to do nothing: an already signed-in Codex or Claude CLI is detec
 
 The bootstrap JSON field `external_credential` is now named `command_transport`; it reports that the selected model runs through a local agent CLI without implying that La Roca owns authentication.
 
+## [1.96.3](https://github.com/thellmwhisperer/la-roca/compare/v1.96.2...v1.96.3) (2026-12-10)
+
+
+### Bug Fixes
+
+* **distribution:** keep contained session copies whole when the kept session lacks their tool calls or thinking ([#763](https://github.com/thellmwhisperer/la-roca/issues/763)) ([084b9f0](https://github.com/thellmwhisperer/la-roca/commit/084b9f0fcd82b52ee71eb3c9881ce078b85f10af))
+
 ## [1.96.2](https://github.com/thellmwhisperer/la-roca/compare/v1.96.1...v1.96.2) (2026-12-10)
 
 
