@@ -53,6 +53,29 @@ func registerIngestDuplicateSteps(ctx *godog.ScenarioContext, w *ingestAcceptanc
 		}
 		return nil
 	})
+	ctx.When(`^the ingested Claude session is deleted from the corpus$`, func() error {
+		db, err := w.openDB()
+		if err != nil {
+			return err
+		}
+		defer db.Close()
+		_, err = db.Exec(`DELETE FROM exchanges WHERE session_id = ?1;
+			DELETE FROM sessions WHERE session_id = ?1`, w.sessionID)
+		return err
+	})
+	ctx.Then(`^the restored Claude session contains both exchanges$`, func() error {
+		got, err := w.queryStrings(`SELECT human_text || ' / ' || agent_text
+			FROM sessions JOIN exchanges USING (session_id)
+			WHERE session_id = ? ORDER BY exchange_number`, w.sessionID)
+		if err != nil {
+			return err
+		}
+		want := []string{"question 1 / answer", "question 2 / answer"}
+		if !slices.Equal(got, want) {
+			return fmt.Errorf("restored Claude exchanges = %q, want %q", got, want)
+		}
+		return nil
+	})
 	ctx.Given(`^an extracted Anthropic export with two sibling sessions is ready to ingest$`, func() error {
 		w.exportPath = filepath.Join(w.home, "declared-anthropic-export-duplicates")
 		raw, err := os.ReadFile(filepath.Join("..", "..", "internal", "ingest", "testdata", "anthropic-export-duplicates", "conversations.json"))

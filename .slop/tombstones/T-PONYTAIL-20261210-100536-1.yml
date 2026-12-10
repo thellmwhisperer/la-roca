@@ -1,0 +1,18 @@
+schema: 1
+id: T-PONYTAIL-20261210-100536-1
+status: accepted
+category: alien_code
+title: "Quité la función añadida para escribir registros completos. El historial de Codex llama directamente a writer.sessions, que ya existía."
+created_at: 2026-12-10
+incident:
+  pattern: "Quité la función añadida para escribir registros completos. El historial de Codex llama directamente a writer.sessions, que ya existía."
+  what_went_wrong: "A coding agent wrote it and the ponytail pass cut it before delivery."
+  root_cause: "The coding agent wrote more than the issue needed."
+  rule_established: "Cut by the ponytail pass; it does not come back."
+  evidence:
+    - family: speculative_feature
+      example: "Quité la función añadida para escribir registros completos. El historial de Codex llama directamente a writer.sessions, que ya existía."
+      artifact: "internal/ingest/write.go"
+match:
+  family: speculative_feature
+  artifact: "internal/ingest/write.go"

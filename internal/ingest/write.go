@@ -28,6 +28,8 @@ import (
 // defaultLayer preserves content whose declared type the registry does not know.
 const defaultLayer = "pattern"
 
+var errMissingIncrementalSession = errors.New("incremental session missing from corpus")
+
 // Counts is what one run wrote, per table. It is the delta the operator reads, and
 // on a second pass over the same disk every one of these is zero.
 type Counts struct {
@@ -190,6 +192,12 @@ func (w *writer) sessionWithPolicy(ctx context.Context, session parsers.Session,
 	current, exists, err := w.currentSession(ctx, session.ID)
 	if err != nil {
 		return counts, err
+	}
+	// A session that starts inside the tail (numbered from 1) is whole; any other
+	// tail of a session missing from the corpus needs the file read again from the start.
+	if !exists && session.Incremental &&
+		!(len(session.Exchanges) > 0 && session.Exchanges[0].Number == 1) {
+		return counts, errMissingIncrementalSession
 	}
 	if exists && skipExisting {
 		counts.SessionsSkipped = 1
