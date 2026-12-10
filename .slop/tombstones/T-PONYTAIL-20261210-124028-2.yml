@@ -1,0 +1,18 @@
+schema: 1
+id: T-PONYTAIL-20261210-124028-2
+status: accepted
+category: alien_code
+title: "Eliminé la función de un solo uso `planSessionExchangeMoves` y ejecuté sus sentencias en la llamada que ya prepara el plan."
+created_at: 2026-12-10
+incident:
+  pattern: "Eliminé la función de un solo uso `planSessionExchangeMoves` y ejecuté sus sentencias en la llamada que ya prepara el plan."
+  what_went_wrong: "A coding agent wrote it and the ponytail pass cut it before delivery."
+  root_cause: "The coding agent wrote more than the issue needed."
+  rule_established: "Cut by the ponytail pass; it does not come back."
+  evidence:
+    - family: speculative_feature
+      example: "Eliminé la función de un solo uso `planSessionExchangeMoves` y ejecuté sus sentencias en la llamada que ya prepara el plan.\nissue_sentence: After `CollapseSessions(..., apply=true)` one session remains, holding every text of both copies (the missing exchange moved into the kept session with its own timestamp), and `session_id_remaps` points the removed id at the kept one."
+      artifact: "internal/distribution/rocacorpus/collapse_sessions.go"
+match:
+  family: speculative_feature
+  artifact: "internal/distribution/rocacorpus/collapse_sessions.go"

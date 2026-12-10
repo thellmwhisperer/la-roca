@@ -90,7 +90,11 @@ func TestCollapseHistoricalSiblingSessions(t *testing.T) {
 	execute(db, `UPDATE exchanges SET human_text = '' WHERE session_id = ?`, id("j", "1"))
 	add("i", "0", "2026-01-09", "longer answer in shorter copy", 2)
 	add("i", "1", "2026-01-09", "longer answer in shorter copy", 1)
-	execute(db, `UPDATE exchanges SET agent_text = 'sapphire answer with extra text' WHERE session_id = ?`, id("i", "1"))
+	add("i", "2", "2026-01-09", "longer answer in shorter copy", 1)
+	execute(db, `UPDATE exchanges SET agent_text = 'sapphire answer with extra text', agent_timestamp = '2026-01-09T10:00:00Z'
+		WHERE session_id IN (?, ?)`, id("i", "1"), id("i", "2"))
+	execute(db, `UPDATE thinking_blocks SET full_text = ? WHERE session_id = ?`, id("i", "1"), id("i", "2"))
+	execute(db, `UPDATE tool_uses SET tool_name = ? WHERE session_id = ?`, id("i", "1"), id("i", "2"))
 	add("l", "0", "2026-01-12", "renumbered exchanges", 2)
 	add("l", "1", "2026-01-12", "renumbered exchanges", 2)
 	execute(db, `UPDATE exchanges SET exchange_number = NULL, human_text = '', agent_text = 'sapphire subagent answer continued' WHERE session_id = ? AND exchange_number = 1`, id("l", "0"))
@@ -148,7 +152,7 @@ func TestCollapseHistoricalSiblingSessions(t *testing.T) {
 		t.Fatal(err)
 	}
 	warnings := doctorWarnings()
-	if len(warnings) != 1 || !strings.Contains(warnings[0], "13 extra rows in 10 groups") ||
+	if len(warnings) != 1 || !strings.Contains(warnings[0], "16 extra rows in 11 groups") ||
 		!strings.Contains(warnings[0], "Repair: roca dedup sessions") {
 		t.Fatalf("doctor before collapse = %q", warnings)
 	}
@@ -207,11 +211,13 @@ func TestCollapseHistoricalSiblingSessions(t *testing.T) {
 				remove = append(remove, id(stem, "2"))
 			}
 			status, exchanges := "different", 1
-			if stem == "d" || stem == "i" {
-				status, remove, exchanges = "uncontained", []string{}, 0
-			}
 			if stem == "d" {
-				remove = []string{id(stem, "2")}
+				status, exchanges = "uncontained", 0
+				remove = append(remove, id(stem, "2"))
+			}
+			if stem == "i" {
+				status = "uncontained"
+				remove = append(remove, id(stem, "2"))
 			}
 			if stem == "l" {
 				exchanges = 2
@@ -254,10 +260,10 @@ func TestCollapseHistoricalSiblingSessions(t *testing.T) {
 		t.Fatalf("applied plan differs from dry run: %+v", written)
 	}
 	wantCounts := beforeCounts
-	wantCounts[0] -= 13
-	wantCounts[1] -= 11
-	wantCounts[2] -= 11
-	wantCounts[3] -= 11
+	wantCounts[0] -= 16
+	wantCounts[1] -= 12
+	wantCounts[2] -= 12
+	wantCounts[3] -= 12
 	if got := counts(); got != wantCounts {
 		t.Fatalf("applied counts = %v, want %v", got, wantCounts)
 	}
@@ -293,7 +299,7 @@ func TestCollapseHistoricalSiblingSessions(t *testing.T) {
 	for _, check := range []struct {
 		group      string
 		wantCopies int
-	}{{"d", 2}, {"l", 1}} {
+	}{{"d", 1}, {"l", 1}} {
 		first, second := id(check.group, "0"), id(check.group, "1")
 		if err := db.QueryRow(`SELECT (SELECT COUNT(*) FROM sessions WHERE session_id IN (?, ?)),
 			(SELECT COUNT(*) FROM exchanges WHERE session_id IN (?, ?))`, first, second, first, second).Scan(&copies, &turns); err != nil || copies != check.wantCopies || turns != 2 {
@@ -303,11 +309,26 @@ func TestCollapseHistoricalSiblingSessions(t *testing.T) {
 	if err := db.QueryRow(`SELECT COUNT(*) FROM exchanges WHERE session_id = ? AND human_text = 'different human question'`, id("d", "1")).Scan(&turns); err != nil || turns != 1 {
 		t.Fatalf("exchanges still holding the missing human line = %d, want one: %v", turns, err)
 	}
-	if err := db.QueryRow(`SELECT COUNT(*) FROM sessions WHERE session_id IN (?, ?)`, id("i", "0"), id("i", "1")).Scan(&copies); err != nil || copies != 2 {
-		t.Fatalf("uncontained group has %d copies, want two: %v", copies, err)
+	if err := db.QueryRow(`SELECT COUNT(*) FROM exchanges WHERE session_id = ? AND human_text = 'sapphire question'`, id("d", "1")).Scan(&turns); err != nil || turns != 1 {
+		t.Fatalf("exchanges holding the moved human line = %d, want one: %v", turns, err)
 	}
-	if err := db.QueryRow(`SELECT agent_text FROM exchanges WHERE session_id = ? AND exchange_number = 1`, id("i", "1")).Scan(&agentText); err != nil || agentText != "sapphire answer with extra text" {
-		t.Fatalf("uncontained agent text = %q, %v", agentText, err)
+	if err := db.QueryRow(`SELECT COUNT(*) FROM sessions WHERE session_id IN (?, ?, ?)`, id("i", "0"), id("i", "1"), id("i", "2")).Scan(&copies); err != nil || copies != 1 {
+		t.Fatalf("uncontained group has %d copies, want one: %v", copies, err)
+	}
+	var agentTime string
+	if err := db.QueryRow(`SELECT group_concat(agent_text, '|' ORDER BY exchange_number), MAX(agent_timestamp)
+		FROM exchanges WHERE session_id = ?`, id("i", "0")).Scan(&agentText, &agentTime); err != nil ||
+		agentText != "sapphire answer|sapphire answer|sapphire answer with extra text" || agentTime != "2026-01-09T10:00:00Z" {
+		t.Fatalf("uncontained agent texts = %q, timestamp = %q: %v", agentText, agentTime, err)
+	}
+	for _, table := range []string{"thinking_blocks", "tool_uses"} {
+		if err := db.QueryRow(`SELECT COUNT(*) FROM `+table+` child JOIN exchanges e USING (session_id, exchange_number)
+			WHERE e.session_id = ? AND e.agent_text = 'sapphire answer with extra text'`, id("i", "0")).Scan(&turns); err != nil || turns != 1 {
+			t.Fatalf("moved exchange has %d rows in %s, want one: %v", turns, table, err)
+		}
+	}
+	if err := db.QueryRow(`SELECT COUNT(*) FROM session_id_remaps WHERE old_id IN (?, ?) AND canonical_id = ?`, id("i", "1"), id("i", "2"), id("i", "0")).Scan(&copies); err != nil || copies != 2 {
+		t.Fatalf("uncontained group has %d remapped copies, want two: %v", copies, err)
 	}
 	var indexed int
 	if err := db.QueryRow(`SELECT COUNT(*) FROM exchanges_fts WHERE exchanges_fts MATCH 'sapphire'`).Scan(&indexed); err != nil || indexed != wantCounts[1]-1 {
@@ -322,7 +343,7 @@ func TestCollapseHistoricalSiblingSessions(t *testing.T) {
 		t.Fatalf("doctor after collapse = %q", warnings)
 	}
 	repeated := readPlan(run(nil, "--apply"))
-	if !repeated.Applied || len(repeated.Groups) != 2 || counts() != wantCounts {
+	if !repeated.Applied || len(repeated.Groups) != 0 || counts() != wantCounts {
 		t.Fatalf("repeat apply = %+v, counts %v", repeated, counts())
 	}
 	plain = world.runAt(home, binary, "dedup", "sessions", "--apply")
@@ -361,22 +382,24 @@ func TestCollapseHistoricalSiblingSessions(t *testing.T) {
 	execute(db, `INSERT INTO sessions(session_id, source_agent, started_at, title, metadata) VALUES
 		('original-copy', 'claude', '2026-07-30T21:22:20.769Z', 'Old title', '{"fixture":1}'),
 		('original-copz', 'claude', '2026-07-30T21:22:20.769Z', 'Old title', '{"fixture":2}'),
+		('original-copq', 'claude', '2026-07-30T21:22:20.769Z', 'Old title', '{"fixture":3}'),
 		('resumed-session', 'claude', '2026-07-30T21:22:20.769Z', 'New title', '{}'),
 		('other-agent', 'pi', '2026-07-30T21:22:20.769Z', 'Old title', '{}'),
 		('separate-fork', 'claude', '2026-07-30T21:22:20.769Z', 'Independent fork', '{}');
 		INSERT INTO exchanges(session_id, exchange_number, human_text, agent_text) VALUES
 		('original-copy', 7, 'first question', 'first answer'),
+		('original-copq', 7, 'extra line', 'extra reply'),
 		('resumed-session', 1, 'prefix first question', ''),
 		('resumed-session', 2, '', 'prefix first answer'),
 		('resumed-session', 3, 'next question', 'next answer'),
 		('other-agent', 1, 'first question', 'first answer'),
 		('separate-fork', 1, 'first question', 'unique reply')`)
 	db.Close()
-	if warnings := doctorWarnings(); len(warnings) != 1 || !strings.Contains(warnings[0], "2 extra rows in 1 group") {
+	if warnings := doctorWarnings(); len(warnings) != 1 || !strings.Contains(warnings[0], "3 extra rows in 1 group") {
 		t.Fatalf("doctor count before cross-ID collapse = %q", warnings)
 	}
 	wantCrossIDCounts := counts()
-	wantCrossIDCounts[0] -= 2
+	wantCrossIDCounts[0] -= 3
 	wantCrossIDCounts[1]--
 	result := world.runAt(home, binary, "dedup", "sessions", "--apply")
 	if result.code != 0 {
@@ -394,9 +417,9 @@ func TestCollapseHistoricalSiblingSessions(t *testing.T) {
 	err = db.QueryRow(`SELECT
 		(SELECT group_concat(session_id, ' ' ORDER BY session_id) FROM sessions WHERE started_at = '2026-07-30T21:22:20.769Z'),
 		(SELECT group_concat(human_text || '/' || agent_text, '|' ORDER BY exchange_number) FROM exchanges WHERE session_id = 'resumed-session'),
-		(SELECT group_concat(canonical_id, ' ' ORDER BY old_id) FROM session_id_remaps WHERE old_id IN ('original-copy', 'original-copz'))`).Scan(&sessions, &texts, &canonicalIDs)
+		(SELECT group_concat(canonical_id, ' ' ORDER BY old_id) FROM session_id_remaps WHERE old_id IN ('original-copy', 'original-copz', 'original-copq'))`).Scan(&sessions, &texts, &canonicalIDs)
 	if err != nil || sessions != "other-agent resumed-session separate-fork" ||
-		texts != "prefix first question/|/prefix first answer|next question/next answer" || canonicalIDs != "resumed-session resumed-session" {
+		texts != "prefix first question/|/prefix first answer|next question/next answer|extra line/extra reply" || canonicalIDs != "resumed-session resumed-session resumed-session" {
 		t.Fatalf("cross-ID collapse kept %q with texts %q and remaps to %q: %v", sessions, texts, canonicalIDs, err)
 	}
 }
