@@ -15,6 +15,7 @@ import (
 func registerIngestReportSteps(ctx *godog.ScenarioContext, w *ingestAcceptanceWorld) {
 	ctx.Given(`^Claude and Codex artefacts are ready to ingest$`, w.seedClaudeAndCodex)
 	ctx.Given(`^one unchanged session and one malformed session are ready to ingest$`, w.seedSkippedAndMalformed)
+	ctx.Given(`^two empty Claude transcripts of one project are ready to ingest$`, w.seedEmptyTranscripts)
 	ctx.Given(`^a Claude session with (\d+) malformed records is ready to ingest$`, w.seedMalformedRecords)
 	ctx.When(`^I run ingest as a dry-run$`, func() error {
 		hash, err := w.databaseBytes()
@@ -25,6 +26,12 @@ func registerIngestReportSteps(ctx *godog.ScenarioContext, w *ingestAcceptanceWo
 		return w.runIngest(true)
 	})
 	ctx.When(`^I run ingest for a human$`, w.runHumanIngest)
+	ctx.Then(`^the summary reports two parsed files and zero errors$`, func() error {
+		if regexp.MustCompile(`(?m)^ingest: .* · 2 files parsed · .* · 0 errors · `).MatchString(w.last.stdout) {
+			return nil
+		}
+		return fmt.Errorf("ingest summary did not report two parsed files and zero errors:\n%s", w.last.stdout)
+	})
 	ctx.Then(`^each seeded source has counts$`, func() error {
 		sources, ok := w.last.doc["sources"].(map[string]any)
 		if !ok {
@@ -208,6 +215,16 @@ func (w *ingestAcceptanceWorld) seedSkippedAndMalformed() error {
 	id := "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
 	path := filepath.Join(w.home, ".claude", "projects", encodeAgentPath(filepath.Join(w.home, "workspace", "report-errors")), id+".jsonl")
 	return writeFixture(path, "malformed acceptance input\n")
+}
+
+func (w *ingestAcceptanceWorld) seedEmptyTranscripts() error {
+	project := filepath.Join(w.home, ".claude", "projects", "demo")
+	for _, id := range []string{"aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee", "99999999-8888-7777-6666-555555555555"} {
+		if err := writeFixture(filepath.Join(project, id+".jsonl"), ""); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (w *ingestAcceptanceWorld) seedMalformedRecords(count int) error {

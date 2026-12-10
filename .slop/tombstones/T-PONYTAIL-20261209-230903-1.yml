@@ -1,0 +1,18 @@
+schema: 1
+id: T-PONYTAIL-20261209-230903-1
+status: accepted
+category: alien_code
+title: "Reemplacé la ordenación y el límite de la subconsulta por `MAX(id)` para localizar el último `ingest` del nightly en dos líneas menos."
+created_at: 2026-12-09
+incident:
+  pattern: "Reemplacé la ordenación y el límite de la subconsulta por `MAX(id)` para localizar el último `ingest` del nightly en dos líneas menos."
+  what_went_wrong: "A coding agent wrote it and the ponytail pass cut it before delivery."
+  root_cause: "The coding agent wrote more than the issue needed."
+  rule_established: "Cut by the ponytail pass; it does not come back."
+  evidence:
+    - family: format_churn
+      example: "Reemplacé la ordenación y el límite de la subconsulta por `MAX(id)` para localizar el último `ingest` del nightly en dos líneas menos.\nissue_sentence: The test records a latest `nightly` journey whose `ingest` ride exited 1 and asserts bare `roca` prints one line naming the train, the failed ride, its date and the command that shows the log; with a latest journey that succeeded, no such line is printed."
+      artifact: "internal/distribution/cli/session.go"
+match:
+  family: format_churn
+  artifact: "internal/distribution/cli/session.go"

@@ -760,4 +760,7 @@ under `write failed`, continues with the rest of the corpus, and `roca ingest`
 exits non-zero so a direct invocation and a cron ride agree. A file that could
 not be read is still a counted, non-fatal skip. Patching session metadata never
 writes a duplicate exact-payload row; the unique index stays, and the artefact
-keeps the metadata it already had.
+keeps the metadata it already had. A Claude transcript with no exchanges,
+thinking, or orphaned tool calls whose session payload matches one already
+stored is not a write failure: nothing is registered for it, and a later ingest
+registers it once the transcript gains content.

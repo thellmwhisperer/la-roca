@@ -515,19 +515,29 @@ path it selects the installed corpus next to the selected `--db-path`.
 The repair keeps the most complete copy of each group: the one with the most
 exchanges, then the most characters of human and agent text, then the lowest
 session ID. It removes the other sessions and their exchanges, thinking blocks
-and tool uses. This holds for every group, including empty shells and groups
-whose non-empty copies differ; an all-empty group keeps its lowest session ID.
+and tool uses, except the uncontained copies described below. This holds for
+every group, including empty shells and groups whose non-empty copies differ;
+an all-empty group keeps its lowest session ID.
 The plan marks a group whose non-empty copies have different human or agent
 text at some turn number, or different duplicate turn counts, as `different`;
 `--apply` collapses it like the others, so the shorter copies are deleted.
-Each plan lists the kept ID, the IDs to remove and their exchange count.
+A copy is removed only when its text is contained in the kept copy: each
+non-empty human text and each non-empty agent text of the copy appears inside
+some exchange of the kept copy, at any turn number, including exchanges without
+one. The human and agent text may be found in different kept exchanges. A copy holding text the kept copy
+lacks stays, and the plan marks its group `uncontained`; `--apply` keeps it
+and removes only the group's contained copies, so `roca doctor` still reports
+that group. Each plan lists the kept ID, the IDs to remove and their exchange
+count.
 In the same transaction, existing session, exchange and thinking-block remaps
 that point to removed rows are redirected to the kept rows. A removed exchange
-matches the kept exchange with the same turn number and text, or the kept
-exchange at its turn number when each copy has only one exchange there, even
-if their text differs. A removed thinking block matches the kept block with the
-same turn number and text. A remap whose removed exchange or thinking block has
-no counterpart in the kept copy is deleted. Memory references move to the
+matches the kept exchange, at any turn number, whose human and agent text
+contain the removed exchange's text, preferring exactly the same text at the
+same turn number, then exactly the same text, then the same turn number, then
+the lowest ID. A removed thinking block matches the kept block with the
+same text, preferring the same turn number, then the lowest ID. A remap whose
+removed exchange or thinking block has no counterpart in the kept copy is
+deleted. Memory references move to the
 surviving session; if that would make a memory an exact duplicate of one
 already there, the existing memory stays and the duplicate is removed. Existing
 remaps to that duplicate memory point to the kept memory.

@@ -11,7 +11,9 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
+	"time"
 
 	"github.com/cucumber/godog"
 	"github.com/thellmwhisperer/la-roca/test/testfixture"
@@ -91,6 +93,10 @@ func registerDistributionCLISteps(ctx *godog.ScenarioContext, w *distributionWor
 		w.declareOperatorVectorDelta)
 	ctx.Then(`^the nightly train reports 2 rides and names the operator declaration$`,
 		w.nightlyTrainReportsOperatorVectorDelta)
+	ctx.Given(`^bare roca starts with no recorded nightly journeys$`, w.bareRocaWithoutNightlyHistory)
+	ctx.When(`^the operator runs the nightly train with a ride that exits 1$`, w.runFailedNightly)
+	ctx.Then(`^bare roca shows one nightly failure warning and a command to read the ride log$`, w.nightlyWarningShowsLog)
+	ctx.Then(`^bare roca clears the warning after the ride succeeds$`, w.nightlyWarningClears)
 }
 
 func (w *distributionWorld) healthMaxRowsIsNonNegative() error {
@@ -245,6 +251,69 @@ func (w *distributionWorld) nightlyTrainReportsOperatorVectorDelta() error {
 		!strings.Contains(w.last.stdout, "operator\tvector_delta") ||
 		!strings.Contains(w.last.stdout, "echo operator-vector-delta") {
 		return fmt.Errorf("operator nightly train = %+v", w.last)
+	}
+	return nil
+}
+
+func (w *distributionWorld) bareRocaWithoutNightlyHistory() error {
+	for _, env := range [][]string{nil, {"HOME="}} {
+		menu := w.runAtInput(w.root, w.binary, "", env)
+		if menu.code != 0 || countDistributionLines(menu.stdout, "warning: nightly ") != 0 {
+			return fmt.Errorf("expected bare roca to open without a nightly warning on an empty home: %+v", menu)
+		}
+	}
+	return nil
+}
+
+func (w *distributionWorld) runFailedNightly() error {
+	if err := w.prepare("nightly-warning"); err != nil {
+		return err
+	}
+	config := distributionPreparedConfig + "\n[ride.nightly_check]\ncommand = \"echo nightly-check-log >&2; exit 1\"\n" +
+		"\n[ride.nightly_cleanup]\ncommand = \"exit 0\"\n"
+	if err := writeFixture(filepath.Join(w.home, ".roca", "config.toml"), config); err != nil {
+		return err
+	}
+	w.state["nightly-started"] = time.Now().UTC().Format(time.DateOnly)
+	run := w.run("cron", "run", "nightly")
+	w.state["nightly-ended"] = time.Now().UTC().Format(time.DateOnly)
+	failed := strings.Index(run.stdout, "operator\tnightly_check\tready\texit=1")
+	cleanup := strings.Index(run.stdout, "operator\tnightly_cleanup\tready\texit=0")
+	if run.code != 1 || failed < 0 || cleanup <= failed {
+		return fmt.Errorf("expected the operator's nightly ride to exit 1 before cleanup succeeds: %+v", run)
+	}
+	return nil
+}
+
+func (w *distributionWorld) nightlyWarningShowsLog() error {
+	menu := w.run()
+	if menu.code != 0 || countDistributionLines(menu.stdout, "warning: nightly ") != 1 {
+		return fmt.Errorf("expected one nightly warning in bare roca: %+v", menu)
+	}
+	pattern := regexp.MustCompile("(?m)^warning: nightly ride \"nightly_check\" failed on (\\d{4}-\\d{2}-\\d{2})\\. See `roca exec \"([^\"]+)\"`$")
+	match := pattern.FindStringSubmatch(menu.stdout)
+	if match == nil || (match[1] != w.state["nightly-started"] && match[1] != w.state["nightly-ended"]) {
+		return fmt.Errorf("expected a dated warning for the failed ride with a log command: %+v", menu)
+	}
+	result := w.run("exec", match[2])
+	if result.code != 0 || !strings.Contains(result.stdout, "nightly-check-log") {
+		return fmt.Errorf("warning log command did not show the failed ride's output: %+v", result)
+	}
+	return nil
+}
+
+func (w *distributionWorld) nightlyWarningClears() error {
+	if err := writeFixture(filepath.Join(w.home, ".roca", "config.toml"),
+		distributionPreparedConfig+"\n[ride.nightly_check]\ncommand = \"exit 0\"\n"); err != nil {
+		return err
+	}
+	run := w.run("cron", "run", "nightly")
+	if run.code != 0 || !strings.Contains(run.stdout, "operator\tnightly_check\tready\texit=0") {
+		return fmt.Errorf("expected the operator's nightly ride to succeed: %+v", run)
+	}
+	menu := w.run()
+	if menu.code != 0 || countDistributionLines(menu.stdout, "warning: nightly ") != 0 {
+		return fmt.Errorf("expected bare roca to clear the nightly warning: %+v", menu)
 	}
 	return nil
 }

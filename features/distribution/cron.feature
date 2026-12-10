@@ -13,3 +13,9 @@ Feature: Cron plugin trains
   Scenario: Operator rides sit outside the plugin payload
     When the operator declares a vector_delta ride outside any plugin payload
     Then the nightly train reports 2 rides and names the operator declaration
+
+  Scenario: A failed nightly ride shows in the bare roca menu
+    Given bare roca starts with no recorded nightly journeys
+    When the operator runs the nightly train with a ride that exits 1
+    Then bare roca shows one nightly failure warning and a command to read the ride log
+    And bare roca clears the warning after the ride succeeds

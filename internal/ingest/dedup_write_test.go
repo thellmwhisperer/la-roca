@@ -12,6 +12,48 @@ import (
 	"github.com/thellmwhisperer/la-roca/pkg/parsers"
 )
 
+func TestIngestEmptyTranscriptsSameProject(t *testing.T) {
+	w, roots := collisionWorld(t)
+	project := filepath.Join(roots.ClaudeProjects, w.projectDir())
+	w.write(t, filepath.Join(project, "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee.jsonl"), "")
+	w.write(t, filepath.Join(project, "99999999-8888-7777-6666-555555555555.jsonl"), "")
+	db := rocaDatabase(t)
+	if err := exactdedup.EnsureGuards(t.Context(), db.SQL()); err != nil {
+		t.Fatal(err)
+	}
+	result := runIngestOn(t, db, roots)
+	if result.FilesRead != 2 || result.Errors != 0 || result.WriteFailed != 0 {
+		t.Fatalf("read=%d errors=%d write failures=%d, want 2/0/0: %+v",
+			result.FilesRead, result.Errors, result.WriteFailed, result.ErrorDetails)
+	}
+}
+
+func TestIngestHookOnlyTranscriptAfterEmptyTranscriptSameProject(t *testing.T) {
+	w, roots := collisionWorld(t)
+	project := filepath.Join(roots.ClaudeProjects, w.projectDir())
+	w.write(t, filepath.Join(project, "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee.jsonl"), "")
+	db := rocaDatabase(t)
+	if err := exactdedup.EnsureGuards(t.Context(), db.SQL()); err != nil {
+		t.Fatal(err)
+	}
+	if result := runIngestOn(t, db, roots); result.Errors != 0 || result.WriteFailed != 0 {
+		t.Fatalf("empty transcript: errors=%d write failures=%d: %+v",
+			result.Errors, result.WriteFailed, result.ErrorDetails)
+	}
+	hookOnly := fmt.Sprintf(
+		"{\"type\":\"attachment\",\"timestamp\":\"2026-08-01T10:00:00Z\",\"cwd\":%[1]q,\"attachment\":{\"type\":\"hook_success\",\"hookName\":\"SessionStart:startup\"}}\n"+
+			"{\"type\":\"queue-operation\",\"operation\":\"enqueue\",\"timestamp\":\"2026-08-01T10:00:01Z\"}\n"+
+			"{\"type\":\"user\",\"timestamp\":\"2026-08-01T10:00:02Z\",\"cwd\":%[1]q,\"message\":{\"role\":\"user\",\"content\":\"<task-notification>first</task-notification>\"}}\n"+
+			"{\"type\":\"user\",\"timestamp\":\"2026-08-01T10:00:03Z\",\"cwd\":%[1]q,\"message\":{\"role\":\"user\",\"content\":\"<task-notification>second</task-notification>\"}}\n",
+		w.demoCwd())
+	w.write(t, filepath.Join(project, "99999999-8888-7777-6666-555555555555.jsonl"), hookOnly)
+	result := runIngestOn(t, db, roots)
+	if result.FilesRead != 1 || result.Errors != 0 || result.WriteFailed != 0 {
+		t.Fatalf("read=%d errors=%d write failures=%d, want 1/0/0: %+v",
+			result.FilesRead, result.Errors, result.WriteFailed, result.ErrorDetails)
+	}
+}
+
 func TestPatchMetadataDoesNotBreakTheExactPayloadIndex(t *testing.T) {
 	db := rocaDatabase(t)
 	if err := exactdedup.EnsureGuards(context.Background(), db.SQL()); err != nil {

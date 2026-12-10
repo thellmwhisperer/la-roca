@@ -12,7 +12,9 @@ import (
 
 	"github.com/spf13/cobra"
 	"github.com/thellmwhisperer/la-roca/internal/distribution/axi"
+	"github.com/thellmwhisperer/la-roca/internal/distribution/bundledplugin"
 	"github.com/thellmwhisperer/la-roca/internal/distribution/cli/hooks"
+	"github.com/thellmwhisperer/la-roca/internal/distribution/rocacron"
 	"github.com/thellmwhisperer/la-roca/internal/distribution/rocaops"
 	"github.com/thellmwhisperer/la-roca/internal/provider/config"
 	"github.com/thellmwhisperer/la-roca/internal/provider/service"
@@ -309,7 +311,8 @@ func (env *cliEnv) openSessionContextServiceReadOnly(readOnly bool) (*service.Se
 
 func runLabMenu(ctx context.Context, env *cliEnv) error {
 	menu := axi.LabMenu{}
-	if svc, _, err := env.openSessionContextService(); err == nil {
+	svc, paths, err := env.openSessionContextService()
+	if err == nil {
 		defer svc.Close()
 		if lab, err := svc.LatestHandoffsByProject(ctx, time.Time{}, hooks.ClaudeHandoffHeadChars); err == nil {
 			menu.Lab = lab
@@ -323,8 +326,34 @@ func runLabMenu(ctx context.Context, env *cliEnv) error {
 	if env.json {
 		return env.printJSON(menu)
 	}
+	env.printNightlyFailure(ctx, paths)
 	env.print("%s", axi.RenderLabMenu(menu))
 	return nil
+}
+
+func (env *cliEnv) printNightlyFailure(ctx context.Context, paths config.Paths) {
+	root := pluginRoot(paths)
+	if root == "" {
+		return
+	}
+	db, err := bundledplugin.OpenDatabase(filepath.Join(root, rocacron.Name, rocacron.DatabaseFilename), true)
+	if err != nil {
+		return
+	}
+	defer db.Close()
+
+	// Core ingest is the first ride in each nightly train. Deferred rides have no exit code.
+	var id int64
+	var ride, date string
+	err = db.QueryRowContext(ctx, `SELECT id, ride, substr(started_at, 1, 10)
+		FROM journeys
+		WHERE train = 'nightly' AND exit_code <> 0 AND id >= (
+			SELECT MAX(id) FROM journeys WHERE train = 'nightly' AND plugin = 'core' AND ride = 'ingest'
+		)
+		ORDER BY id DESC LIMIT 1`).Scan(&id, &ride, &date)
+	if err == nil {
+		env.print("warning: nightly ride %q failed on %s. See `roca exec \"SELECT error, stdout, stderr FROM plugin_roca_cron.journeys WHERE id = %d\"`", ride, date, id)
+	}
 }
 
 func printUnknownPillHelp(env *cliEnv, err error, requestedProject string) {

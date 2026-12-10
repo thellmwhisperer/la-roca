@@ -1,0 +1,18 @@
+schema: 1
+id: T-PONYTAIL-20261209-233005-1
+status: accepted
+category: alien_code
+title: "Sustituí el bucle de inspección del resumen por una expresión regular de la biblioteca estándar que comprueba los dos recuentos en la misma línea."
+created_at: 2026-12-09
+incident:
+  pattern: "Sustituí el bucle de inspección del resumen por una expresión regular de la biblioteca estándar que comprueba los dos recuentos en la misma línea."
+  what_went_wrong: "A coding agent wrote it and the ponytail pass cut it before delivery."
+  root_cause: "The coding agent wrote more than the issue needed."
+  rule_established: "Cut by the ponytail pass; it does not come back."
+  evidence:
+    - family: speculative_hardening
+      example: "Sustituí el bucle de inspección del resumen por una expresión regular de la biblioteca estándar que comprueba los dos recuentos en la misma línea.\nissue_sentence: The real binary ingests two empty Claude transcripts of one project, prints `0 errors` and exits 0."
+      artifact: "test/acceptance/ingest_report_steps_test.go"
+match:
+  family: speculative_hardening
+  artifact: "test/acceptance/ingest_report_steps_test.go"
