@@ -39,6 +39,30 @@ func registerIngestDuplicateSteps(ctx *godog.ScenarioContext, w *ingestAcceptanc
 		w.countsBefore, w.countsAfter = before, after
 		return err
 	})
+	ctx.Given(`^the roca-corpus plugin is uninstalled$`, func() error {
+		result, err := w.runCommand("plugin", "uninstall", "roca-corpus", "--yes", "--db-path", w.dbPath)
+		if err != nil {
+			return err
+		}
+		if result.code != 0 {
+			return fmt.Errorf("plugin uninstall code %d: %s%s", result.code, result.stdout, result.stderr)
+		}
+		if _, err := os.Stat(w.corpusPath()); !os.IsNotExist(err) {
+			return fmt.Errorf("corpus database still present after uninstall: %v", err)
+		}
+		return nil
+	})
+	ctx.When(`^I run read-only doctor on the home without the corpus plugin$`, func() error {
+		// Without --read-only, doctor reinstalls the bundled corpus plugin first.
+		result, err := w.runCommand("doctor", "--read-only", "--db-path", w.dbPath, "--json")
+		if err != nil {
+			return err
+		}
+		if result.code != 0 || result.doc == nil {
+			return fmt.Errorf("doctor code %d: %s%s", result.code, result.stdout, result.stderr)
+		}
+		return nil
+	})
 	ctx.Then(`^doctor warns of 1 extra row in 1 group with the SELECT that lists them$`, func() error {
 		warnings := duplicateSessionWarnings(w.last.doc)
 		if len(warnings) != 1 || !strings.Contains(warnings[0], "1 extra row in 1 group") {

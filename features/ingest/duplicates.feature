@@ -22,3 +22,8 @@ Feature: Doctor reports historical duplicate sessions
     When I run ingest with the export path
     And I run doctor
     Then the corpus session and exchange counts are the same before and after doctor
+
+  Scenario: Doctor without the corpus plugin carries no duplicate-sessions warning
+    Given the roca-corpus plugin is uninstalled
+    When I run read-only doctor on the home without the corpus plugin
+    Then doctor carries no duplicate-sessions warning
