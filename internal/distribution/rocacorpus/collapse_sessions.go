@@ -43,21 +43,23 @@ func CollapseSessions(ctx context.Context, path string, apply bool) (SessionColl
 		// The temporary plan and all deletes share one snapshot. A concurrent writer
 		// cannot change a copy between comparison and deletion without failing the write.
 		_, err = tx.ExecContext(ctx, `CREATE TEMP TABLE sibling_plan AS
-		WITH siblings AS (
-		  SELECT substr(session_id, 1, 35) AS stem, started_at, title
-		  FROM sessions WHERE length(session_id) = 36
-		  GROUP BY stem, started_at, title HAVING COUNT(*) > 1
+		WITH candidates AS (
+		  SELECT session_id, substr(session_id, 1, length(session_id) - 1) AS stem,
+		    length(session_id) AS id_length, source_agent, started_at, title
+		  FROM sessions WHERE length(session_id) > 0
+		), siblings AS (
+		  SELECT *, COUNT(*) OVER (PARTITION BY stem, id_length, source_agent, started_at, title) AS copies
+		  FROM candidates
 		), scored AS (
-		  SELECT g.*, s.session_id, COUNT(e.id) AS turns,
+		  SELECT s.*, COUNT(e.id) AS turns,
 		    SUM(COALESCE(length(e.human_text), 0) + COALESCE(length(e.agent_text), 0)) AS characters
-		  FROM siblings g JOIN sessions s ON length(s.session_id) = 36
-		    AND substr(s.session_id, 1, 35) = g.stem
-		    AND s.started_at IS g.started_at AND s.title IS g.title
+		  FROM siblings s
 		  LEFT JOIN exchanges e ON e.session_id = s.session_id
+		  WHERE s.copies > 1
 		  GROUP BY s.session_id
 		), copies AS (
-		  SELECT stem, started_at, title, session_id, turns, FIRST_VALUE(session_id) OVER (
-		    PARTITION BY stem, started_at, title ORDER BY turns DESC, characters DESC, session_id
+		  SELECT stem, id_length, source_agent, started_at, title, session_id, turns, FIRST_VALUE(session_id) OVER (
+		    PARTITION BY stem, id_length, source_agent, started_at, title ORDER BY turns DESC, characters DESC, session_id
 		  ) AS keep_id
 		  FROM scored
 		)
@@ -67,7 +69,7 @@ func CollapseSessions(ctx context.Context, path string, apply bool) (SessionColl
 		  HAVING COUNT(*) FILTER (WHERE e.session_id = copies.session_id)
 		    <> COUNT(*) FILTER (WHERE e.session_id = copies.keep_id)
 		) ELSE 0 END)
-		  OVER (PARTITION BY stem, started_at, title) AS differs,
+		  OVER (PARTITION BY keep_id) AS differs,
 		  session_id <> keep_id AND EXISTS (
 		    SELECT 1 FROM exchanges removed WHERE removed.session_id = copies.session_id
 		    AND (
@@ -91,7 +93,7 @@ func CollapseSessions(ctx context.Context, path string, apply bool) (SessionColl
 		    'remove', json_group_array(session_id) FILTER (WHERE session_id <> keep_id AND NOT uncontained),
 		    'exchanges_to_remove', SUM(CASE WHEN session_id <> keep_id AND NOT uncontained THEN turns ELSE 0 END)) AS group_report
 		  FROM (SELECT * FROM sibling_plan ORDER BY session_id)
-		  GROUP BY stem, started_at, title ORDER BY stem, started_at, title)`,
+		  GROUP BY keep_id ORDER BY stem, started_at, title, id_length, source_agent)`,
 			apply).Scan(&report)
 	}
 	if err == nil {

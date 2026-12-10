@@ -1,0 +1,18 @@
+schema: 1
+id: T-PONYTAIL-20261210-065416-1
+status: accepted
+category: alien_code
+title: "La comparación y el informe reutilizan el ID de la sesión que se conserva para identificar cada grupo."
+created_at: 2026-12-10
+incident:
+  pattern: "La comparación y el informe reutilizan el ID de la sesión que se conserva para identificar cada grupo."
+  what_went_wrong: "A coding agent wrote it and the ponytail pass cut it before delivery."
+  root_cause: "The coding agent wrote more than the issue needed."
+  rule_established: "Cut by the ponytail pass; it does not come back."
+  evidence:
+    - family: speculative_hardening
+      example: "La comparación y el informe reutilizan el ID de la sesión que se conserva para identificar cada grupo.\nissue_sentence: Two ids of different lengths, or of different `source_agent`, are never one group."
+      artifact: "internal/distribution/rocacorpus/collapse_sessions.go"
+match:
+  family: speculative_hardening
+  artifact: "internal/distribution/rocacorpus/collapse_sessions.go"
