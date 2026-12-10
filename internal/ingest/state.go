@@ -31,7 +31,7 @@ var parserVersions = map[parsers.Kind]string{
 	parsers.KindPiSession:               "pi-session-v8",
 	parsers.KindOpenCodeDB:              "opencode-v9",
 	parsers.KindZCodeDB:                 "zcode-3.10.2-v1",
-	parsers.KindHermesDB:                "hermes-v8",
+	parsers.KindHermesDB:                "hermes-v9",
 	parsers.KindLegacyStoreDB:           "legacy-store-v1",
 	parsers.KindClaudeWebConversations:  "claude-web-conversations-v4",
 	parsers.KindClaudeWebMemories:       "claude-web-memories-v1",
