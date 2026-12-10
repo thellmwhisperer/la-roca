@@ -7,6 +7,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/thellmwhisperer/la-roca/pkg/parsers"
 )
 
 var hermesHandIngestedBlocks = []string{
@@ -22,6 +24,48 @@ var hermesHandIngestedBlocks = []string{
 }
 
 func TestHermesCompleteSource(t *testing.T) {
+	t.Run("orphan sibling", func(t *testing.T) {
+		const id = "synthetic-hermes-session-20260801-009"
+		const orphan = "synthetic-hermes-session-20260801-000"
+		const start = 1785542400
+		roots := ResolveRoots(Environment{Home: t.TempDir(), GOOS: "darwin"}, Settings{})
+		source := openSynthetic(t, roots.HermesDB)
+		t.Cleanup(func() { source.Close() })
+		exec(t, source, `CREATE TABLE sessions (id TEXT PRIMARY KEY, source TEXT, title TEXT, started_at REAL, ended_at REAL);
+			CREATE TABLE messages (session_id TEXT, role TEXT, content TEXT, timestamp REAL)`)
+		exec(t, source, `INSERT INTO sessions VALUES (?, 'acp', 'Synthetic Hermes', ?, ?)`, id, start, start+60)
+		exec(t, source, `INSERT INTO messages VALUES (?1, 'user', 'First question', 1785542400),
+			(?1, 'assistant', 'First answer', 1785542401),
+			(?1, 'user', 'Second question', 1785542402),
+			(?1, 'assistant', 'Second answer', 1785542403)`, id)
+
+		db := rocaDatabase(t)
+		exec(t, db.SQL(), `INSERT INTO sessions (session_id, source_agent, started_at, title, source_surface)
+			VALUES (?, 'hermes', ?, 'Synthetic Hermes', 'Hermes')`, orphan, parsers.ISOFromEpochSeconds(start))
+		exec(t, db.SQL(), `INSERT INTO exchanges (session_id, exchange_number, human_text, agent_text)
+			VALUES (?, 2, 'First question', 'First answer')`, orphan)
+		for pass := 1; pass <= 2; pass++ {
+			if result := runIngestOn(t, db, roots); result.Errors != 0 {
+				t.Fatalf("ingest %d: %+v", pass, result.ErrorDetails)
+			}
+			for query, want := range map[string]int{
+				"sessions":                               1,
+				"sessions WHERE session_id='" + id + "'": 1,
+				"exchanges":                              2,
+				"exchanges WHERE session_id='" + id + "' AND human_text='First question' AND agent_text='First answer'":   1,
+				"exchanges WHERE session_id='" + id + "' AND human_text='Second question' AND agent_text='Second answer'": 1,
+			} {
+				if got := countRows(t, db.SQL(), query); got != want {
+					t.Fatalf("ingest %d: %s = %d, want %d", pass, query, got, want)
+				}
+			}
+			var canonical string
+			if err := db.SQL().QueryRow(`SELECT canonical_id FROM session_id_remaps WHERE old_id=?`, orphan).Scan(&canonical); err != nil || canonical != id {
+				t.Fatalf("ingest %d: orphan remapped to %q, want %q: %v", pass, canonical, id, err)
+			}
+		}
+	})
+
 	t.Run("absent home is a clean no-op", func(t *testing.T) {
 		home := t.TempDir()
 		roots := ResolveRoots(Environment{GOOS: "darwin", Home: home}, Settings{})

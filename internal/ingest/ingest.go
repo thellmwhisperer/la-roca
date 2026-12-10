@@ -728,6 +728,9 @@ func ingestOne(ctx context.Context, db Database, layers layerResolver, opts Opti
 		} else {
 			written, err = writeRecords(ctx, tx, layers, opts.HermesReservedMemories, records)
 		}
+		if err == nil && target.Kind == parsers.KindHermesDB && records.Seen.Sessions == len(records.Sessions) {
+			err = reconcileHermesSiblings(ctx, tx, records.Sessions)
+		}
 		if err != nil {
 			return err
 		}

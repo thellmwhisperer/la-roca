@@ -1,0 +1,18 @@
+schema: 1
+id: T-PONYTAIL-20261210-044235-1
+status: accepted
+category: alien_code
+title: "Reutilicé el identificador de seedHermesSession y derivé el del huérfano al sembrarlo, lo que elimina dos UPDATE y el identificador auxiliar."
+created_at: 2026-12-10
+incident:
+  pattern: "Reutilicé el identificador de seedHermesSession y derivé el del huérfano al sembrarlo, lo que elimina dos UPDATE y el identificador auxiliar."
+  what_went_wrong: "A coding agent wrote it and the ponytail pass cut it before delivery."
+  root_cause: "The coding agent wrote more than the issue needed."
+  rule_established: "Cut by the ponytail pass; it does not come back."
+  evidence:
+    - family: speculative_hardening
+      example: "Reutilicé el identificador de seedHermesSession y derivé el del huérfano al sembrarlo, lo que elimina dos UPDATE y el identificador auxiliar.\nissue_sentence: The real binary ingests a home whose corpus already holds the orphan sibling, and `roca doctor` then prints no duplicate-sessions warning."
+      artifact: "test/acceptance/ingest_duplicates_steps_test.go"
+match:
+  family: speculative_hardening
+  artifact: "test/acceptance/ingest_duplicates_steps_test.go"
