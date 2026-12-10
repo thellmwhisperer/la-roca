@@ -57,6 +57,23 @@ an existing exchange records one digest-only lineage row, never a second copy
 of the text. `roca compact` rewrites an older corpus database onto that one-row
 law, empties archive bookkeeping that duplicated current rows, and VACUUMs.
 
+An older reader stored some sessions under a sibling ID: the source ID with its
+last character changed. Session IDs are now the source ID as is, so when a pass
+reads a source session in full, and saw every session in that artefact, it
+folds such a sibling into the source. The sibling must have the same length,
+stem, `source_agent` (Claude and claude-code count as one), `started_at` and,
+except for Hermes, title when both have one; it must belong to the same machine
+or none, not be read live in the same pass, and match exactly one source already
+stored. It must hold nothing the source lacks: each of its human and agent
+texts appears inside the source's conversation, and every tool use and thinking
+block equals one of the source's. The fold records the sibling in
+`session_id_remaps`, moves its memory references and exchange and
+thinking-block remaps to the source, and deletes the sibling's rows, so
+`roca dedup sessions` cannot delete the source copy only for the next ingest to
+write it back. A sibling holding text the source lacks stays where it is. A
+cursor tail only carries new text, so a session read incrementally folds
+nothing until it is next read in full.
+
 The directory decides which vendor's parser reads it: `memories.json`, or a
 `conversations.json` of `chat_messages` records, is a Claude export, and
 `conversations.json` or `conversations-*.json` otherwise is a ChatGPT one. A
@@ -371,18 +388,6 @@ The live `sessions.source` channel (acp, cron, tui, cli, telegram, desktop)
 is the session's surface qualifier: `source_surface` is `Hermes/<channel>`
 when Hermes recorded one, and `Hermes` when it did not. The same channel is
 kept in session metadata.
-
-An older reader stored some Hermes sessions under a sibling ID: the source ID
-with its last character changed. Session IDs are now the source ID as is, so a
-pass that read every Hermes session folds such a sibling into its source. The
-sibling must be a Hermes row with the same length, stem and `started_at`, match
-exactly one source, and hold nothing the source lacks: each of its human and
-agent texts appears inside the source's conversation, and every tool use and
-thinking block equals one of the source's. The fold records the sibling in
-`session_id_remaps`, moves its memory references and exchange and
-thinking-block remaps to the source, and deletes the sibling's rows, so
-`roca dedup sessions` cannot delete the source copy only for the next ingest to
-write it back. A sibling holding text the source lacks stays where it is.
 
 `session_model_usage` joins onto those sessions as operational `model_usage`
 metadata (per-model provider and API base, requests, input, output, cache and
