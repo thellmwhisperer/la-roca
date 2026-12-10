@@ -508,7 +508,7 @@ func TestLegacyStoreUniqueChildOverlapsDoNotAbortTheBatch(t *testing.T) {
 		if err != nil {
 			return err
 		}
-		memories, err = writeRecords(ctx, tx, registry(t), nil, parsers.Records{
+		memories, err = writeRecords(ctx, tx, registry(t), nil, false, parsers.Records{
 			Memories: []parsers.Memory{
 				{Layer: "pattern", Content: "colliding memory", Origin: "agent",
 					Source: legacyStoreSource, FilePath: "memory-one"},

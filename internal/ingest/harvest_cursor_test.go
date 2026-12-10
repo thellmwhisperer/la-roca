@@ -932,7 +932,7 @@ func TestLineageDigestFramesEmbeddedNULBoundaries(t *testing.T) {
 	write := func(human, agent string) {
 		t.Helper()
 		err := db.Write(t.Context(), func(tx *sql.Tx) error {
-			_, err := writeRecords(t.Context(), tx, registry(t), nil, parsers.Records{
+			_, err := writeRecords(t.Context(), tx, registry(t), nil, false, parsers.Records{
 				Sessions: []parsers.Session{{
 					ID: harvestCursorSession, SourceAgent: "claude",
 					ExchangeNumbersAuthoritative: true,
@@ -1026,7 +1026,7 @@ func corpusDatabase(t *testing.T) *store.DB {
 func writeHarvestRecords(t *testing.T, db *store.DB, records parsers.Records) {
 	t.Helper()
 	if err := db.Write(t.Context(), func(tx *sql.Tx) error {
-		_, err := writeRecords(t.Context(), tx, registry(t), nil, records)
+		_, err := writeRecords(t.Context(), tx, registry(t), nil, false, records)
 		return err
 	}); err != nil {
 		t.Fatal(err)

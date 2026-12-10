@@ -93,7 +93,7 @@ type writer struct {
 // WriteRecords writes one artefact's records and returns what it wrote.
 func WriteRecords(ctx context.Context, tx *sql.Tx, layers layerResolver,
 	records parsers.Records) (Counts, error) {
-	return writeRecords(ctx, tx, layers, nil, records)
+	return writeRecords(ctx, tx, layers, nil, false, records)
 }
 
 // WriteSessions writes normalized conversations without the memory-specific
@@ -105,12 +105,9 @@ func WriteSessions(ctx context.Context, tx *sql.Tx,
 }
 
 func writeRecords(ctx context.Context, tx *sql.Tx, layers layerResolver,
-	hermesReservedMemories *sql.DB, records parsers.Records) (Counts, error) {
-	return (&writer{tx: tx, layers: layers, hermesReservedMemories: hermesReservedMemories}).
-		records(ctx, records)
-}
-
-func (w *writer) records(ctx context.Context, records parsers.Records) (Counts, error) {
+	hermesReservedMemories *sql.DB, codexHistory bool, records parsers.Records) (Counts, error) {
+	w := &writer{tx: tx, layers: layers, hermesReservedMemories: hermesReservedMemories,
+		codexHistory: codexHistory}
 	var counts Counts
 	written, err := w.sessions(ctx, records.Sessions)
 	counts.add(written)
