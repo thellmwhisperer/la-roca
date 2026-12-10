@@ -24,6 +24,20 @@ Most users need to do nothing: an already signed-in Codex or Claude CLI is detec
 
 The bootstrap JSON field `external_credential` is now named `command_transport`; it reports that the selected model runs through a local agent CLI without implying that La Roca owns authentication.
 
+## [1.96.2](https://github.com/thellmwhisperer/la-roca/compare/v1.96.1...v1.96.2) (2026-12-10)
+
+
+### Bug Fixes
+
+* **distribution:** dedup sessions and doctor catch sibling copies of ids of any length ([#753](https://github.com/thellmwhisperer/la-roca/issues/753)) ([96f6326](https://github.com/thellmwhisperer/la-roca/commit/96f6326f9cf71487b0a6b85f0be184f680b05482))
+* **distribution:** dedup sessions collapses a copy saved again under an unrelated id ([#756](https://github.com/thellmwhisperer/la-roca/issues/756)) ([b4bb9a5](https://github.com/thellmwhisperer/la-roca/commit/b4bb9a5a1bc5a32f6c57bb5b1ef55ef6bd525b0d))
+* **distribution:** dedup sessions merges an uncontained copy into the kept session ([#758](https://github.com/thellmwhisperer/la-roca/issues/758)) ([38023f7](https://github.com/thellmwhisperer/la-roca/commit/38023f709b96828631d8859ec71c8a82f063c7a9))
+* **ingest:** fold a rewound Desktop conversation into one session ([#752](https://github.com/thellmwhisperer/la-roca/issues/752)) ([ae1d21e](https://github.com/thellmwhisperer/la-roca/commit/ae1d21e78bffdb45b66407d33e704c1884ee7621))
+* **ingest:** fold orphan Hermes sibling sessions into their source on ingest ([#751](https://github.com/thellmwhisperer/la-roca/issues/751)) ([7ad48fe](https://github.com/thellmwhisperer/la-roca/commit/7ad48fecd2cce48797caec5d3f3a5e026fb99824))
+* **ingest:** fold orphan sibling sessions into their source for every agent ([#755](https://github.com/thellmwhisperer/la-roca/issues/755)) ([7114b4e](https://github.com/thellmwhisperer/la-roca/commit/7114b4e3c184db4cabc734e5ec04dc3f0fccada8))
+* **ingest:** read the whole file again when a grown session was removed from the corpus ([#757](https://github.com/thellmwhisperer/la-roca/issues/757)) ([6f08943](https://github.com/thellmwhisperer/la-roca/commit/6f0894398299575a7628bd02b5fca1100a491bec))
+* **provider:** doctor stops counting sibling sessions dedup keeps on purpose ([#750](https://github.com/thellmwhisperer/la-roca/issues/750)) ([4ee6df6](https://github.com/thellmwhisperer/la-roca/commit/4ee6df6311d175b6618ac76871a416adb1b15b7c))
+
 ## [1.96.1](https://github.com/thellmwhisperer/la-roca/compare/v1.96.0...v1.96.1) (2026-12-10)
 
 
