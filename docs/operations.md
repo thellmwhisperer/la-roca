@@ -514,7 +514,7 @@ with the same non-empty `source_agent` and `started_at` whose IDs do not share
 a stem. Within one such start, sessions rank by the same order as the kept copy
 below, and a copy with text is removed into the highest ranked session that
 contains it, preferring its own sibling group. A copy without text is never
-removed across IDs.
+compared across IDs on its own; it follows its sibling group's kept copy.
 It prints a dry-run plan per group, with `--json` for
 structured output. `--apply` performs the repair in one transaction and refuses
 read-only mode. Without a
