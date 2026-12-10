@@ -154,14 +154,22 @@ func CollapseSessions(ctx context.Context, path string, apply bool) (SessionColl
 
 		UPDATE sibling_plan SET whole = 1 WHERE session_id <> keep_id AND (EXISTS (
 		  SELECT tool_name, tool_params_summary
-		  FROM tool_uses child WHERE child.session_id = sibling_plan.session_id AND child.tool_params_summary IS NOT NULL AND NOT EXISTS (
+		  FROM tool_uses child WHERE child.session_id = sibling_plan.session_id AND NOT EXISTS (
 		    SELECT 1 FROM session_exchange_moves moves
 		    WHERE moves.session_id = child.session_id AND moves.exchange_number = child.exchange_number)
 		  EXCEPT
 		  SELECT tool_name, tool_params_summary
 		  FROM tool_uses WHERE session_id = sibling_plan.keep_id
 		  EXCEPT
+		  SELECT tool_name, NULL
+		  FROM tool_uses WHERE session_id = sibling_plan.keep_id
+		  EXCEPT
 		  SELECT moved.tool_name, moved.tool_params_summary
+		  FROM session_exchange_moves moves JOIN tool_uses moved
+		    ON moved.session_id = moves.session_id AND moved.exchange_number = moves.exchange_number
+		  WHERE moves.keep_id = sibling_plan.keep_id
+		  EXCEPT
+		  SELECT moved.tool_name, NULL
 		  FROM session_exchange_moves moves JOIN tool_uses moved
 		    ON moved.session_id = moves.session_id AND moved.exchange_number = moves.exchange_number
 		  WHERE moves.keep_id = sibling_plan.keep_id

@@ -193,6 +193,38 @@ func TestCollapseSessionsKeepsContainedCopyWithStrandedChildren(t *testing.T) {
 	}
 }
 
+func TestCollapseSessionsKeepsContainedCopyWithToolTheKeptSessionLacks(t *testing.T) {
+	db, path := openCorpusDB(t)
+	defer db.Close()
+	if _, err := db.Exec(`INSERT INTO sessions (session_id, source_agent, started_at, title, metadata) VALUES
+		('sibling0', 'pi', '2026-01-01', 'topic', '{"copy":0}'),
+		('sibling1', 'pi', '2026-01-01', 'topic', '{"copy":1}');
+		INSERT INTO exchanges (session_id, exchange_number, human_text, agent_text) VALUES
+		('sibling0', 1, 'shared question', 'shared answer'),
+		('sibling1', 1, 'shared question', 'shared answer');
+		INSERT INTO tool_uses (session_id, exchange_number, tool_name, tool_params_summary, error_message) VALUES
+		('sibling1', 1, 'bash', NULL, 'permission denied')`); err != nil {
+		t.Fatal(err)
+	}
+	report, err := rocacorpus.CollapseSessions(t.Context(), path, true)
+	if err != nil {
+		t.Fatalf("apply contained-copy collapse: %v", err)
+	}
+	var sessions, tools string
+	if err := db.QueryRow(`SELECT
+		(SELECT group_concat(session_id, ' ' ORDER BY session_id) FROM sessions),
+		(SELECT COALESCE(group_concat(session_id || ':' || tool_name || ':' || error_message, '|'), '') FROM tool_uses)`).
+		Scan(&sessions, &tools); err != nil {
+		t.Fatal(err)
+	}
+	if sessions != "sibling0 sibling1" || tools != "sibling1:bash:permission denied" {
+		t.Fatalf("sessions %q, tools %q: want sibling1 kept whole with its bash call", sessions, tools)
+	}
+	if !report.Applied || len(report.Groups) != 1 || len(report.Groups[0].Remove) != 0 {
+		t.Fatalf("collapse report = %+v, want one applied group removing nothing", report)
+	}
+}
+
 func TestCollapseSessionsRemovesContainedCopyWithPoorerChildren(t *testing.T) {
 	db, path := openCorpusDB(t)
 	defer db.Close()
