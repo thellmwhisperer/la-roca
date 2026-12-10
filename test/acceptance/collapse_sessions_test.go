@@ -394,6 +394,12 @@ func TestCollapseHistoricalSiblingSessions(t *testing.T) {
 		('resumed-session', 3, 'next question', 'next answer'),
 		('other-agent', 1, 'first question', 'first answer'),
 		('separate-fork', 1, 'first question', 'unique reply')`)
+	add("p", "0", "2026-01-16", "contained copies with distinct children", 1)
+	add("p", "1", "2026-01-16", "contained copies with distinct children", 1)
+	copyID := id("p", "1")
+	execute(db, `UPDATE tool_uses SET tool_params_summary = 'sample.txt' WHERE session_id = ?`, copyID)
+	execute(db, `INSERT INTO thinking_blocks(session_id, exchange_number, full_text)
+		VALUES (?, 1, 'thinking only the copy holds')`, copyID)
 	db.Close()
 	if warnings := doctorWarnings(); len(warnings) != 1 || !strings.Contains(warnings[0], "3 extra rows in 1 group") {
 		t.Fatalf("doctor count before cross-ID collapse = %q", warnings)
@@ -423,15 +429,6 @@ func TestCollapseHistoricalSiblingSessions(t *testing.T) {
 		t.Fatalf("cross-ID collapse kept %q with texts %q and remaps to %q: %v", sessions, texts, canonicalIDs, err)
 	}
 
-	add("p", "0", "2026-01-16", "contained copies with distinct children", 1)
-	add("p", "1", "2026-01-16", "contained copies with distinct children", 1)
-	copyID := id("p", "1")
-	execute(db, `UPDATE tool_uses SET tool_params_summary = 'sample.txt' WHERE session_id = ?`, copyID)
-	execute(db, `INSERT INTO thinking_blocks(session_id, exchange_number, full_text)
-		VALUES (?, 1, 'thinking only the copy holds')`, copyID)
-	if result := world.runAt(home, binary, "dedup", "sessions", "--apply"); result.code != 0 {
-		t.Fatalf("contained copy collapse: %+v", result)
-	}
 	var tools, thinking int
 	if err := db.QueryRow(`SELECT
 		(SELECT COUNT(*) FROM tool_uses WHERE session_id = ? AND tool_name = 'p' AND tool_params_summary = 'sample.txt'),
