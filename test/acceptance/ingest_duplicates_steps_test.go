@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/cucumber/godog"
+	"github.com/thellmwhisperer/la-roca/internal/ingest"
 	"github.com/thellmwhisperer/la-roca/pkg/parsers"
 )
 
@@ -121,10 +122,7 @@ func registerIngestDuplicateSteps(ctx *godog.ScenarioContext, w *ingestAcceptanc
 		return err
 	})
 	ctx.Given(`^the Hermes orphan siblings were saved under an older machine name$`, func() error {
-		hostname, err := os.Hostname()
-		if err != nil {
-			return err
-		}
+		hostname := ingest.ResolveRoots(ingest.Environment{Home: w.home}, ingest.Settings{}).Machine
 		corpus, err := w.openDB()
 		if err != nil {
 			return err

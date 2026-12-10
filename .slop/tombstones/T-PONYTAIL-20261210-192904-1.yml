@@ -1,0 +1,18 @@
+schema: 1
+id: T-PONYTAIL-20261210-192904-1
+status: accepted
+category: alien_code
+title: "Sustituí la consulta directa a os.Hostname y su rama de error por ingest.ResolveRoots, que ya resuelve el nombre que guarda el binario."
+created_at: 2026-12-10
+incident:
+  pattern: "Sustituí la consulta directa a os.Hostname y su rama de error por ingest.ResolveRoots, que ya resuelve el nombre que guarda el binario."
+  what_went_wrong: "A coding agent wrote it and the ponytail pass cut it before delivery."
+  root_cause: "The coding agent wrote more than the issue needed."
+  rule_established: "Cut by the ponytail pass; it does not come back."
+  evidence:
+    - family: speculative_hardening
+      example: "Sustituí la consulta directa a os.Hostname y su rama de error por ingest.ResolveRoots, que ya resuelve el nombre que guarda el binario.\nissue_sentence: E2E: a new scenario in `features/ingest/duplicates.feature`, \"An orphan sibling saved under an older machine name is folded into it on ingest\", built like \"An orphan sibling of a source session is folded into it on ingest\" with the orphan's machine set to another hostname: after `roca ingest`, `roca doctor` prints no duplicate-sessions warning."
+      artifact: "test/acceptance/ingest_duplicates_steps_test.go"
+match:
+  family: speculative_hardening
+  artifact: "test/acceptance/ingest_duplicates_steps_test.go"
