@@ -1,0 +1,18 @@
+schema: 1
+id: T-PONYTAIL-20261210-160919-1
+status: accepted
+category: alien_code
+title: "Quité una ejecución extra de `roca dedup sessions --apply`. El caso nuevo usa la llamada que ya tenía la prueba y conserva ambas comprobaciones."
+created_at: 2026-12-10
+incident:
+  pattern: "Quité una ejecución extra de `roca dedup sessions --apply`. El caso nuevo usa la llamada que ya tenía la prueba y conserva ambas comprobaciones."
+  what_went_wrong: "A coding agent wrote it and the ponytail pass cut it before delivery."
+  root_cause: "The coding agent wrote more than the issue needed."
+  rule_established: "Cut by the ponytail pass; it does not come back."
+  evidence:
+    - family: speculative_feature
+      example: "Quité una ejecución extra de `roca dedup sessions --apply`. El caso nuevo usa la llamada que ya tenía la prueba y conserva ambas comprobaciones.\nissue_sentence: E2E: a new case in `TestCollapseHistoricalSiblingSessions` (`test/acceptance/collapse_sessions_test.go`): a contained pair where only the removed copy has tool params and one extra thinking block; after `roca dedup sessions --apply` through the binary, both are still in the corpus."
+      artifact: "test/acceptance/collapse_sessions_test.go"
+match:
+  family: speculative_feature
+  artifact: "test/acceptance/collapse_sessions_test.go"
