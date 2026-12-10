@@ -1,0 +1,18 @@
+schema: 1
+id: T-PONYTAIL-20261210-091112-2
+status: accepted
+category: alien_code
+title: "Quité el filtro repetido para IDs sin un mismo comienzo y reutilicé una sola condición SQL en los dos sitios."
+created_at: 2026-12-10
+incident:
+  pattern: "Quité el filtro repetido para IDs sin un mismo comienzo y reutilicé una sola condición SQL en los dos sitios."
+  what_went_wrong: "A coding agent wrote it and the ponytail pass cut it before delivery."
+  root_cause: "The coding agent wrote more than the issue needed."
+  rule_established: "Cut by the ponytail pass; it does not come back."
+  evidence:
+    - family: speculative_hardening
+      example: "Quité el filtro repetido para IDs sin un mismo comienzo y reutilicé una sola condición SQL en los dos sitios.\nissue_sentence: The corpus then holds two sessions of the same agent that start at the same instant, with unrelated ids, where every text of the shorter one is also in the longer one."
+      artifact: "internal/distribution/rocacorpus/collapse_sessions.go"
+match:
+  family: speculative_hardening
+  artifact: "internal/distribution/rocacorpus/collapse_sessions.go"

@@ -59,7 +59,8 @@ func collapseSessions(ctx context.Context, path string, apply, includeUnrelated 
 		  FROM sessions WHERE length(session_id) > 0
 		), siblings AS (
 		  SELECT *, COUNT(*) OVER (PARTITION BY stem, id_length, source_agent, started_at, title) AS copies,
-		    MIN(stem) OVER start_group <> MAX(stem) OVER start_group AS unrelated_ids
+		    ?1 AND source_agent <> '' AND started_at <> ''
+		      AND MIN(stem) OVER start_group <> MAX(stem) OVER start_group AS compare_unrelated
 		  FROM candidates
 		  WINDOW start_group AS (PARTITION BY source_agent, started_at)
 		), scored AS (
@@ -68,7 +69,7 @@ func collapseSessions(ctx context.Context, path string, apply, includeUnrelated 
 		    MAX(e.human_text <> '' OR e.agent_text <> '') AS has_text
 		  FROM siblings s
 		  LEFT JOIN exchanges e ON e.session_id = s.session_id
-		  WHERE s.copies > 1 OR (?1 AND s.unrelated_ids AND s.source_agent <> '' AND s.started_at <> '')
+		  WHERE s.copies > 1 OR s.compare_unrelated
 		  GROUP BY s.session_id
 		), ranked AS (
 		  SELECT *, FIRST_VALUE(session_id) OVER (
@@ -84,7 +85,7 @@ func collapseSessions(ctx context.Context, path string, apply, includeUnrelated 
 		  SELECT copy.session_id, kept.session_id, 1 FROM ranked copy JOIN ranked kept
 		    ON copy.source_agent = kept.source_agent AND copy.started_at = kept.started_at
 		    AND kept.rank < copy.rank AND copy.stem <> kept.stem
-		  WHERE ?1 AND copy.unrelated_ids AND copy.source_agent <> '' AND copy.started_at <> '' AND copy.has_text
+		  WHERE copy.compare_unrelated AND copy.has_text
 		), compared AS MATERIALIZED (
 		  SELECT pairs.*, EXISTS (
 		    SELECT 1 FROM exchanges removed WHERE removed.session_id = pairs.session_id
@@ -166,7 +167,7 @@ func collapseSessionData(ctx context.Context, tx *sql.Tx) (err error) {
 		err = tx.QueryRowContext(ctx, `SELECT json_group_object(old_id, new_id) FROM session_collapse_map WHERE cross_id`).Scan(&crossIDRemaps)
 	}
 	if err == nil && crossIDRemaps != "{}" {
-		err = exactdedup.RecordSessionRemapsForRun(ctx, tx, crossIDRemaps, "collapse-")
+		err = exactdedup.RecordSessionRemaps(ctx, tx, crossIDRemaps)
 	}
 	for _, remap := range []struct{ table, mapping, query string }{
 		{"session_id_remaps", "session_collapse_map", ""},

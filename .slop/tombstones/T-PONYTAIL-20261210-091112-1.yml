@@ -1,0 +1,18 @@
+schema: 1
+id: T-PONYTAIL-20261210-091112-1
+status: accepted
+category: alien_code
+title: "Quité la función que permitía configurar el prefijo de auditoría y reutilicé RecordSessionRemaps con su prefijo habitual ingest-."
+created_at: 2026-12-10
+incident:
+  pattern: "Quité la función que permitía configurar el prefijo de auditoría y reutilicé RecordSessionRemaps con su prefijo habitual ingest-."
+  what_went_wrong: "A coding agent wrote it and the ponytail pass cut it before delivery."
+  root_cause: "The coding agent wrote more than the issue needed."
+  rule_established: "Cut by the ponytail pass; it does not come back."
+  evidence:
+    - family: speculative_feature
+      example: "Quité la función que permitía configurar el prefijo de auditoría y reutilicé RecordSessionRemaps con su prefijo habitual ingest-.\nissue_sentence: `CollapseSessions(..., apply=true)` removes only the contained copy of the first pair, writes `session_id_remaps` from it to the kept session, and leaves the other two pairs whole."
+      artifact: "internal/store/exactdedup/exactdedup.go"
+match:
+  family: speculative_feature
+  artifact: "internal/store/exactdedup/exactdedup.go"
