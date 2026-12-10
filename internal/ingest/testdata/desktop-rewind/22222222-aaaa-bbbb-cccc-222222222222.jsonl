@@ -1,0 +1,4 @@
+{"type":"user","uuid":"first","timestamp":"2026-12-07T01:00:00Z","message":{"content":"Where are we?"}}
+{"type":"assistant","uuid":"fork","timestamp":"2026-12-07T01:00:01Z","message":{"content":[{"type":"text","text":"At the fork."}]}}
+{"type":"user","uuid":"new","timestamp":"2026-12-07T01:02:00Z","message":{"content":"Take the new road."}}
+{"type":"assistant","uuid":"new-answer","timestamp":"2026-12-07T01:02:03Z","message":{"content":[{"type":"text","text":"We reached the new bridge."}]}}

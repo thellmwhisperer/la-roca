@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/cucumber/godog"
@@ -15,6 +16,7 @@ import (
 )
 
 func registerIngestDuplicateSteps(ctx *godog.ScenarioContext, w *ingestAcceptanceWorld) {
+	registerDesktopRewindSteps(ctx, w)
 	ctx.Given(`^an extracted Anthropic export with two sibling sessions is ready to ingest$`, func() error {
 		w.exportPath = filepath.Join(w.home, "declared-anthropic-export-duplicates")
 		raw, err := os.ReadFile(filepath.Join("..", "..", "internal", "ingest", "testdata", "anthropic-export-duplicates", "conversations.json"))
@@ -165,6 +167,99 @@ func registerIngestDuplicateSteps(ctx *godog.ScenarioContext, w *ingestAcceptanc
 			if w.countsAfter[table] != w.countsBefore[table] {
 				return fmt.Errorf("doctor changed %s from %d to %d", table, w.countsBefore[table], w.countsAfter[table])
 			}
+		}
+		return nil
+	})
+}
+
+func registerDesktopRewindSteps(ctx *godog.ScenarioContext, w *ingestAcceptanceWorld) {
+	const parent = "11111111-aaaa-bbbb-cccc-111111111111"
+	const child = "22222222-aaaa-bbbb-cccc-222222222222"
+	fixtures := filepath.Join("..", "..", "internal", "ingest", "testdata", "desktop-rewind")
+	ctx.Given(`^the transcripts of a rewound Desktop conversation are ready to ingest$`, func() error {
+		for _, id := range []string{parent, child} {
+			name := id + ".jsonl"
+			path := filepath.Join(w.home, ".claude", "projects", "demo", name)
+			data, err := os.ReadFile(filepath.Join(fixtures, name))
+			if err != nil {
+				return err
+			}
+			if err := writeFixture(path, string(data)); err != nil {
+				return err
+			}
+			w.fixturePath = path
+		}
+		return nil
+	})
+	ctx.When(`^Desktop records the rewind and I run ingest again$`, func() error {
+		db, err := w.openDB()
+		if err != nil {
+			return err
+		}
+		defer db.Close()
+		// The parent's shared turn already survives an older exact-dedup remap.
+		if _, err := db.Exec(`CREATE TABLE exchange_id_remaps (
+			old_id INTEGER PRIMARY KEY, canonical_id INTEGER NOT NULL REFERENCES exchanges(id));
+			INSERT INTO exchange_id_remaps SELECT 1000, id
+			FROM exchanges WHERE session_id = ? AND exchange_number = 1`, parent); err != nil {
+			return err
+		}
+		data, err := os.ReadFile(filepath.Join(fixtures, "local_rewind.json"))
+		if err != nil {
+			return err
+		}
+		path := filepath.Join(w.appSupportPath(), "claude-code-sessions", "local_rewind.json")
+		if err := writeFixture(path, string(data)); err != nil {
+			return err
+		}
+		return w.runIngest(false)
+	})
+	assertTurns := func(want []string) error {
+		ids, err := w.queryStrings("SELECT session_id FROM sessions")
+		if err != nil || !slices.Equal(ids, []string{child}) {
+			return fmt.Errorf("sessions = %v, want [%s]: %v", ids, child, err)
+		}
+		turns, err := w.queryStrings(`SELECT human_text || '|' || agent_text || '|' ||
+			human_timestamp || '|' || agent_timestamp FROM exchanges WHERE session_id = ? ORDER BY human_timestamp`, child)
+		if err != nil || !slices.Equal(turns, want) {
+			return fmt.Errorf("turns = %q, want %q: %v", turns, want, err)
+		}
+		remap, err := w.queryStrings("SELECT canonical_id FROM session_id_remaps WHERE old_id = ?", parent)
+		if err != nil || !slices.Equal(remap, []string{child}) {
+			return fmt.Errorf("parent remap = %v, want [%s]: %v", remap, child, err)
+		}
+		shared, err := w.queryStrings(`SELECT e.session_id FROM exchange_id_remaps r
+			JOIN exchanges e ON e.id = r.canonical_id WHERE r.old_id = 1000 AND e.human_text = 'Where are we?'`)
+		if err != nil || !slices.Equal(shared, []string{child}) {
+			return fmt.Errorf("shared turn remap = %v, want [%s]: %v", shared, child, err)
+		}
+		return nil
+	}
+	turns := []string{
+		"Where are we?|At the fork.|2026-12-07T01:00:00Z|2026-12-07T01:00:01Z",
+		"Take the old road.|We reached the old bridge.|2026-12-07T01:01:00Z|2026-12-07T01:01:02Z",
+		"Take the new road.|We reached the new bridge.|2026-12-07T01:02:00Z|2026-12-07T01:02:03Z",
+	}
+	ctx.Then(`^the child session holds the shared turn and both branches$`, func() error {
+		return assertTurns(turns)
+	})
+	ctx.When(`^the child transcript grows and I run ingest again$`, func() error {
+		return w.ingestAppendedTail(`{"type":"user","timestamp":"2026-12-07T01:03:00Z","message":{"content":"Take the old road."}}
+{"type":"assistant","timestamp":"2026-12-07T01:03:04Z","message":{"content":[{"type":"text","text":"We reached the old bridge."}]}}
+`)
+	})
+	ctx.Then(`^the child session holds all four turns and the old turn's tool and thinking$`, func() error {
+		want := append(slices.Clone(turns), "Take the old road.|We reached the old bridge.|2026-12-07T01:03:00Z|2026-12-07T01:03:04Z")
+		if err := assertTurns(want); err != nil {
+			return err
+		}
+		attached, err := w.queryInt(`SELECT COUNT(*) FROM exchanges e
+			JOIN tool_uses t USING (session_id, exchange_number)
+			JOIN thinking_blocks b USING (session_id, exchange_number)
+			WHERE e.session_id = ? AND e.human_timestamp = '2026-12-07T01:01:00Z'
+				AND t.tool_name = 'Read' AND b.full_text = 'Check the old map.'`, child)
+		if err != nil || attached != 1 {
+			return fmt.Errorf("old turn's tool and thinking: matches = %d, want 1: %v", attached, err)
 		}
 		return nil
 	})

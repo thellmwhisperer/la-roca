@@ -1,0 +1,4 @@
+{"type":"user","uuid":"first","timestamp":"2026-12-07T01:00:00Z","message":{"content":"Where are we?"}}
+{"type":"assistant","uuid":"fork","timestamp":"2026-12-07T01:00:01Z","message":{"content":[{"type":"text","text":"At the fork."}]}}
+{"type":"user","uuid":"old","timestamp":"2026-12-07T01:01:00Z","message":{"content":"Take the old road."}}
+{"type":"assistant","uuid":"old-answer","timestamp":"2026-12-07T01:01:02Z","message":{"content":[{"type":"thinking","thinking":"Check the old map."},{"type":"tool_use","id":"old-map","name":"Read","input":{"file_path":"old-map"}},{"type":"text","text":"We reached the old bridge."}]}}

@@ -48,13 +48,17 @@ var parserVersions = map[parsers.Kind]string{
 var registeredParser = parsers.Lookup
 
 func incrementalityTarget(target Target) incrementality.Target {
+	version := readingVersion(target.Kind)
+	if target.Kind == parsers.KindSessionMetadata && target.SourceAgent == "claude-desktop" {
+		version = "claude-desktop-rewind-v1"
+	}
 	return incrementality.Target{
 		Path:          target.Path,
 		Kind:          string(target.Kind),
 		SourceAgent:   target.SourceAgent,
 		Project:       target.Project,
 		Machine:       target.Machine,
-		ParserVersion: readingVersion(target.Kind),
+		ParserVersion: version,
 		IncludeSQLiteWAL: target.Kind == parsers.KindOpenCodeDB ||
 			target.Kind == parsers.KindZCodeDB || target.Kind == parsers.KindHermesDB ||
 			target.Kind == parsers.KindLegacyStoreDB ||

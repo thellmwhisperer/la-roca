@@ -26,6 +26,8 @@ type sessionMetadata struct {
 	VMProcessName  string          `json:"vmProcessName"`
 	Folders        json.RawMessage `json:"userSelectedFolders"`
 	MCPTools       json.RawMessage `json:"enabledMcpTools"`
+	PriorCLIIDs    json.RawMessage `json:"priorCliSessionIds"`
+	RewindEdges    json.RawMessage `json:"rewindEdges"`
 }
 
 // sidecarView is the little the Cowork audit path needs from its paired file.
@@ -100,7 +102,37 @@ func ParseSessionMetadata(content []byte, meta FileMeta) (Records, error) {
 			"enabled_mcp_tools":     rawJSON(payload.MCPTools),
 		}),
 	}
+	if sourceAgent == "claude-desktop" && payload.CliSessionID != "" {
+		if parents := payload.rewindParents(); len(parents) > 0 {
+			session.Metadata["desktop_rewind_parents"] = parents
+		}
+	}
 	return Records{Sessions: []Session{session}}, nil
+}
+
+func (payload sessionMetadata) rewindParents() map[string]bool {
+	var prior []string
+	var edges []struct {
+		Parent string `json:"parent"`
+		Child  string `json:"child"`
+	}
+	_ = json.Unmarshal(payload.PriorCLIIDs, &prior)
+	_ = json.Unmarshal(payload.RewindEdges, &edges)
+	parents := map[string]bool{payload.CliSessionID: true}
+	for _, id := range prior {
+		parents[id] = true
+	}
+	for count := 0; count != len(parents); {
+		count = len(parents)
+		for _, edge := range edges {
+			if edge.Child != "" && parents[edge.Child] {
+				parents[edge.Parent] = true
+			}
+		}
+	}
+	delete(parents, "")
+	delete(parents, payload.CliSessionID)
+	return parents
 }
 
 // isoLayout is the one instant format the whole corpus is written in. Mixing two
