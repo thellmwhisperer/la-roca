@@ -42,21 +42,23 @@ func registerIngestDuplicateSteps(ctx *godog.ScenarioContext, w *ingestAcceptanc
 		w.seeded = []string{archiveStem + "0"}
 		seeded := w.sessionID
 		w.sessionID = "hermes-acceptance-session-2026080209"
+		// The archive pair starts a minute later: its copy of the source's
+		// messages would otherwise make the source a cross-id duplicate of it.
 		_, err = corpus.Exec(`UPDATE hermes.sessions SET id=?1 WHERE id=?6;
 			UPDATE hermes.messages SET session_id=?1 WHERE session_id=?6;
 			INSERT INTO hermes.sessions (id, title, started_at, ended_at)
-			SELECT ?4, 'active Hermes source', started_at, ended_at FROM hermes.sessions WHERE id=?1;
+			SELECT ?4, 'active Hermes source', started_at + 60, ended_at + 60 FROM hermes.sessions WHERE id=?1;
 			INSERT INTO hermes.messages (session_id, role, content, timestamp, active)
 			SELECT ?4, role, content, timestamp, active FROM hermes.messages WHERE session_id=?1;
 			INSERT INTO sessions (session_id, source_agent, started_at, title, source_surface)
 			VALUES (?2, 'hermes', ?3, 'hermes', 'Hermes'),
-			  (?4, 'hermes', ?3, 'active Hermes source', 'Hermes'),
-			  (?5, 'hermes', ?3, 'archived Hermes note', 'Hermes');
+			  (?4, 'hermes', ?7, 'active Hermes source', 'Hermes'),
+			  (?5, 'hermes', ?7, 'archived Hermes note', 'Hermes');
 			INSERT INTO exchanges (session_id, exchange_number, human_text, agent_text)
 			VALUES (?2, 2, 'question', 'answer'),
 			  (?4, 1, 'archived question', 'archived answer'),
 			  (?5, 1, 'archived question', 'archived answer')`,
-			w.sessionID, w.sessionID[:len(w.sessionID)-1]+"0", parsers.ISOFromEpochSeconds(1785542400), archiveStem+"9", w.seeded[0], seeded)
+			w.sessionID, w.sessionID[:len(w.sessionID)-1]+"0", parsers.ISOFromEpochSeconds(1785542400), archiveStem+"9", w.seeded[0], seeded, parsers.ISOFromEpochSeconds(1785542460))
 		return err
 	})
 	ctx.Then(`^the Hermes exchange and orphan remap point to the source session$`, func() error {
