@@ -1,0 +1,18 @@
+schema: 1
+id: T-PONYTAIL-20261210-082725-3
+status: accepted
+category: alien_code
+title: "Preparé OpenCode antes que Hermes en duplicates.feature y quité el guardado y la restauración de la ruta y el ID de Hermes."
+created_at: 2026-12-10
+incident:
+  pattern: "Preparé OpenCode antes que Hermes en duplicates.feature y quité el guardado y la restauración de la ruta y el ID de Hermes."
+  what_went_wrong: "A coding agent wrote it and the ponytail pass cut it before delivery."
+  root_cause: "The coding agent wrote more than the issue needed."
+  rule_established: "Cut by the ponytail pass; it does not come back."
+  evidence:
+    - family: environment_layout_coupling
+      example: "Preparé OpenCode antes que Hermes en duplicates.feature y quité el guardado y la restauración de la ruta y el ID de Hermes.\nissue_sentence: E2E: `features/ingest/duplicates.feature`, the scenario #742 adds (\"An orphan sibling of a source session is folded into it on ingest\"), extended with an OpenCode source, run by `make accept`."
+      artifact: "test/acceptance/ingest_duplicates_steps_test.go"
+match:
+  family: environment_layout_coupling
+  artifact: "test/acceptance/ingest_duplicates_steps_test.go"

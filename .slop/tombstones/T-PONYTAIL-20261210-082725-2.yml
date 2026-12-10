@@ -1,0 +1,18 @@
+schema: 1
+id: T-PONYTAIL-20261210-082725-2
+status: accepted
+category: alien_code
+title: "Quité el COALESCE redundante de la comparación de máquinas. El filtro ya admite NULL de forma explícita."
+created_at: 2026-12-10
+incident:
+  pattern: "Quité el COALESCE redundante de la comparación de máquinas. El filtro ya admite NULL de forma explícita."
+  what_went_wrong: "A coding agent wrote it and the ponytail pass cut it before delivery."
+  root_cause: "The coding agent wrote more than the issue needed."
+  rule_established: "Cut by the ponytail pass; it does not come back."
+  evidence:
+    - family: speculative_hardening
+      example: "Quité el COALESCE redundante de la comparación de máquinas. El filtro ya admite NULL de forma explícita.\nissue_sentence: ingest: fold orphan sibling sessions into their source for every agent"
+      artifact: "internal/ingest/session_siblings.go"
+match:
+  family: speculative_hardening
+  artifact: "internal/ingest/session_siblings.go"

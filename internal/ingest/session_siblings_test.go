@@ -1,0 +1,70 @@
+package ingest
+
+import (
+	"path/filepath"
+	"testing"
+
+	"github.com/thellmwhisperer/la-roca/pkg/parsers"
+)
+
+func TestOrphanSiblingFoldEveryAgent(t *testing.T) {
+	for _, agent := range []string{"opencode", "claude-code", "pi"} {
+		t.Run(agent, func(t *testing.T) {
+			w := &world{home: t.TempDir()}
+			roots := ResolveRoots(Environment{Home: w.home, GOOS: "darwin"}, Settings{})
+			var id, start, human, answer string
+			var exchanges []parsers.Exchange
+			switch agent {
+			case "opencode":
+				roots.OpenCodeDB = syntheticOpenCodeContent(t)
+				id, start = "opencode:synthetic-opencode-session", parsers.ISOFromEpochMS(1785542400000)
+				human, answer = "map the synthetic beacon", "the beacon is mapped"
+				exchanges = readSyntheticDatabase(t, roots.OpenCodeDB, ReadOpenCode).Sessions[0].Exchanges
+			case "claude-code":
+				claudeSessionFixture(t, w, roots, "/synthetic/demo")
+				id, start = cwdFixtureSessionID, "2026-08-01T10:00:00Z"
+				human, answer = "question", "answer"
+			case "pi":
+				w.write(t, filepath.Join(roots.PiSessions, "session.jsonl"), `{"type":"session","version":3,"id":"pi-1","cwd":"/synthetic/demo","timestamp":"2026-08-01T13:00:00Z"}
+{"id":"p1","parentId":null,"type":"message","timestamp":"2026-08-01T13:00:00Z","message":{"role":"user","content":"question"}}
+{"id":"p2","parentId":"p1","type":"message","timestamp":"2026-08-01T13:00:02Z","message":{"role":"assistant","stopReason":"stop","content":[{"type":"text","text":"answer"}]}}
+`)
+				id, start = "pi:pi-1", "2026-08-01T13:00:00Z"
+				human, answer = "question", "answer"
+			}
+			if exchanges == nil {
+				exchanges = []parsers.Exchange{{HumanText: human, AgentText: answer}}
+			}
+			orphan := id[:len(id)-1] + "0"
+			db := rocaDatabase(t)
+			exec(t, db.SQL(), `INSERT INTO sessions (session_id, source_agent, started_at) VALUES (?, ?, ?)`, orphan, agent, start)
+			exec(t, db.SQL(), `INSERT INTO exchanges (session_id, exchange_number, human_text, agent_text)
+				VALUES (?, 2, ?, ?)`, orphan, human, answer)
+			for pass := 1; pass <= 2; pass++ {
+				if result := runIngestOn(t, db, roots); result.Errors != 0 {
+					t.Fatalf("ingest %d: %+v", pass, result.ErrorDetails)
+				}
+				var kept string
+				if count := countRows(t, db.SQL(), "sessions"); count != 1 {
+					t.Fatalf("ingest %d: sessions = %d, want 1", pass, count)
+				}
+				if err := db.SQL().QueryRow(`SELECT session_id FROM sessions`).Scan(&kept); err != nil || kept != id {
+					t.Fatalf("ingest %d: session = %q, want %q: %v", pass, kept, id, err)
+				}
+				if count := countRows(t, db.SQL(), "exchanges"); count != len(exchanges) {
+					t.Fatalf("ingest %d: exchanges = %d, want %d", pass, count, len(exchanges))
+				}
+				for _, exchange := range exchanges {
+					var count int
+					if err := db.SQL().QueryRow(`SELECT count(*) FROM exchanges WHERE session_id = ?
+						AND COALESCE(human_text, '') = ? AND COALESCE(agent_text, '') = ?`, id, exchange.HumanText, exchange.AgentText).Scan(&count); err != nil || count != 1 {
+						t.Fatalf("ingest %d: %d rows with source exchange %q / %q, want 1: %v", pass, count, exchange.HumanText, exchange.AgentText, err)
+					}
+				}
+				if err := db.SQL().QueryRow(`SELECT canonical_id FROM session_id_remaps WHERE old_id = ?`, orphan).Scan(&kept); err != nil || kept != id {
+					t.Fatalf("ingest %d: orphan remapped to %q, want %q: %v", pass, kept, id, err)
+				}
+			}
+		})
+	}
+}

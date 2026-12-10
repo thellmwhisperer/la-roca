@@ -1,0 +1,18 @@
+schema: 1
+id: T-PONYTAIL-20261210-082725-1
+status: accepted
+category: alien_code
+title: "Quité la segunda comprobación del almacén legado al mover la fusión a la rama que escribe las sesiones de origen."
+created_at: 2026-12-10
+incident:
+  pattern: "Quité la segunda comprobación del almacén legado al mover la fusión a la rama que escribe las sesiones de origen."
+  what_went_wrong: "A coding agent wrote it and the ponytail pass cut it before delivery."
+  root_cause: "The coding agent wrote more than the issue needed."
+  rule_established: "Cut by the ponytail pass; it does not come back."
+  evidence:
+    - family: speculative_hardening
+      example: "Quité la segunda comprobación del almacén legado al mover la fusión a la rama que escribe las sesiones de origen.\nissue_sentence: ingest: fold orphan sibling sessions into their source for every agent"
+      artifact: "internal/ingest/ingest.go"
+match:
+  family: speculative_hardening
+  artifact: "internal/ingest/ingest.go"
