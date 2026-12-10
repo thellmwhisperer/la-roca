@@ -2,6 +2,7 @@ package exactdedup
 
 import (
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
@@ -529,6 +530,28 @@ func digestMappings(items []mapping) string {
 		fmt.Fprintf(hash, "%s\x00%s\x00%s\x00%s\n", item.table, item.oldID, item.canonicalID, item.payloadSHA)
 	}
 	return hex.EncodeToString(hash.Sum(nil))
+}
+
+// RecordSessionRemaps records a JSON map of old IDs to source IDs before the old
+// rows are removed. The caller owns the replacement and deletion transaction.
+func RecordSessionRemaps(ctx context.Context, tx *sql.Tx, replacements string) error {
+	err := createAuditTables(ctx, tx)
+	if err == nil {
+		runID := "ingest-" + rand.Text()
+		payload := guardKeyExpression(findSpec(baseSpecs, "sessions").payload)
+		_, err = tx.ExecContext(ctx, `INSERT INTO dedup_runs (run_id, manifest_sha256, started_at, committed_at)
+		SELECT ?2, roca_payload_hash(json_group_array(json_array(plan.key, plan.value, `+payload+`) ORDER BY plan.key)),
+		  datetime('now'), datetime('now')
+		FROM json_each(?1) plan JOIN sessions ON session_id = plan.key;
+		DELETE FROM session_id_remaps
+		WHERE old_id IN (SELECT key FROM json_each(?1) UNION SELECT value FROM json_each(?1));
+		UPDATE session_id_remaps SET canonical_id = plan.value
+		FROM json_each(?1) plan WHERE canonical_id = plan.key;
+		INSERT INTO session_id_remaps (old_id, canonical_id, dedup_run_id, payload_sha256)
+		SELECT plan.key, plan.value, ?2, `+payload+`
+		FROM json_each(?1) plan JOIN sessions ON session_id = plan.key`, replacements, runID)
+	}
+	return err
 }
 
 func createAuditTables(ctx context.Context, tx *sql.Tx) error {

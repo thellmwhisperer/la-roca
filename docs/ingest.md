@@ -45,7 +45,10 @@ pre-federation store from the local HOME, plus the sources allowed by the
 fingerprints each source file by path and content, so an explicit rerun of the same export
 is a zero delta and a newer export contributes only message identities that
 have not already landed. A live session file that grows appends the new
-exchanges. It does not rewrite rows that already landed. The session ends up
+exchanges. It does not rewrite rows that already landed. If the session is no
+longer in the corpus, as after `roca dedup sessions --apply` removed it, the
+whole file is read again, so the session comes back with every turn, not only
+the new ones. The session ends up
 as if it had been read once in full: its end time and duration advance, and a
 turn first read in flight gains the calls, verdicts and token counts written
 after that reading. A new turn whose text repeats an earlier turn's is
@@ -56,6 +59,23 @@ landed in an earlier reading, even after the next user message. A genuine rewrit
 an existing exchange records one digest-only lineage row, never a second copy
 of the text. `roca compact` rewrites an older corpus database onto that one-row
 law, empties archive bookkeeping that duplicated current rows, and VACUUMs.
+
+An older reader stored some sessions under a sibling ID: the source ID with its
+last character changed. Session IDs are now the source ID as is, so when a pass
+reads a source session in full, and saw every session in that artefact, it
+folds such a sibling into the source. The sibling must have the same length,
+stem, `source_agent` (Claude and claude-code count as one), `started_at` and,
+except for Hermes, title when both have one; it must belong to the same machine
+or none, not be read live in the same pass, and match exactly one source already
+stored. It must hold nothing the source lacks: each of its human and agent
+texts appears inside the source's conversation, and every tool use and thinking
+block equals one of the source's. The fold records the sibling in
+`session_id_remaps`, moves its memory references and exchange and
+thinking-block remaps to the source, and deletes the sibling's rows, so
+`roca dedup sessions` cannot delete the source copy only for the next ingest to
+write it back. A sibling holding text the source lacks stays where it is. A
+cursor tail only carries new text, so a session read incrementally folds
+nothing until it is next read in full.
 
 The directory decides which vendor's parser reads it: `memories.json`, or a
 `conversations.json` of `chat_messages` records, is a Claude export, and
@@ -240,6 +260,15 @@ audit supplies its turns. The audit is the source for recovered turns that no
 longer appear in the compacted transcript. JSON files inside a
 `local_<id>/` session sandbox are runtime data, not session metadata, and are
 reported as exclusions rather than parse discards.
+
+When a Claude Desktop conversation is rewound, Desktop continues it under a new
+CLI session id. Its metadata file records the earlier ids in
+`priorCliSessionIds` and `rewindEdges`. Ingest folds each earlier transcript
+into the current one, so the conversation is one session under the current id.
+Turns shared with the parent are kept once. The parent's turns that the rewind
+cut off are kept after the active transcript's turns, with their own
+timestamps. `session_id_remaps` points each parent id at the surviving id.
+Desktop conversations without these links ingest as before.
 
 ## Local memory files and completeness
 

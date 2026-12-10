@@ -28,6 +28,8 @@ import (
 // defaultLayer preserves content whose declared type the registry does not know.
 const defaultLayer = "pattern"
 
+var errMissingIncrementalSession = errors.New("incremental session missing from corpus")
+
 // Counts is what one run wrote, per table. It is the delta the operator reads, and
 // on a second pass over the same disk every one of these is zero.
 type Counts struct {
@@ -191,6 +193,12 @@ func (w *writer) sessionWithPolicy(ctx context.Context, session parsers.Session,
 	if err != nil {
 		return counts, err
 	}
+	// A session that starts inside the tail (numbered from 1) is whole; any other
+	// tail of a session missing from the corpus needs the file read again from the start.
+	if !exists && session.Incremental &&
+		!(len(session.Exchanges) > 0 && session.Exchanges[0].Number == 1) {
+		return counts, errMissingIncrementalSession
+	}
 	if exists && skipExisting {
 		counts.SessionsSkipped = 1
 		return counts, nil
@@ -201,11 +209,16 @@ func (w *writer) sessionWithPolicy(ctx context.Context, session parsers.Session,
 	}
 
 	assigned, next, err := w.exchangeIdentities(ctx, session, current)
+	var rewindTail int
+	if err == nil && current.text("source_agent") == "claude-desktop" && session.SourceAgent == "claude" &&
+		session.ExchangeNumbersAuthoritative && len(session.Exchanges) > 0 {
+		rewindTail, err = w.reserveDesktopNumbers(ctx, session, current.text("metadata"))
+	}
 	if err != nil {
 		return counts, err
 	}
 	deduplicateSourceAssignments(assigned, session.Exchanges)
-	matcher, err := w.exchangeMatcher(ctx, session.ID, historyFallbackNumbers(current))
+	matcher, err := w.exchangeMatcher(ctx, session.ID, historyFallbackNumbers(current), rewindTail)
 	if err != nil {
 		return counts, err
 	}
@@ -693,7 +706,7 @@ type humanPrompt struct {
 }
 
 func (w *writer) exchangeMatcher(ctx context.Context, sessionID string,
-	historyNumbers map[int]bool) (*exchangeMatcher, error) {
+	historyNumbers map[int]bool, rewindTail int) (*exchangeMatcher, error) {
 	m := &exchangeMatcher{
 		byNumber:     map[int]storedExchange{},
 		childNumbers: map[int]bool{},
@@ -706,7 +719,8 @@ func (w *writer) exchangeMatcher(ctx context.Context, sessionID string,
 	rows, err := w.tx.QueryContext(ctx, `
 		SELECT id, exchange_number, COALESCE(human_text, ''), COALESCE(agent_text, ''),
 		       COALESCE(human_timestamp, ''), COALESCE(agent_timestamp, '')
-		FROM exchanges WHERE session_id = ?`, sessionID)
+		FROM exchanges WHERE session_id = ?
+		  AND (exchange_number < ? OR exchange_number IS NULL OR ? = 0)`, sessionID, rewindTail, rewindTail)
 	if err != nil {
 		return nil, fmt.Errorf("read the exchange anchors of %s: %w", sessionID, err)
 	}

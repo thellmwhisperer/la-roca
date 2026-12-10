@@ -1,0 +1,18 @@
+schema: 1
+id: T-PONYTAIL-20261210-065416-2
+status: accepted
+category: alien_code
+title: "El listado de doctor conserva sus columnas originales y usa la longitud y el agente para agrupar."
+created_at: 2026-12-10
+incident:
+  pattern: "El listado de doctor conserva sus columnas originales y usa la longitud y el agente para agrupar."
+  what_went_wrong: "A coding agent wrote it and the ponytail pass cut it before delivery."
+  root_cause: "The coding agent wrote more than the issue needed."
+  rule_established: "Cut by the ponytail pass; it does not come back."
+  evidence:
+    - family: speculative_feature
+      example: "El listado de doctor conserva sus columnas originales y usa la longitud y el agente para agrupar."
+      artifact: "internal/provider/service/doctor.go"
+match:
+  family: speculative_feature
+  artifact: "internal/provider/service/doctor.go"

@@ -1,0 +1,18 @@
+schema: 1
+id: T-PONYTAIL-20261210-051043-2
+status: accepted
+category: alien_code
+title: "Quité la comprobación intermedia en Go y ejecuté las dos actualizaciones del desplazamiento en una llamada por tabla, dentro de la misma transacción."
+created_at: 2026-12-10
+incident:
+  pattern: "Quité la comprobación intermedia en Go y ejecuté las dos actualizaciones del desplazamiento en una llamada por tabla, dentro de la misma transacción."
+  what_went_wrong: "A coding agent wrote it and the ponytail pass cut it before delivery."
+  root_cause: "The coding agent wrote more than the issue needed."
+  rule_established: "Cut by the ponytail pass; it does not come back."
+  evidence:
+    - family: speculative_hardening
+      example: "Quité la comprobación intermedia en Go y ejecuté las dos actualizaciones del desplazamiento en una llamada por tabla, dentro de la misma transacción.\nissue_sentence: It asserts one session remains, under the child's id, holding every exchange text of both transcripts (the parent's cut-off turns included, with their own timestamps), that `session_id_remaps` points the parent id at the child id, and that a second ingest leaves one session."
+      artifact: "internal/ingest/desktop_rewind.go"
+match:
+  family: speculative_hardening
+  artifact: "internal/ingest/desktop_rewind.go"
