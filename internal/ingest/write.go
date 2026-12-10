@@ -81,7 +81,6 @@ type writer struct {
 	tx                              *sql.Tx
 	layers                          layerResolver
 	hermesReservedMemories          *sql.DB
-	codexHistory                    bool
 	preserveSessionThinkingPosition bool
 	machine                         string
 	// toolSources maps each tool row this session write landed or removed to
@@ -93,7 +92,7 @@ type writer struct {
 // WriteRecords writes one artefact's records and returns what it wrote.
 func WriteRecords(ctx context.Context, tx *sql.Tx, layers layerResolver,
 	records parsers.Records) (Counts, error) {
-	return writeRecords(ctx, tx, layers, nil, false, records)
+	return writeRecords(ctx, tx, layers, nil, records)
 }
 
 // WriteSessions writes normalized conversations without the memory-specific
@@ -105,9 +104,8 @@ func WriteSessions(ctx context.Context, tx *sql.Tx,
 }
 
 func writeRecords(ctx context.Context, tx *sql.Tx, layers layerResolver,
-	hermesReservedMemories *sql.DB, codexHistory bool, records parsers.Records) (Counts, error) {
-	w := &writer{tx: tx, layers: layers, hermesReservedMemories: hermesReservedMemories,
-		codexHistory: codexHistory}
+	hermesReservedMemories *sql.DB, records parsers.Records) (Counts, error) {
+	w := &writer{tx: tx, layers: layers, hermesReservedMemories: hermesReservedMemories}
 	var counts Counts
 	written, err := w.sessions(ctx, records.Sessions)
 	counts.add(written)
@@ -195,9 +193,10 @@ func (w *writer) sessionWithPolicy(ctx context.Context, session parsers.Session,
 	if err != nil {
 		return counts, err
 	}
-	// Codex history can introduce a session wholly within the tail, numbered from 1.
+	// A session that starts inside the tail (numbered from 1) is whole; any other
+	// tail of a session missing from the corpus needs the file read again from the start.
 	if !exists && session.Incremental &&
-		!(w.codexHistory && len(session.Exchanges) > 0 && session.Exchanges[0].Number == 1) {
+		!(len(session.Exchanges) > 0 && session.Exchanges[0].Number == 1) {
 		return counts, errMissingIncrementalSession
 	}
 	if exists && skipExisting {

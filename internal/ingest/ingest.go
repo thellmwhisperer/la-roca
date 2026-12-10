@@ -721,7 +721,7 @@ func ingestOne(ctx context.Context, db Database, layers layerResolver, opts Opti
 			memories := records.Memories
 			records.Memories = nil
 			if err := opts.Ops.Write(ctx, func(tx *sql.Tx) error {
-				written, err := writeRecords(ctx, tx, layers, nil, false, parsers.Records{Memories: memories})
+				written, err := writeRecords(ctx, tx, layers, nil, parsers.Records{Memories: memories})
 				if err != nil {
 					return err
 				}
@@ -740,8 +740,7 @@ func ingestOne(ctx context.Context, db Database, layers layerResolver, opts Opti
 		if target.Kind == parsers.KindLegacyStoreDB {
 			written, err = writeLegacyStoreSessions(ctx, tx, records.Sessions)
 		} else {
-			written, err = writeRecords(ctx, tx, layers, opts.HermesReservedMemories,
-				target.Kind == parsers.KindCodexHistory, records)
+			written, err = writeRecords(ctx, tx, layers, opts.HermesReservedMemories, records)
 			if err == nil && len(records.Sessions) != 0 &&
 				(records.Seen.Sessions == 0 || records.Seen.Sessions == len(records.Sessions)) {
 				err = reconcileSessionSiblings(ctx, tx, records.Sessions, opts.liveSessionIDs)
