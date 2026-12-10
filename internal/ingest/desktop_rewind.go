@@ -166,13 +166,10 @@ func (w *writer) reserveDesktopNumbers(ctx context.Context, session parsers.Sess
 			table := tables[i]
 			// Temporary negative numbers avoid uniqueness collisions during the shift.
 			_, err = w.tx.ExecContext(ctx, "UPDATE "+table+`
-				SET exchange_number = -exchange_number WHERE session_id = ? AND exchange_number >= ?`,
-				session.ID, start)
-			if err == nil {
-				_, err = w.tx.ExecContext(ctx, "UPDATE "+table+`
-					SET exchange_number = ? - exchange_number WHERE session_id = ? AND exchange_number <= ?`,
-					last-start+1, session.ID, -start)
-			}
+				SET exchange_number = -exchange_number WHERE session_id = $session AND exchange_number >= $start;
+				UPDATE `+table+`
+				SET exchange_number = $shift - exchange_number WHERE session_id = $session AND exchange_number <= -$start`,
+				sql.Named("session", session.ID), sql.Named("start", start), sql.Named("shift", last-start+1))
 		}
 		if err == nil {
 			start = last + 1

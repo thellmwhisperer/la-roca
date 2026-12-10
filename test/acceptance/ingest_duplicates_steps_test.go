@@ -8,7 +8,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strings"
 
@@ -205,18 +204,11 @@ func registerDesktopRewindSteps(ctx *godog.ScenarioContext, w *ingestAcceptanceW
 			FROM exchanges WHERE session_id = ? AND exchange_number = 1`, parent); err != nil {
 			return err
 		}
-		support := filepath.Join(w.home, ".config")
-		switch runtime.GOOS {
-		case "darwin":
-			support = filepath.Join(w.home, "Library", "Application Support")
-		case "windows":
-			support = filepath.Join(w.home, "AppData", "Roaming")
-		}
 		data, err := os.ReadFile(filepath.Join(fixtures, "local_rewind.json"))
 		if err != nil {
 			return err
 		}
-		path := filepath.Join(support, "Claude", "claude-code-sessions", "local_rewind.json")
+		path := filepath.Join(w.appSupportPath(), "claude-code-sessions", "local_rewind.json")
 		if err := writeFixture(path, string(data)); err != nil {
 			return err
 		}
