@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 
 	"github.com/thellmwhisperer/la-roca/internal/distribution/bundledplugin"
+	"github.com/thellmwhisperer/la-roca/internal/store/exactdedup"
 )
 
 type SessionCollapseReport struct {
@@ -27,6 +28,15 @@ type SessionCollapseGroup struct {
 // CollapseSessions compares only current exchanges. Archive and vector data are
 // outside this repair; ordinary DELETE triggers maintain the current FTS data.
 func CollapseSessions(ctx context.Context, path string, apply bool) (SessionCollapseReport, error) {
+	return collapseSessions(ctx, path, apply, true)
+}
+
+// InspectSiblingSessions reports the historical same-stem groups used by doctor.
+func InspectSiblingSessions(ctx context.Context, path string) (SessionCollapseReport, error) {
+	return collapseSessions(ctx, path, false, false)
+}
+
+func collapseSessions(ctx context.Context, path string, apply, includeUnrelated bool) (SessionCollapseReport, error) {
 	var result SessionCollapseReport
 	db, err := bundledplugin.OpenDatabase(path, !apply)
 	if err != nil {
@@ -43,47 +53,86 @@ func CollapseSessions(ctx context.Context, path string, apply bool) (SessionColl
 		// The temporary plan and all deletes share one snapshot. A concurrent writer
 		// cannot change a copy between comparison and deletion without failing the write.
 		_, err = tx.ExecContext(ctx, `CREATE TEMP TABLE sibling_plan AS
-		WITH candidates AS (
+		WITH RECURSIVE candidates AS (
 		  SELECT session_id, substr(session_id, 1, length(session_id) - 1) AS stem,
 		    length(session_id) AS id_length, source_agent, started_at, title
 		  FROM sessions WHERE length(session_id) > 0
 		), siblings AS (
-		  SELECT *, COUNT(*) OVER (PARTITION BY stem, id_length, source_agent, started_at, title) AS copies
+		  SELECT *, COUNT(*) OVER (PARTITION BY stem, id_length, source_agent, started_at, title) AS copies,
+		    MIN(stem) OVER start_group <> MAX(stem) OVER start_group AS unrelated_ids
 		  FROM candidates
+		  WINDOW start_group AS (PARTITION BY source_agent, started_at)
 		), scored AS (
 		  SELECT s.*, COUNT(e.id) AS turns,
-		    SUM(COALESCE(length(e.human_text), 0) + COALESCE(length(e.agent_text), 0)) AS characters
+		    SUM(COALESCE(length(e.human_text), 0) + COALESCE(length(e.agent_text), 0)) AS characters,
+		    MAX(e.human_text <> '' OR e.agent_text <> '') AS has_text
 		  FROM siblings s
 		  LEFT JOIN exchanges e ON e.session_id = s.session_id
-		  WHERE s.copies > 1
+		  WHERE s.copies > 1 OR (?1 AND s.unrelated_ids AND s.source_agent <> '' AND s.started_at <> '')
 		  GROUP BY s.session_id
-		), copies AS (
-		  SELECT stem, id_length, source_agent, started_at, title, session_id, turns, FIRST_VALUE(session_id) OVER (
+		), ranked AS (
+		  SELECT *, FIRST_VALUE(session_id) OVER (
 		    PARTITION BY stem, id_length, source_agent, started_at, title ORDER BY turns DESC, characters DESC, session_id
-		  ) AS keep_id
+		  ) AS sibling_keep, ROW_NUMBER() OVER (
+		    PARTITION BY source_agent, started_at ORDER BY turns DESC, characters DESC, session_id
+		  ) AS rank
 		  FROM scored
-		)
-		SELECT *, MAX(CASE WHEN turns > 0 AND session_id <> keep_id THEN EXISTS (
-		  SELECT 1 FROM exchanges e WHERE e.session_id IN (copies.session_id, copies.keep_id)
-		  GROUP BY exchange_number, human_text, agent_text
-		  HAVING COUNT(*) FILTER (WHERE e.session_id = copies.session_id)
-		    <> COUNT(*) FILTER (WHERE e.session_id = copies.keep_id)
-		) ELSE 0 END)
-		  OVER (PARTITION BY keep_id) AS differs,
-		  session_id <> keep_id AND EXISTS (
-		    SELECT 1 FROM exchanges removed WHERE removed.session_id = copies.session_id
+		), pairs AS (
+		  SELECT session_id, sibling_keep AS keep_id, 0 AS cross_id FROM ranked
+		  WHERE session_id <> sibling_keep
+		  UNION ALL
+		  SELECT copy.session_id, kept.session_id, 1 FROM ranked copy JOIN ranked kept
+		    ON copy.source_agent = kept.source_agent AND copy.started_at = kept.started_at
+		    AND kept.rank < copy.rank AND copy.stem <> kept.stem
+		  WHERE ?1 AND copy.unrelated_ids AND copy.source_agent <> '' AND copy.started_at <> '' AND copy.has_text
+		), compared AS MATERIALIZED (
+		  SELECT pairs.*, EXISTS (
+		    SELECT 1 FROM exchanges removed WHERE removed.session_id = pairs.session_id
 		    AND (
 		      (removed.human_text <> '' AND NOT EXISTS (
-		        SELECT 1 FROM exchanges kept WHERE kept.session_id = copies.keep_id
-		          AND instr(CAST(kept.human_text AS BLOB), CAST(removed.human_text AS BLOB)) > 0
+		        SELECT 1 FROM exchanges e WHERE e.session_id = pairs.keep_id
+		          AND instr(CAST(e.human_text AS BLOB), CAST(removed.human_text AS BLOB)) > 0
 		      )) OR
 		      (removed.agent_text <> '' AND NOT EXISTS (
-		        SELECT 1 FROM exchanges kept WHERE kept.session_id = copies.keep_id
-		          AND instr(CAST(kept.agent_text AS BLOB), CAST(removed.agent_text AS BLOB)) > 0
+		        SELECT 1 FROM exchanges e WHERE e.session_id = pairs.keep_id
+		          AND instr(CAST(e.agent_text AS BLOB), CAST(removed.agent_text AS BLOB)) > 0
 		      ))
 		    )
 		  ) AS uncontained
-		FROM copies`)
+		  FROM pairs
+		), preferred AS (
+		  SELECT compared.*, ROW_NUMBER() OVER (PARTITION BY compared.session_id ORDER BY cross_id, kept.rank) AS preference
+		  FROM compared JOIN ranked kept ON kept.session_id = compared.keep_id WHERE NOT uncontained
+		), links AS (
+		  SELECT session_id, keep_id, cross_id FROM preferred WHERE preference = 1
+		), paths AS (
+		  -- Each link goes to a higher ranked copy. Follow it to a session that survives.
+		  SELECT * FROM links
+		  UNION ALL
+		  SELECT paths.session_id, links.keep_id, paths.cross_id OR links.cross_id
+		  FROM paths JOIN links ON links.session_id = paths.keep_id
+		), removals AS (
+		  SELECT * FROM paths WHERE keep_id NOT IN (SELECT session_id FROM links)
+		), copies AS (
+		  SELECT copy.session_id, copy.turns, COALESCE(removed.cross_id, 0) AS cross_id,
+		    CASE WHEN removed.keep_id IS NOT NULL THEN removed.keep_id
+		      WHEN copy.session_id IN (SELECT keep_id FROM removals) THEN copy.session_id
+		      ELSE COALESCE(sibling.keep_id, copy.sibling_keep) END AS keep_id,
+		    removed.keep_id IS NULL AND COALESCE(blocked.uncontained, 0) AS uncontained
+		  FROM ranked copy
+		  LEFT JOIN removals removed ON removed.session_id = copy.session_id
+		  LEFT JOIN removals sibling ON sibling.session_id = copy.sibling_keep
+		  LEFT JOIN compared blocked ON blocked.session_id = copy.session_id AND blocked.keep_id = copy.sibling_keep
+		  WHERE copy.copies > 1 OR removed.keep_id IS NOT NULL OR copy.session_id IN (SELECT keep_id FROM removals)
+		)
+		SELECT copies.*, kept.stem, kept.id_length, kept.source_agent, kept.started_at, kept.title,
+		  MAX(CASE WHEN copies.turns > 0 AND copies.session_id <> keep_id THEN EXISTS (
+		    SELECT 1 FROM exchanges e WHERE e.session_id IN (copies.session_id, copies.keep_id)
+		    GROUP BY exchange_number, human_text, agent_text
+		    HAVING COUNT(*) FILTER (WHERE e.session_id = copies.session_id)
+		      <> COUNT(*) FILTER (WHERE e.session_id = copies.keep_id)
+		  ) ELSE 0 END) OVER (PARTITION BY keep_id) AS differs
+		FROM copies JOIN ranked kept ON kept.session_id = copies.keep_id`, includeUnrelated)
 	}
 	if err == nil {
 		err = tx.QueryRowContext(ctx, `SELECT json_object('applied', json(CASE WHEN ? THEN 'true' ELSE 'false' END), 'groups', json_group_array(json(group_report)))
@@ -110,8 +159,15 @@ func CollapseSessions(ctx context.Context, path string, apply bool) (SessionColl
 
 func collapseSessionData(ctx context.Context, tx *sql.Tx) (err error) {
 	_, err = tx.ExecContext(ctx, `CREATE TEMP TABLE session_collapse_map AS
-		SELECT session_id AS old_id, keep_id AS new_id FROM sibling_plan
+		SELECT session_id AS old_id, keep_id AS new_id, cross_id FROM sibling_plan
 		WHERE session_id <> keep_id AND NOT uncontained`)
+	var crossIDRemaps string
+	if err == nil {
+		err = tx.QueryRowContext(ctx, `SELECT json_group_object(old_id, new_id) FROM session_collapse_map WHERE cross_id`).Scan(&crossIDRemaps)
+	}
+	if err == nil && crossIDRemaps != "{}" {
+		err = exactdedup.RecordSessionRemapsForRun(ctx, tx, crossIDRemaps, "collapse-")
+	}
 	for _, remap := range []struct{ table, mapping, query string }{
 		{"session_id_remaps", "session_collapse_map", ""},
 		{"exchange_id_remaps", "exchange_collapse_map", `SELECT removed.id AS old_id,

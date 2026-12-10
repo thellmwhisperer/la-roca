@@ -71,26 +71,28 @@ func TestCollapseHistoricalSiblingSessions(t *testing.T) {
 		add("b", suffix, nil, nil, 2)
 		execute(db, `UPDATE exchanges SET human_text = NULL, agent_text = '' WHERE session_id = ? AND exchange_number = 2`, id("b", suffix))
 	}
-	add("c", "0", "2026-01-01", "different sizes", 1)
-	add("c", "1", "2026-01-01", "different sizes", 4)
-	add("c", "2", "2026-01-01", "different sizes", 0)
+	// Give unrelated fixtures distinct starts, except when a test compares those starts.
+	add("c", "0", "2026-01-03", "different sizes", 1)
+	add("c", "1", "2026-01-03", "different sizes", 4)
+	add("c", "2", "2026-01-03", "different sizes", 0)
 	for _, group := range []string{"d", "e", "f", "g", "h", "j"} {
-		add(group, "0", "2026-01-01", group, 1)
-		add(group, "1", "2026-01-01", group, 1)
+		start := fmt.Sprintf("2026-01-%02d", group[0]-'a'+1)
+		add(group, "0", start, group, 1)
+		add(group, "1", start, group, 1)
 	}
 	execute(db, `UPDATE exchanges SET human_text = 'different human question' WHERE session_id = ?`, id("d", "1"))
-	add("d", "2", "2026-01-01", "d", 0)
+	add("d", "2", "2026-01-04", "d", 0)
 	execute(db, `UPDATE exchanges SET agent_text = 'sapphire ans' WHERE session_id = ?`, id("e", "0"))
 	execute(db, `UPDATE exchanges SET exchange_number = 2 WHERE session_id = ?`, id("f", "1"))
 	execute(db, `UPDATE sessions SET title = 'different title' WHERE session_id = ?`, id("g", "1"))
 	execute(db, `UPDATE sessions SET started_at = '2026-01-02' WHERE session_id = ?`, id("h", "1"))
 	execute(db, `UPDATE exchanges SET human_text = NULL WHERE session_id = ?`, id("j", "0"))
 	execute(db, `UPDATE exchanges SET human_text = '' WHERE session_id = ?`, id("j", "1"))
-	add("i", "0", "2026-01-01", "longer answer in shorter copy", 2)
-	add("i", "1", "2026-01-01", "longer answer in shorter copy", 1)
+	add("i", "0", "2026-01-09", "longer answer in shorter copy", 2)
+	add("i", "1", "2026-01-09", "longer answer in shorter copy", 1)
 	execute(db, `UPDATE exchanges SET agent_text = 'sapphire answer with extra text' WHERE session_id = ?`, id("i", "1"))
-	add("l", "0", "2026-01-01", "renumbered exchanges", 2)
-	add("l", "1", "2026-01-01", "renumbered exchanges", 2)
+	add("l", "0", "2026-01-12", "renumbered exchanges", 2)
+	add("l", "1", "2026-01-12", "renumbered exchanges", 2)
 	execute(db, `UPDATE exchanges SET exchange_number = NULL, human_text = '', agent_text = 'sapphire subagent answer continued' WHERE session_id = ? AND exchange_number = 1`, id("l", "0"))
 	execute(db, `UPDATE exchanges SET exchange_number = 21, agent_text = 'subagent answer' WHERE session_id = ? AND exchange_number = 1`, id("l", "1"))
 	execute(db, `UPDATE exchanges SET exchange_number = NULL WHERE session_id = ? AND exchange_number = 2`, id("l", "1"))
@@ -353,6 +355,46 @@ func TestCollapseHistoricalSiblingSessions(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(home, "missing.db")); !os.IsNotExist(err) {
 		t.Fatalf("refusal created a missing corpus: %v", err)
+	}
+
+	db = open()
+	execute(db, `INSERT INTO sessions(session_id, source_agent, started_at, title, metadata) VALUES
+		('original-copy', 'claude', '2026-07-30T21:22:20.769Z', 'Old title', '{"fixture":1}'),
+		('original-copz', 'claude', '2026-07-30T21:22:20.769Z', 'Old title', '{"fixture":2}'),
+		('resumed-session', 'claude', '2026-07-30T21:22:20.769Z', 'New title', '{}'),
+		('other-agent', 'pi', '2026-07-30T21:22:20.769Z', 'Old title', '{}'),
+		('separate-fork', 'claude', '2026-07-30T21:22:20.769Z', 'Independent fork', '{}');
+		INSERT INTO exchanges(session_id, exchange_number, human_text, agent_text) VALUES
+		('original-copy', 7, 'first question', 'first answer'),
+		('resumed-session', 1, 'prefix first question', ''),
+		('resumed-session', 2, '', 'prefix first answer'),
+		('resumed-session', 3, 'next question', 'next answer'),
+		('other-agent', 1, 'first question', 'first answer'),
+		('separate-fork', 1, 'first question', 'unique reply')`)
+	db.Close()
+	if warnings := doctorWarnings(); len(warnings) != 1 || !strings.Contains(warnings[0], "1 extra row in 1 group") {
+		t.Fatalf("doctor sibling count before cross-ID collapse = %q", warnings)
+	}
+	wantCrossIDCounts := counts()
+	wantCrossIDCounts[0] -= 2
+	wantCrossIDCounts[1]--
+	result := world.runAt(home, binary, "dedup", "sessions", "--apply")
+	if result.code != 0 {
+		t.Fatalf("cross-ID collapse: %+v", result)
+	}
+	if got := counts(); got != wantCrossIDCounts {
+		t.Fatalf("cross-ID collapse counts = %v, want %v", got, wantCrossIDCounts)
+	}
+	db = open()
+	defer db.Close()
+	var sessions, texts, canonicalIDs string
+	err = db.QueryRow(`SELECT
+		(SELECT group_concat(session_id, ' ' ORDER BY session_id) FROM sessions WHERE started_at = '2026-07-30T21:22:20.769Z'),
+		(SELECT group_concat(human_text || '/' || agent_text, '|' ORDER BY exchange_number) FROM exchanges WHERE session_id = 'resumed-session'),
+		(SELECT group_concat(canonical_id, ' ' ORDER BY old_id) FROM session_id_remaps WHERE old_id IN ('original-copy', 'original-copz'))`).Scan(&sessions, &texts, &canonicalIDs)
+	if err != nil || sessions != "other-agent resumed-session separate-fork" ||
+		texts != "prefix first question/|/prefix first answer|next question/next answer" || canonicalIDs != "resumed-session resumed-session" {
+		t.Fatalf("cross-ID collapse kept %q with texts %q and remaps to %q: %v", sessions, texts, canonicalIDs, err)
 	}
 }
 

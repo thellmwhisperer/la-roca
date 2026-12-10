@@ -535,9 +535,14 @@ func digestMappings(items []mapping) string {
 // RecordSessionRemaps records a JSON map of old IDs to source IDs before the old
 // rows are removed. The caller owns the replacement and deletion transaction.
 func RecordSessionRemaps(ctx context.Context, tx *sql.Tx, replacements string) error {
+	return RecordSessionRemapsForRun(ctx, tx, replacements, "ingest-")
+}
+
+// RecordSessionRemapsForRun records session aliases under a run with the given prefix.
+func RecordSessionRemapsForRun(ctx context.Context, tx *sql.Tx, replacements, runPrefix string) error {
 	err := createAuditTables(ctx, tx)
 	if err == nil {
-		runID := "ingest-" + rand.Text()
+		runID := runPrefix + rand.Text()
 		payload := guardKeyExpression(findSpec(baseSpecs, "sessions").payload)
 		_, err = tx.ExecContext(ctx, `INSERT INTO dedup_runs (run_id, manifest_sha256, started_at, committed_at)
 		SELECT ?2, roca_payload_hash(json_group_array(json_array(plan.key, plan.value, `+payload+`) ORDER BY plan.key)),
