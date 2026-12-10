@@ -734,10 +734,10 @@ func ingestOne(ctx context.Context, db Database, layers layerResolver, opts Opti
 			written, err = writeLegacyStoreSessions(ctx, tx, records.Sessions)
 		} else {
 			written, err = writeRecords(ctx, tx, layers, opts.HermesReservedMemories, records)
-		}
-		if err == nil && target.Kind != parsers.KindLegacyStoreDB && len(records.Sessions) != 0 &&
-			(records.Seen.Sessions == 0 || records.Seen.Sessions == len(records.Sessions)) {
-			err = reconcileSessionSiblings(ctx, tx, records.Sessions, opts.liveSessionIDs)
+			if err == nil && len(records.Sessions) != 0 &&
+				(records.Seen.Sessions == 0 || records.Seen.Sessions == len(records.Sessions)) {
+				err = reconcileSessionSiblings(ctx, tx, records.Sessions, opts.liveSessionIDs)
+			}
 		}
 		if err != nil {
 			return err

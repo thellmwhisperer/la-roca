@@ -20,11 +20,9 @@ func registerIngestDuplicateSteps(ctx *godog.ScenarioContext, w *ingestAcceptanc
 	const openCodeID = "opencode:opencode-acceptance-session"
 	openCodeOrphan := openCodeID[:len(openCodeID)-1] + "0"
 	ctx.Given(`^an OpenCode source session and its orphan sibling are ready to ingest$`, func() error {
-		hermesID, hermesPath := w.sessionID, w.fixturePath
 		if err := w.seedOpenCodeSession(); err != nil {
 			return err
 		}
-		w.sessionID, w.fixturePath = hermesID, hermesPath
 		corpus, err := w.openDB()
 		if err != nil {
 			return err
@@ -37,14 +35,10 @@ func registerIngestDuplicateSteps(ctx *godog.ScenarioContext, w *ingestAcceptanc
 		return err
 	})
 	ctx.Then(`^the OpenCode conversation and orphan remap point to its only session$`, func() error {
-		count, err := w.queryInt(`SELECT count(*) FROM sessions WHERE source_agent = 'opencode'`)
-		if err != nil {
+		if err := expectQueryCount(w, `SELECT count(*) FROM sessions WHERE source_agent = 'opencode'`, 1); err != nil {
 			return err
 		}
-		if count != 1 {
-			return fmt.Errorf("OpenCode session count = %d, want 1", count)
-		}
-		count, err = w.queryInt(`SELECT count(DISTINCT CASE
+		count, err := w.queryInt(`SELECT count(DISTINCT CASE
 			WHEN human_text = 'question' THEN 'question'
 			WHEN agent_text LIKE 'answer%' THEN 'answer'
 			WHEN agent_text = 'second answer' THEN 'second answer' END)

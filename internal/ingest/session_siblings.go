@@ -74,7 +74,7 @@ const siblingCandidates = `
 	         (old.source_agent IN ('claude', 'claude-code') AND sources.agent IN ('claude', 'claude-code')))
 	    AND old.started_at = sources.started_at
 	    AND (sources.agent = 'hermes' OR sources.title = '' OR COALESCE(old.title, '') = '' OR old.title = sources.title)
-	    AND (old.machine IS NULL OR COALESCE(old.machine, '') = sources.machine)
+	    AND (old.machine IS NULL OR old.machine = sources.machine)
 	    AND EXISTS (SELECT 1 FROM sessions kept WHERE kept.session_id = sources.id)
 	    AND NOT EXISTS (SELECT 1 FROM sources live WHERE live.id = old.session_id)
 	    AND NOT (old.source_agent = 'pi' AND CASE WHEN json_valid(old.metadata) THEN
