@@ -137,3 +137,42 @@ func TestCollapseSessionsApplyMatchesTextAcrossNumbers(t *testing.T) {
 		}
 	}
 }
+
+func TestCollapseSessionsContainedAcrossIds(t *testing.T) {
+	db, path := openCorpusDB(t)
+	defer db.Close()
+	if _, err := db.Exec(`INSERT INTO sessions (session_id, source_agent, started_at, title) VALUES
+		('original', 'claude-code', '2026-07-30T21:22:20.769Z', 'Old title'),
+		('resumed', 'claude-code', '2026-07-30T21:22:20.769Z', 'New title'),
+		('unique', 'claude-code', '2026-08-01T21:22:20.769Z', 'Fork'),
+		('extended', 'claude-code', '2026-08-01T21:22:20.769Z', 'Continuation'),
+		('other-agent', 'pi', '2026-09-01T21:22:20.769Z', 'Old title'),
+		('claude-copy', 'claude-code', '2026-09-01T21:22:20.769Z', 'New title');
+		INSERT INTO exchanges (session_id, exchange_number, human_text, agent_text) VALUES
+		('original', 1, 'question', 'answer'), ('original', 2, NULL, ''),
+		('resumed', 1, 'first question', ''), ('resumed', 2, '', 'first answer'),
+		('resumed', 3, 'later question', 'later answer'),
+		('unique', 1, 'question', 'unique reply'),
+		('extended', 1, 'first question', 'first answer'), ('extended', 2, 'next', 'reply'),
+		('other-agent', 1, 'question', 'answer'),
+		('claude-copy', 1, 'first question', 'first answer'), ('claude-copy', 2, 'next', 'reply')`); err != nil {
+		t.Fatal(err)
+	}
+	if report, err := rocacorpus.CollapseSessions(t.Context(), path, true); err != nil || !report.Applied {
+		t.Fatalf("collapse applied = %t, error = %v", report.Applied, err)
+	}
+	var remaining string
+	if err := db.QueryRow(`SELECT group_concat(session_id, ' ' ORDER BY session_id) FROM sessions`).Scan(&remaining); err != nil {
+		t.Fatal(err)
+	}
+	if want := "claude-copy extended other-agent resumed unique"; remaining != want {
+		t.Fatalf("remaining sessions = %q, want %q", remaining, want)
+	}
+	var oldID, canonicalID string
+	if err := db.QueryRow(`SELECT old_id, canonical_id FROM session_id_remaps`).Scan(&oldID, &canonicalID); err != nil {
+		t.Fatal(err)
+	}
+	if oldID != "original" || canonicalID != "resumed" {
+		t.Fatalf("session remap = %q → %q, want original → resumed", oldID, canonicalID)
+	}
+}
