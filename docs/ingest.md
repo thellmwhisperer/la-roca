@@ -363,6 +363,18 @@ is the session's surface qualifier: `source_surface` is `Hermes/<channel>`
 when Hermes recorded one, and `Hermes` when it did not. The same channel is
 kept in session metadata.
 
+An older reader stored some Hermes sessions under a sibling ID: the source ID
+with its last character changed. Session IDs are now the source ID as is, so a
+pass that read every Hermes session folds such a sibling into its source. The
+sibling must be a Hermes row with the same length, stem and `started_at`, match
+exactly one source, and hold nothing the source lacks: each of its human and
+agent texts appears inside the source's conversation, and every tool use and
+thinking block equals one of the source's. The fold records the sibling in
+`session_id_remaps`, moves its memory references and exchange and
+thinking-block remaps to the source, and deletes the sibling's rows, so
+`roca dedup sessions` cannot delete the source copy only for the next ingest to
+write it back. A sibling holding text the source lacks stays where it is.
+
 `session_model_usage` joins onto those sessions as operational `model_usage`
 metadata (per-model provider and API base, requests, input, output, cache and
 reasoning tokens, estimated and actual cost, pricing source, and first/last
