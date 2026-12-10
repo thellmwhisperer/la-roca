@@ -41,6 +41,15 @@ Feature: Doctor reports historical duplicate sessions
     When I run doctor
     Then doctor carries no duplicate-sessions warning
 
+  Scenario: An orphan sibling saved under an older machine name is folded into it on ingest
+    Given a Hermes source session and its orphan sibling are ready to ingest
+    And the Hermes orphan siblings were saved under an older machine name
+    When I run ingest
+    And I run doctor
+    Then doctor carries no duplicate-sessions warning
+    And the Hermes exchange and orphan remap point to the source session
+    And the Hermes sibling with text missing from the source stays in the corpus
+
   Scenario: A rewound Desktop conversation is one session with every turn
     Given the transcripts of a rewound Desktop conversation are ready to ingest
     When I run ingest

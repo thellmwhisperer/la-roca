@@ -8,13 +8,21 @@ import (
 )
 
 func TestOrphanSiblingFoldEveryAgent(t *testing.T) {
-	for _, agent := range []string{"opencode", "claude-code", "pi"} {
-		t.Run(agent, func(t *testing.T) {
+	for _, tc := range []struct {
+		name, agent string
+		machine     any
+	}{
+		{name: "opencode", agent: "opencode"},
+		{name: "claude-code", agent: "claude-code"},
+		{name: "pi", agent: "pi"},
+		{name: "older machine name", agent: "opencode", machine: "previous-host"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
 			w := &world{home: t.TempDir()}
-			roots := ResolveRoots(Environment{Home: w.home, GOOS: "darwin"}, Settings{})
+			roots := ResolveRoots(Environment{Home: w.home, GOOS: "darwin", Hostname: "current-host"}, Settings{})
 			var id, start, human, answer string
 			var exchanges []parsers.Exchange
-			switch agent {
+			switch tc.agent {
 			case "opencode":
 				roots.OpenCodeDB = syntheticOpenCodeContent(t)
 				id, start = "opencode:synthetic-opencode-session", parsers.ISOFromEpochMS(1785542400000)
@@ -37,7 +45,7 @@ func TestOrphanSiblingFoldEveryAgent(t *testing.T) {
 			}
 			orphan := id[:len(id)-1] + "0"
 			db := rocaDatabase(t)
-			exec(t, db.SQL(), `INSERT INTO sessions (session_id, source_agent, started_at) VALUES (?, ?, ?)`, orphan, agent, start)
+			exec(t, db.SQL(), `INSERT INTO sessions (session_id, source_agent, started_at, machine) VALUES (?, ?, ?, ?)`, orphan, tc.agent, start, tc.machine)
 			exec(t, db.SQL(), `INSERT INTO exchanges (session_id, exchange_number, human_text, agent_text)
 				VALUES (?, 2, ?, ?)`, orphan, human, answer)
 			for pass := 1; pass <= 2; pass++ {

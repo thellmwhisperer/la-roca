@@ -65,9 +65,9 @@ last character changed. Session IDs are now the source ID as is, so when a pass
 reads a source session in full, and saw every session in that artefact, it
 folds such a sibling into the source. The sibling must have the same length,
 stem, `source_agent` (Claude and claude-code count as one), `started_at` and,
-except for Hermes, title when both have one; it must belong to the same machine
-or none, not be read live in the same pass, and match exactly one source already
-stored. It must hold nothing the source lacks: each of its human and agent
+except for Hermes, title when both have one. Its machine may differ, since a
+renamed machine keeps older sessions under the old hostname. It must not be read
+live in the same pass, and must match exactly one source already stored. It must hold nothing the source lacks: each of its human and agent
 texts appears inside the source's conversation, and every tool use and thinking
 block equals one of the source's. The fold records the sibling in
 `session_id_remaps`, moves its memory references and exchange and

@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/cucumber/godog"
+	"github.com/thellmwhisperer/la-roca/internal/ingest"
 	"github.com/thellmwhisperer/la-roca/pkg/parsers"
 )
 
@@ -118,6 +119,17 @@ func registerIngestDuplicateSteps(ctx *godog.ScenarioContext, w *ingestAcceptanc
 			  (?4, 1, 'archived question', 'archived answer'),
 			  (?5, 1, 'archived question', 'archived answer')`,
 			w.sessionID, w.sessionID[:len(w.sessionID)-1]+"0", parsers.ISOFromEpochSeconds(1785542400), archiveStem+"9", w.seeded[0], seeded, parsers.ISOFromEpochSeconds(1785542460))
+		return err
+	})
+	ctx.Given(`^the Hermes orphan siblings were saved under an older machine name$`, func() error {
+		hostname := ingest.ResolveRoots(ingest.Environment{Home: w.home}, ingest.Settings{}).Machine
+		corpus, err := w.openDB()
+		if err != nil {
+			return err
+		}
+		defer corpus.Close()
+		_, err = corpus.Exec(`UPDATE sessions SET machine = ?1
+			WHERE session_id IN (substr(?2, 1, length(?2) - 1) || '0', ?3)`, "previous-"+hostname, w.sessionID, w.seeded[0])
 		return err
 	})
 	ctx.Then(`^the Hermes exchange and orphan remap point to the source session$`, func() error {
