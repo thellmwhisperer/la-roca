@@ -18,6 +18,39 @@ import (
 
 const harvestCursorSession = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
 
+func TestTailReadOfDeletedSessionReadsWholeFile(t *testing.T) {
+	home, workspace, sessionPath := harvestWorkspace(t)
+	writeHarvestTranscript(t, sessionPath, workspace, 2)
+	db := corpusDatabase(t)
+	options := Options{Roots: resolveWorkspaceRoots(home, workspace)}
+	layers := registry(t)
+	ingest := func() {
+		result, err := Run(t.Context(), db, layers, options)
+		if err != nil || result.Errors != 0 {
+			t.Fatalf("ingest error: %v, details: %+v", err, result.ErrorDetails)
+		}
+	}
+	ingest()
+	assertHarvestCursorState(t, db, sessionPath, 2, true)
+	if _, err := db.SQL().Exec(`DELETE FROM exchanges WHERE session_id = ?1;
+		DELETE FROM sessions WHERE session_id = ?1`, harvestCursorSession); err != nil {
+		t.Fatal(err)
+	}
+	appendTo(t, sessionPath, harvestTurn(3, workspace, "question 3", "answer 3"))
+	ingest()
+
+	var count int
+	if err := db.SQL().QueryRow(`SELECT count(*) FROM sessions JOIN exchanges USING (session_id)
+		WHERE session_id = ? AND human_text = 'question ' || exchange_number
+		AND agent_text = 'answer ' || exchange_number AND exchange_number BETWEEN 1 AND 3`,
+		harvestCursorSession).Scan(&count); err != nil {
+		t.Fatal(err)
+	}
+	if count != 3 {
+		t.Fatalf("restored session exchanges = %d, want 3", count)
+	}
+}
+
 func TestGrowingSessionAppendsWithoutVersioningOldRows(t *testing.T) {
 	home, workspace, sessionPath := harvestWorkspace(t)
 	writeHarvestTranscript(t, sessionPath, workspace, 1)

@@ -45,7 +45,10 @@ pre-federation store from the local HOME, plus the sources allowed by the
 fingerprints each source file by path and content, so an explicit rerun of the same export
 is a zero delta and a newer export contributes only message identities that
 have not already landed. A live session file that grows appends the new
-exchanges. It does not rewrite rows that already landed. The session ends up
+exchanges. It does not rewrite rows that already landed. If the session is no
+longer in the corpus, as after `roca dedup sessions --apply` removed it, the
+whole file is read again, so the session comes back with every turn, not only
+the new ones. The session ends up
 as if it had been read once in full: its end time and duration advance, and a
 turn first read in flight gains the calls, verdicts and token counts written
 after that reading. A new turn whose text repeats an earlier turn's is
