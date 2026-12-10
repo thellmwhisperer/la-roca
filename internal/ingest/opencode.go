@@ -101,9 +101,12 @@ func ReadOpenCode(ctx context.Context, path string) (parsers.Records, []string, 
 	// it would produce a conversation with a hole in it that nothing later can
 	// tell from a complete one. The message's reason wins over the part's.
 	store := prepareDurableMessageStore(messages, parts, malformedMessages, malformedParts)
-	records := parsers.Records{MessageCoverage: &parsers.MessageCoverage{
-		Seen: len(messages), Skipped: map[string]int{},
-	}}
+	records := parsers.Records{
+		Seen: parsers.Seen{Sessions: len(sessions), Messages: len(messages)},
+		MessageCoverage: &parsers.MessageCoverage{
+			Seen: len(messages), Skipped: map[string]int{},
+		},
+	}
 	project := func(source row, messages, parts []openCodeRow) (parsers.Session, int, []parsers.Discard) {
 		native := source.text("id")
 		session, deferred := openCodeSession(path, source, worktrees, messages, parts,

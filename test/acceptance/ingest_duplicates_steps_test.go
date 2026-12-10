@@ -17,6 +17,42 @@ import (
 
 func registerIngestDuplicateSteps(ctx *godog.ScenarioContext, w *ingestAcceptanceWorld) {
 	registerDesktopRewindSteps(ctx, w)
+	const openCodeID = "opencode:opencode-acceptance-session"
+	openCodeOrphan := openCodeID[:len(openCodeID)-1] + "0"
+	ctx.Given(`^an OpenCode source session and its orphan sibling are ready to ingest$`, func() error {
+		if err := w.seedOpenCodeSession(); err != nil {
+			return err
+		}
+		corpus, err := w.openDB()
+		if err != nil {
+			return err
+		}
+		defer corpus.Close()
+		_, err = corpus.Exec(`INSERT INTO sessions (session_id, source_agent, started_at)
+			VALUES (?1, 'opencode', ?2);
+			INSERT INTO exchanges (session_id, exchange_number, human_text, agent_text)
+			VALUES (?1, 1, 'question', 'answer')`, openCodeOrphan, parsers.ISOFromEpochMS(1785542400000))
+		return err
+	})
+	ctx.Then(`^the OpenCode conversation and orphan remap point to its only session$`, func() error {
+		if err := expectQueryCount(w, `SELECT count(*) FROM sessions WHERE source_agent = 'opencode'`, 1); err != nil {
+			return err
+		}
+		count, err := w.queryInt(`SELECT count(DISTINCT CASE
+			WHEN human_text = 'question' THEN 'question'
+			WHEN agent_text LIKE 'answer%' THEN 'answer'
+			WHEN agent_text = 'second answer' THEN 'second answer' END)
+			FROM sessions JOIN exchanges USING (session_id)
+			JOIN session_id_remaps ON canonical_id = session_id
+			WHERE session_id = ?1 AND old_id = ?2`, openCodeID, openCodeOrphan)
+		if err != nil {
+			return err
+		}
+		if count != 3 {
+			return fmt.Errorf("OpenCode remap and matching exchanges = %d, want 3", count)
+		}
+		return nil
+	})
 	ctx.Given(`^an extracted Anthropic export with two sibling sessions is ready to ingest$`, func() error {
 		w.exportPath = filepath.Join(w.home, "declared-anthropic-export-duplicates")
 		raw, err := os.ReadFile(filepath.Join("..", "..", "internal", "ingest", "testdata", "anthropic-export-duplicates", "conversations.json"))
