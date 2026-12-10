@@ -506,8 +506,9 @@ for SQLite reader traffic and operator-consented cleanup.
 ## Exact duplicate maintenance
 
 `roca dedup sessions [database]` repairs the historical sibling groups that
-`roca doctor` reports: 36-character IDs with the same first 35 characters,
-`started_at`, and title. It prints a dry-run plan per group, with `--json` for
+`roca doctor` reports: session IDs of any length that differ only in the last
+character, with the same ID length, `source_agent`, `started_at`, and title.
+It prints a dry-run plan per group, with `--json` for
 structured output. `--apply` performs the repair in one transaction and refuses
 read-only mode. Without a
 path it selects the installed corpus next to the selected `--db-path`.

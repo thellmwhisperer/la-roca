@@ -2,12 +2,49 @@ package rocacorpus_test
 
 import (
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/thellmwhisperer/la-roca/internal/distribution/bundledplugin"
 	"github.com/thellmwhisperer/la-roca/internal/distribution/rocacorpus"
 )
+
+func TestCollapseSessionsAnyIdLength(t *testing.T) {
+	db, path := openCorpusDB(t)
+	defer db.Close()
+	stem := "opencode:ses_" + strings.Repeat("a", 25)
+	kept, removed, otherAgent := stem+"0", stem+"1", stem+"2"
+	if _, err := db.Exec(`INSERT INTO sessions (session_id, source_agent, started_at, title, metadata) VALUES
+		(?, 'opencode', '2026-01-01', 'siblings', '{"copy":0}'),
+		(?, 'opencode', '2026-01-01', 'siblings', '{"copy":1}'),
+		(?, 'pi', '2026-01-01', 'siblings', '{"copy":2}'),
+		(?, 'opencode', '2026-01-01', 'siblings', '{"copy":3}')`, kept, removed, otherAgent, stem); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO exchanges (session_id, exchange_number, human_text, agent_text) VALUES
+		(?, 1, 'full question', 'full answer'), (?, 1, 'question', 'answer')`, kept, removed); err != nil {
+		t.Fatal(err)
+	}
+	report, err := rocacorpus.CollapseSessions(t.Context(), path, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !report.Applied || len(report.Groups) != 1 {
+		t.Fatalf("collapse report = %+v, want one applied sibling group", report)
+	}
+	group := report.Groups[0]
+	if group.Keep != kept || !slices.Equal(group.IDs, []string{kept, removed}) || !slices.Equal(group.Remove, []string{removed}) {
+		t.Fatalf("sibling group = %+v, want only the two 39-character OpenCode IDs", group)
+	}
+	var remaining string
+	if err := db.QueryRow(`SELECT group_concat(session_id, ' ' ORDER BY session_id) FROM sessions`).Scan(&remaining); err != nil {
+		t.Fatal(err)
+	}
+	if want := strings.Join([]string{stem, kept, otherAgent}, " "); remaining != want {
+		t.Fatalf("remaining sessions = %q, want %q", remaining, want)
+	}
+}
 
 func TestCollapseSessionsApplyKeepsUncontainedCopies(t *testing.T) {
 	root := t.TempDir()

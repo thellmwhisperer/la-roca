@@ -94,6 +94,14 @@ func TestCollapseHistoricalSiblingSessions(t *testing.T) {
 	execute(db, `UPDATE exchanges SET exchange_number = NULL, human_text = '', agent_text = 'sapphire subagent answer continued' WHERE session_id = ? AND exchange_number = 1`, id("l", "0"))
 	execute(db, `UPDATE exchanges SET exchange_number = 21, agent_text = 'subagent answer' WHERE session_id = ? AND exchange_number = 1`, id("l", "1"))
 	execute(db, `UPDATE exchanges SET exchange_number = NULL WHERE session_id = ? AND exchange_number = 2`, id("l", "1"))
+	opencodeStem := "opencode:ses_" + strings.Repeat("a", 25)
+	opencodeKept, opencodeRemoved, opencodeOtherAgent := opencodeStem+"0", opencodeStem+"1", opencodeStem+"2"
+	execute(db, `INSERT INTO sessions(session_id, source_agent, started_at, title, metadata) VALUES
+		(?, 'opencode', '2026-01-01', 'OpenCode siblings', '{"copy":0}'),
+		(?, 'opencode', '2026-01-01', 'OpenCode siblings', '{"copy":1}'),
+		(?, 'pi', '2026-01-01', 'OpenCode siblings', '{"copy":2}')`, opencodeKept, opencodeRemoved, opencodeOtherAgent)
+	execute(db, `INSERT INTO exchanges(session_id, exchange_number, human_text, agent_text) VALUES
+		(?, 1, 'sapphire question', 'sapphire answer'), (?, 1, 'sapphire question', 'sapphire ans')`, opencodeKept, opencodeRemoved)
 	execute(db, `INSERT INTO sessions(session_id, started_at, title, metadata) VALUES ('short0', '2026-01-01', 'short', '{"copy":0}'), ('short1', '2026-01-01', 'short', '{"copy":1}')`)
 	execute(db, `INSERT INTO memories(layer, content, origin, source_session) VALUES ('discovery', 'retained reference', 'agent', ?)`, id("b", "1"))
 	if err := db.Close(); err != nil {
@@ -137,9 +145,20 @@ func TestCollapseHistoricalSiblingSessions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if warnings := doctorWarnings(); len(warnings) != 1 || !strings.Contains(warnings[0], "11 extra rows in 8 groups") ||
+	warnings := doctorWarnings()
+	if len(warnings) != 1 || !strings.Contains(warnings[0], "13 extra rows in 10 groups") ||
 		!strings.Contains(warnings[0], "Repair: roca dedup sessions") {
 		t.Fatalf("doctor before collapse = %q", warnings)
+	}
+	_, quotedListing, foundListing := strings.Cut(warnings[0], `List sibling candidates: roca exec "`)
+	listing, _, closedListing := strings.Cut(quotedListing, `" --db-path `)
+	if !foundListing || !closedListing {
+		t.Fatalf("doctor candidate command missing: %q", warnings[0])
+	}
+	candidates := world.runAt(home, binary, "exec", listing, "--json", "--read-only")
+	if candidates.code != 0 || !strings.Contains(candidates.stdout, opencodeKept) ||
+		!strings.Contains(candidates.stdout, opencodeRemoved) || strings.Contains(candidates.stdout, opencodeOtherAgent) {
+		t.Fatalf("doctor candidate command = %+v", candidates)
 	}
 	plain := world.runAt(home, binary, "dedup", "sessions")
 	if plain.code != 0 || !strings.Contains(plain.stdout, "dry-run") || !strings.Contains(plain.stdout, id("b", "1")) || !strings.Contains(plain.stdout, "different") {
@@ -154,7 +173,7 @@ func TestCollapseHistoricalSiblingSessions(t *testing.T) {
 		t.Fatalf("human dry-run plan for group i = %+v", plain)
 	}
 	plan := readPlan(run(nil)) // Default target and default dry run.
-	if plan.Applied || len(plan.Groups) != 9 {
+	if plan.Applied || len(plan.Groups) != 11 {
 		t.Fatalf("dry-run plan = %+v", plan)
 	}
 	for i, group := range plan.Groups {
@@ -166,6 +185,14 @@ func TestCollapseHistoricalSiblingSessions(t *testing.T) {
 		case 1:
 			if group.Keep != id("b", "0") || !reflect.DeepEqual(group.Remove, []string{id("b", "1"), id("b", "2")}) || group.Exchanges != 4 || group.Status != "collapse" {
 				t.Fatalf("identical-copy plan = %+v", group)
+			}
+		case 9:
+			if group.Stem != opencodeStem || group.Keep != opencodeKept || !reflect.DeepEqual(group.Remove, []string{opencodeRemoved}) || group.Exchanges != 1 || group.Status != "different" {
+				t.Fatalf("OpenCode sibling plan = %+v", group)
+			}
+		case 10:
+			if group.Keep != "short0" || !reflect.DeepEqual(group.Remove, []string{"short1"}) || group.Exchanges != 0 || group.Status != "collapse" {
+				t.Fatalf("short ID sibling plan = %+v", group)
 			}
 		default:
 			stem := []string{"c", "d", "e", "f", "i", "j", "l"}[i-2]
@@ -225,8 +252,8 @@ func TestCollapseHistoricalSiblingSessions(t *testing.T) {
 		t.Fatalf("applied plan differs from dry run: %+v", written)
 	}
 	wantCounts := beforeCounts
-	wantCounts[0] -= 11
-	wantCounts[1] -= 10
+	wantCounts[0] -= 13
+	wantCounts[1] -= 11
 	wantCounts[2] -= 11
 	wantCounts[3] -= 11
 	if got := counts(); got != wantCounts {

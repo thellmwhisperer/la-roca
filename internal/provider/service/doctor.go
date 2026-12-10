@@ -228,9 +228,9 @@ func (s *Service) bedrock(ctx context.Context) (*Bedrock, error) {
 
 // duplicateSessions reports the historical sibling copies the repair can remove.
 func (s *Service) duplicateSessions(ctx context.Context) []string {
-	listing := `SELECT substr(session_id, 1, 35) AS stem, started_at, title, COUNT(*) AS copies, ` +
+	listing := `SELECT substr(session_id, 1, length(session_id) - 1) AS stem, started_at, title, COUNT(*) AS copies, ` +
 		`group_concat(session_id, ' ') AS session_ids FROM plugin_roca_corpus.sessions ` +
-		`WHERE length(session_id) = 36 GROUP BY stem, started_at, title HAVING copies > 1`
+		`WHERE length(session_id) > 0 GROUP BY stem, length(session_id), source_agent, started_at, title HAVING copies > 1`
 	corpus := s.residentCorpus()
 	if corpus == nil {
 		return nil
@@ -249,7 +249,7 @@ func (s *Service) duplicateSessions(ctx context.Context) []string {
 	count := func(n int, noun string) string {
 		return fmt.Sprintf("%d %s%s", n, noun, strings.Repeat("s", min(n-1, 1)))
 	}
-	return []string{fmt.Sprintf("duplicate sessions: %s in %s share the id stem, started_at and title; "+
+	return []string{fmt.Sprintf("duplicate sessions: %s in %s share the id stem, id length, source_agent, started_at and title; "+
 		"nothing was changed. Repair: roca dedup sessions --db-path %s (add --apply to write). List sibling candidates: roca exec \"%s\" --db-path %s",
 		count(extra, "extra row"), count(groups, "group"), shellQuoted(s.db.Path()), listing, shellQuoted(s.db.Path()))}
 }
