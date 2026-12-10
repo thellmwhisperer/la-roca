@@ -28,12 +28,8 @@ func registerIngestDuplicateSteps(ctx *godog.ScenarioContext, w *ingestAcceptanc
 		if err != nil {
 			return err
 		}
-		result, err := w.runCommand("doctor", "--db-path", w.dbPath, "--json")
-		if err != nil {
+		if err := w.runDoctorJSON("--db-path", w.dbPath); err != nil {
 			return err
-		}
-		if result.code != 0 || result.doc == nil {
-			return fmt.Errorf("doctor code %d: %s%s", result.code, result.stdout, result.stderr)
 		}
 		after, err := w.tableCounts()
 		w.countsBefore, w.countsAfter = before, after
@@ -54,14 +50,7 @@ func registerIngestDuplicateSteps(ctx *godog.ScenarioContext, w *ingestAcceptanc
 	})
 	ctx.When(`^I run read-only doctor on the home without the corpus plugin$`, func() error {
 		// Without --read-only, doctor reinstalls the bundled corpus plugin first.
-		result, err := w.runCommand("doctor", "--read-only", "--db-path", w.dbPath, "--json")
-		if err != nil {
-			return err
-		}
-		if result.code != 0 || result.doc == nil {
-			return fmt.Errorf("doctor code %d: %s%s", result.code, result.stdout, result.stderr)
-		}
-		return nil
+		return w.runDoctorJSON("--read-only", "--db-path", w.dbPath)
 	})
 	ctx.Then(`^doctor warns of 1 extra row in 1 group with the SELECT that lists them$`, func() error {
 		warnings := duplicateSessionWarnings(w.last.doc)
@@ -132,4 +121,16 @@ func duplicateSessionWarnings(doc map[string]any) []string {
 		}
 	}
 	return found
+}
+
+// runDoctorJSON runs doctor --json with args and fails unless it exits 0 with JSON.
+func (w *ingestAcceptanceWorld) runDoctorJSON(args ...string) error {
+	result, err := w.runCommand(append([]string{"doctor"}, append(args, "--json")...)...)
+	if err != nil {
+		return err
+	}
+	if result.code != 0 || result.doc == nil {
+		return fmt.Errorf("doctor code %d: %s%s", result.code, result.stdout, result.stderr)
+	}
+	return nil
 }
