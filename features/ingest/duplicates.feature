@@ -37,3 +37,13 @@ Feature: Doctor reports historical duplicate sessions
     Then ingest reports no errors
     When I run doctor
     Then doctor carries no duplicate-sessions warning
+
+  Scenario: A rewound Desktop conversation is one session with every turn
+    Given the transcripts of a rewound Desktop conversation are ready to ingest
+    When I run ingest
+    And Desktop records the rewind and I run ingest again
+    Then the child session holds the shared turn and both branches
+    When I run ingest again
+    Then the child session holds the shared turn and both branches
+    When the child transcript grows and I run ingest again
+    Then the child session holds all four turns and the old turn's tool and thinking
