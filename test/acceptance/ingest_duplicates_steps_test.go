@@ -120,6 +120,20 @@ func registerIngestDuplicateSteps(ctx *godog.ScenarioContext, w *ingestAcceptanc
 			w.sessionID, w.sessionID[:len(w.sessionID)-1]+"0", parsers.ISOFromEpochSeconds(1785542400), archiveStem+"9", w.seeded[0], seeded, parsers.ISOFromEpochSeconds(1785542460))
 		return err
 	})
+	ctx.Given(`^the Hermes orphan siblings were saved under an older machine name$`, func() error {
+		hostname, err := os.Hostname()
+		if err != nil {
+			return err
+		}
+		corpus, err := w.openDB()
+		if err != nil {
+			return err
+		}
+		defer corpus.Close()
+		_, err = corpus.Exec(`UPDATE sessions SET machine = ?1
+			WHERE session_id IN (substr(?2, 1, length(?2) - 1) || '0', ?3)`, "previous-"+hostname, w.sessionID, w.seeded[0])
+		return err
+	})
 	ctx.Then(`^the Hermes exchange and orphan remap point to the source session$`, func() error {
 		count, err := w.queryInt(`SELECT count(*) FROM sessions JOIN exchanges USING (session_id)
 			JOIN session_id_remaps ON session_id_remaps.canonical_id = sessions.session_id
