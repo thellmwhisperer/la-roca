@@ -152,29 +152,37 @@ func CollapseSessions(ctx context.Context, path string, apply bool) (SessionColl
 		  ))
 		);
 
-		UPDATE sibling_plan SET whole = 1 WHERE uncontained AND session_id <> keep_id AND (EXISTS (
-		  SELECT tool_name, tool_params_summary, had_error, error_message, initiative_type
+		UPDATE sibling_plan SET whole = 1 WHERE session_id <> keep_id AND (EXISTS (
+		  SELECT tool_name, tool_params_summary
 		  FROM tool_uses child WHERE child.session_id = sibling_plan.session_id AND NOT EXISTS (
 		    SELECT 1 FROM session_exchange_moves moves
 		    WHERE moves.session_id = child.session_id AND moves.exchange_number = child.exchange_number)
 		  EXCEPT
-		  SELECT tool_name, tool_params_summary, had_error, error_message, initiative_type
+		  SELECT tool_name, tool_params_summary
 		  FROM tool_uses WHERE session_id = sibling_plan.keep_id
 		  EXCEPT
-		  SELECT moved.tool_name, moved.tool_params_summary, moved.had_error, moved.error_message, moved.initiative_type
+		  SELECT tool_name, NULL
+		  FROM tool_uses WHERE session_id = sibling_plan.keep_id
+		  EXCEPT
+		  SELECT moved.tool_name, moved.tool_params_summary
+		  FROM session_exchange_moves moves JOIN tool_uses moved
+		    ON moved.session_id = moves.session_id AND moved.exchange_number = moves.exchange_number
+		  WHERE moves.keep_id = sibling_plan.keep_id
+		  EXCEPT
+		  SELECT moved.tool_name, NULL
 		  FROM session_exchange_moves moves JOIN tool_uses moved
 		    ON moved.session_id = moves.session_id AND moved.exchange_number = moves.exchange_number
 		  WHERE moves.keep_id = sibling_plan.keep_id
 		) OR EXISTS (
-		  SELECT full_text, position_in_session, depth, caution_ratio, word_count, is_after_compaction
-		  FROM thinking_blocks child WHERE child.session_id = sibling_plan.session_id AND NOT EXISTS (
+		  SELECT full_text
+		  FROM thinking_blocks child WHERE child.session_id = sibling_plan.session_id AND child.full_text IS NOT NULL AND NOT EXISTS (
 		    SELECT 1 FROM session_exchange_moves moves
 		    WHERE moves.session_id = child.session_id AND moves.exchange_number = child.exchange_number)
 		  EXCEPT
-		  SELECT full_text, position_in_session, depth, caution_ratio, word_count, is_after_compaction
+		  SELECT full_text
 		  FROM thinking_blocks WHERE session_id = sibling_plan.keep_id
 		  EXCEPT
-		  SELECT moved.full_text, moved.position_in_session, moved.depth, moved.caution_ratio, moved.word_count, moved.is_after_compaction
+		  SELECT moved.full_text
 		  FROM session_exchange_moves moves JOIN thinking_blocks moved
 		    ON moved.session_id = moves.session_id AND moved.exchange_number = moves.exchange_number
 		  WHERE moves.keep_id = sibling_plan.keep_id

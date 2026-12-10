@@ -529,7 +529,8 @@ an all-empty group keeps its lowest session ID.
 The plan marks a group whose non-empty copies have different human or agent
 text at some turn number, or different duplicate turn counts, as `different`;
 `--apply` collapses it like the others, so the shorter copies are deleted.
-A copy is removed outright when its text is contained in the kept copy: each
+A copy is removed outright when its text is contained in the kept copy, unless
+it is kept whole as described below: each
 non-empty human text and each non-empty agent text of the copy appears inside
 some exchange of the kept copy, at any turn number, including exchanges without
 one. The human and agent text may be found in different kept exchanges. When a
@@ -538,10 +539,13 @@ group `uncontained`, and `--apply` moves each exchange holding that text into
 the kept session, with its own timestamps, its thinking blocks and tool uses,
 and a new turn number after the kept session's last one. A text another
 removed copy of the group already supplies moves only once. The copy is then
-removed. Such a copy is kept whole instead when one of its thinking blocks or
-tool uses that would not move with an exchange is missing from the kept
-session once the group's moves are done, compared field by field apart from
-row ID, session, turn number and machine. A
+removed. Any copy the repair would remove, contained or not, is kept whole
+instead when one of its thinking blocks or tool uses that would not move with
+an exchange is missing from the kept session once the group's moves are done.
+A tool use is missing when it has parameters and no kept or moved tool use has
+the same tool name and parameters, or when it has none and no kept or moved
+tool use has the same tool name. A thinking block with text is missing when no
+kept or moved thinking block has the same text. A
 copy under an unrelated ID is removed only when its text is contained.
 `roca doctor` counts every copy the repair would remove, copies under an
 unrelated ID included; its warning text still names the id stem. Each plan lists the kept ID, the IDs to remove
@@ -611,7 +615,8 @@ For historical sibling session cleanup, see the [`roca dedup sessions`
 procedure](#exact-duplicate-maintenance). `roca doctor` reports every copy
 that repair would remove, cross-id copies included, names `roca dedup sessions` as the repair, and
 prints a query listing every sibling candidate group, including `uncontained`
-groups whose copies the repair merges or keeps whole.
+groups whose copies the repair merges, and copies of any group it keeps
+whole.
 
 ## Data directory
 
