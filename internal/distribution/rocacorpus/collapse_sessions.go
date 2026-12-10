@@ -71,11 +71,11 @@ func CollapseSessions(ctx context.Context, path string, apply bool) (SessionColl
 		  session_id <> keep_id AND EXISTS (
 		    SELECT 1 FROM exchanges removed WHERE removed.session_id = copies.session_id
 		    AND (
-		      (COALESCE(removed.human_text, '') <> '' AND NOT EXISTS (
+		      (removed.human_text <> '' AND NOT EXISTS (
 		        SELECT 1 FROM exchanges kept WHERE kept.session_id = copies.keep_id
 		          AND instr(CAST(kept.human_text AS BLOB), CAST(removed.human_text AS BLOB)) > 0
 		      )) OR
-		      (COALESCE(removed.agent_text, '') <> '' AND NOT EXISTS (
+		      (removed.agent_text <> '' AND NOT EXISTS (
 		        SELECT 1 FROM exchanges kept WHERE kept.session_id = copies.keep_id
 		          AND instr(CAST(kept.agent_text AS BLOB), CAST(removed.agent_text AS BLOB)) > 0
 		      ))
