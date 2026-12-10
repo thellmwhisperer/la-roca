@@ -540,7 +540,8 @@ and a new turn number after the kept session's last one. A text another
 removed copy of the group already supplies moves only once. The copy is then
 removed. Such a copy is kept whole instead when one of its thinking blocks or
 tool uses that would not move with an exchange is missing from the kept
-session, compared field by field apart from row ID, session and machine. A
+session once the group's moves are done, compared field by field apart from
+row ID, session, turn number and machine. A
 copy under an unrelated ID is removed only when its text is contained.
 `roca doctor` counts every copy the repair would remove, copies under an
 unrelated ID included; its warning text still names the id stem. Each plan lists the kept ID, the IDs to remove

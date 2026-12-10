@@ -93,8 +93,8 @@ func TestCollapseHistoricalSiblingSessions(t *testing.T) {
 	add("i", "2", "2026-01-09", "longer answer in shorter copy", 1)
 	execute(db, `UPDATE exchanges SET agent_text = 'sapphire answer with extra text', agent_timestamp = '2026-01-09T10:00:00Z'
 		WHERE session_id IN (?, ?)`, id("i", "1"), id("i", "2"))
-	execute(db, `UPDATE thinking_blocks SET full_text = ? WHERE session_id = ?`, id("i", "0"), id("i", "2"))
-	execute(db, `UPDATE tool_uses SET tool_name = ? WHERE session_id = ?`, id("i", "0"), id("i", "2"))
+	execute(db, `UPDATE thinking_blocks SET full_text = ? WHERE session_id = ?`, id("i", "1"), id("i", "2"))
+	execute(db, `UPDATE tool_uses SET tool_name = ? WHERE session_id = ?`, id("i", "1"), id("i", "2"))
 	add("l", "0", "2026-01-12", "renumbered exchanges", 2)
 	add("l", "1", "2026-01-12", "renumbered exchanges", 2)
 	execute(db, `UPDATE exchanges SET exchange_number = NULL, human_text = '', agent_text = 'sapphire subagent answer continued' WHERE session_id = ? AND exchange_number = 1`, id("l", "0"))

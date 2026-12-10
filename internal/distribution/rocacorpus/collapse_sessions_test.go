@@ -79,6 +79,46 @@ func TestCollapseSessionsMergesUncontainedCopies(t *testing.T) {
 	}
 }
 
+func TestCollapseSessionsMergesIdenticalUncontainedCopiesInOneApply(t *testing.T) {
+	db, path := openCorpusDB(t)
+	defer db.Close()
+	if _, err := db.Exec(`INSERT INTO sessions (session_id, title, metadata)
+		VALUES ('sibling0', 'topic', '{"copy":0}'), ('sibling1', 'topic', '{"copy":1}'), ('sibling2', 'topic', '{"copy":2}');
+		INSERT INTO exchanges (session_id, exchange_number, human_text, agent_text) VALUES
+		('sibling0', 1, 'shared question', 'shared answer'),
+		('sibling0', 2, 'kept question', 'kept answer'),
+		('sibling0', 3, 'last question', 'last answer'),
+		('sibling1', 1, 'shared question', 'shared answer'),
+		('sibling1', 2, 'extra topic', 'extra reply'),
+		('sibling2', 1, 'shared question', 'shared answer'),
+		('sibling2', 2, 'extra topic', 'extra reply');
+		INSERT INTO thinking_blocks (session_id, exchange_number, full_text) VALUES
+		('sibling0', 1, 'shared thinking'), ('sibling1', 1, 'shared thinking'), ('sibling2', 1, 'shared thinking');
+		INSERT INTO tool_uses (session_id, exchange_number, tool_name) VALUES
+		('sibling1', 2, 'extra tool'), ('sibling2', 2, 'extra tool')`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := rocacorpus.CollapseSessions(t.Context(), path, true); err != nil {
+		t.Fatal(err)
+	}
+	var sessions, texts, tools, thinking, remaps string
+	if err := db.QueryRow(`SELECT
+		(SELECT group_concat(session_id, ' ' ORDER BY session_id) FROM sessions),
+		(SELECT group_concat(human_text, '|' ORDER BY exchange_number) FROM exchanges WHERE session_id = 'sibling0'),
+		(SELECT group_concat(e.human_text || ':' || t.tool_name) FROM tool_uses t
+		  JOIN exchanges e ON e.session_id = t.session_id AND e.exchange_number = t.exchange_number),
+		(SELECT group_concat(session_id || ':' || full_text) FROM thinking_blocks),
+		(SELECT group_concat(old_id || '>' || canonical_id, ' ' ORDER BY old_id) FROM session_id_remaps)`).
+		Scan(&sessions, &texts, &tools, &thinking, &remaps); err != nil {
+		t.Fatal(err)
+	}
+	if sessions != "sibling0" || texts != "shared question|kept question|last question|extra topic" ||
+		tools != "extra topic:extra tool" || thinking != "sibling0:shared thinking" || remaps != "sibling1>sibling0 sibling2>sibling0" {
+		t.Fatalf("sessions %q, texts %q, tools %q, thinking %q, remaps %q: want both copies merged into sibling0",
+			sessions, texts, tools, thinking, remaps)
+	}
+}
+
 func TestCollapseSessionsKeepsUncontainedCopyWithStrandedThinking(t *testing.T) {
 	db, path := openCorpusDB(t)
 	defer db.Close()
