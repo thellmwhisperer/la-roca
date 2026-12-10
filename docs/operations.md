@@ -534,10 +534,10 @@ non-empty human text and each non-empty agent text of the copy appears inside
 some exchange of the kept copy, at any turn number, including exchanges without
 one. The human and agent text may be found in different kept exchanges. A copy holding text the kept copy
 lacks stays, and the plan marks its group `uncontained`; `--apply` keeps it
-and removes only the group's contained copies. `roca doctor` counts only the
-same-stem copies the repair would remove, so it stops warning about an
-`uncontained` group once those are gone; it does not count copies under an
-unrelated ID. Each plan lists the kept ID, the IDs to remove and their exchange
+and removes only the group's contained copies. `roca doctor` counts every
+copy the repair would remove, copies under an unrelated ID included, so it
+stops warning about an `uncontained` group once those are gone; its warning
+text still names the id stem. Each plan lists the kept ID, the IDs to remove and their exchange
 count.
 A copy removed across IDs is also recorded in `session_id_remaps` under a new
 `dedup_runs` row, pointing to the kept session.
@@ -600,8 +600,8 @@ under [Memory authorship](#memory-authorship). CLI retries match the stored
 agent exactly, so distinct harness names stay distinct authors.
 
 For historical sibling session cleanup, see the [`roca dedup sessions`
-procedure](#exact-duplicate-maintenance). `roca doctor` reports the same-stem
-sibling copies that repair would remove, names `roca dedup sessions` as the repair, and
+procedure](#exact-duplicate-maintenance). `roca doctor` reports every copy
+that repair would remove, cross-id copies included, names `roca dedup sessions` as the repair, and
 prints a query listing every sibling candidate group, including `uncontained`
 groups the repair keeps.
 

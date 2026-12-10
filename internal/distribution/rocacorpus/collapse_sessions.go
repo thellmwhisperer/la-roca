@@ -28,15 +28,6 @@ type SessionCollapseGroup struct {
 // CollapseSessions compares only current exchanges. Archive and vector data are
 // outside this repair; ordinary DELETE triggers maintain the current FTS data.
 func CollapseSessions(ctx context.Context, path string, apply bool) (SessionCollapseReport, error) {
-	return collapseSessions(ctx, path, apply, true)
-}
-
-// InspectSiblingSessions reports the historical same-stem groups used by doctor.
-func InspectSiblingSessions(ctx context.Context, path string) (SessionCollapseReport, error) {
-	return collapseSessions(ctx, path, false, false)
-}
-
-func collapseSessions(ctx context.Context, path string, apply, includeUnrelated bool) (SessionCollapseReport, error) {
 	var result SessionCollapseReport
 	db, err := bundledplugin.OpenDatabase(path, !apply)
 	if err != nil {
@@ -59,7 +50,7 @@ func collapseSessions(ctx context.Context, path string, apply, includeUnrelated 
 		  FROM sessions WHERE length(session_id) > 0
 		), siblings AS (
 		  SELECT *, COUNT(*) OVER (PARTITION BY stem, id_length, source_agent, started_at, title) AS copies,
-		    ?1 AND source_agent <> '' AND started_at <> ''
+		    source_agent <> '' AND started_at <> ''
 		      AND MIN(stem) OVER start_group <> MAX(stem) OVER start_group AS compare_unrelated
 		  FROM candidates
 		  WINDOW start_group AS (PARTITION BY source_agent, started_at)
@@ -133,7 +124,7 @@ func collapseSessions(ctx context.Context, path string, apply, includeUnrelated 
 		    HAVING COUNT(*) FILTER (WHERE e.session_id = copies.session_id)
 		      <> COUNT(*) FILTER (WHERE e.session_id = copies.keep_id)
 		  ) ELSE 0 END) OVER (PARTITION BY keep_id) AS differs
-		FROM copies JOIN ranked kept ON kept.session_id = copies.keep_id`, includeUnrelated)
+		FROM copies JOIN ranked kept ON kept.session_id = copies.keep_id`)
 	}
 	if err == nil {
 		err = tx.QueryRowContext(ctx, `SELECT json_object('applied', json(CASE WHEN ? THEN 'true' ELSE 'false' END), 'groups', json_group_array(json(group_report)))

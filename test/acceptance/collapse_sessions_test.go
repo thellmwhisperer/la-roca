@@ -372,8 +372,8 @@ func TestCollapseHistoricalSiblingSessions(t *testing.T) {
 		('other-agent', 1, 'first question', 'first answer'),
 		('separate-fork', 1, 'first question', 'unique reply')`)
 	db.Close()
-	if warnings := doctorWarnings(); len(warnings) != 1 || !strings.Contains(warnings[0], "1 extra row in 1 group") {
-		t.Fatalf("doctor sibling count before cross-ID collapse = %q", warnings)
+	if warnings := doctorWarnings(); len(warnings) != 1 || !strings.Contains(warnings[0], "2 extra rows in 1 group") {
+		t.Fatalf("doctor count before cross-ID collapse = %q", warnings)
 	}
 	wantCrossIDCounts := counts()
 	wantCrossIDCounts[0] -= 2
@@ -384,6 +384,9 @@ func TestCollapseHistoricalSiblingSessions(t *testing.T) {
 	}
 	if got := counts(); got != wantCrossIDCounts {
 		t.Fatalf("cross-ID collapse counts = %v, want %v", got, wantCrossIDCounts)
+	}
+	if warnings := doctorWarnings(); len(warnings) != 0 {
+		t.Fatalf("doctor after cross-ID collapse = %q", warnings)
 	}
 	db = open()
 	defer db.Close()

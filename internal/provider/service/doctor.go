@@ -235,7 +235,7 @@ func (s *Service) duplicateSessions(ctx context.Context) []string {
 	if corpus == nil {
 		return nil
 	}
-	plan, err := rocacorpus.InspectSiblingSessions(ctx, corpus.Database)
+	plan, err := rocacorpus.CollapseSessions(ctx, corpus.Database, false)
 	var groups, extra int
 	for _, group := range plan.Groups {
 		if len(group.Remove) > 0 {
