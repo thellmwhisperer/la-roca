@@ -1,0 +1,18 @@
+schema: 1
+id: T-PONYTAIL-20261210-005341-2
+status: accepted
+category: alien_code
+title: "Quité una actualización del caso renumerado. Los textos del fixture existente siguen probando que la pregunta y la respuesta pueden coincidir en filas distintas."
+created_at: 2026-12-10
+incident:
+  pattern: "Quité una actualización del caso renumerado. Los textos del fixture existente siguen probando que la pregunta y la respuesta pueden coincidir en filas distintas."
+  what_went_wrong: "A coding agent wrote it and the ponytail pass cut it before delivery."
+  root_cause: "The coding agent wrote more than the issue needed."
+  rule_established: "Cut by the ponytail pass; it does not come back."
+  evidence:
+    - family: speculative_feature
+      example: "Quité una actualización del caso renumerado. Los textos del fixture existente siguen probando que la pregunta y la respuesta pueden coincidir en filas distintas.\nissue_sentence: E2E: `TestCollapseHistoricalSiblingSessions` in `test/acceptance/collapse_sessions_test.go`, run by `make accept`, gains the renumbered group: after `roca dedup sessions --apply` it has one copy left, and the group with a line the kept copy lacks keeps both copies."
+      artifact: "test/acceptance/collapse_sessions_test.go"
+match:
+  family: speculative_feature
+  artifact: "test/acceptance/collapse_sessions_test.go"

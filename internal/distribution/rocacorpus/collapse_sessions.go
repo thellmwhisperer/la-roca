@@ -70,11 +70,15 @@ func CollapseSessions(ctx context.Context, path string, apply bool) (SessionColl
 		  OVER (PARTITION BY stem, started_at, title) AS differs,
 		  session_id <> keep_id AND EXISTS (
 		    SELECT 1 FROM exchanges removed WHERE removed.session_id = copies.session_id
-		    AND NOT EXISTS (
-		      SELECT 1 FROM exchanges kept WHERE kept.session_id = copies.keep_id
-		        AND kept.exchange_number IS removed.exchange_number
-		        AND instr(COALESCE(CAST(kept.human_text AS BLOB), x''), COALESCE(CAST(removed.human_text AS BLOB), x'')) = 1
-		        AND instr(COALESCE(CAST(kept.agent_text AS BLOB), x''), COALESCE(CAST(removed.agent_text AS BLOB), x'')) = 1
+		    AND (
+		      (removed.human_text <> '' AND NOT EXISTS (
+		        SELECT 1 FROM exchanges kept WHERE kept.session_id = copies.keep_id
+		          AND instr(CAST(kept.human_text AS BLOB), CAST(removed.human_text AS BLOB)) > 0
+		      )) OR
+		      (removed.agent_text <> '' AND NOT EXISTS (
+		        SELECT 1 FROM exchanges kept WHERE kept.session_id = copies.keep_id
+		          AND instr(CAST(kept.agent_text AS BLOB), CAST(removed.agent_text AS BLOB)) > 0
+		      ))
 		    )
 		  ) AS uncontained
 		FROM copies`)
@@ -105,33 +109,35 @@ func CollapseSessions(ctx context.Context, path string, apply bool) (SessionColl
 func collapseSessionData(ctx context.Context, tx *sql.Tx) (err error) {
 	_, err = tx.ExecContext(ctx, `CREATE TEMP TABLE session_collapse_map AS
 		SELECT session_id AS old_id, keep_id AS new_id FROM sibling_plan
-		WHERE session_id <> keep_id AND NOT uncontained;
-		CREATE TEMP TABLE exchange_collapse_map AS
-		WITH copies AS (
-		  SELECT e.id, e.session_id, p.keep_id, e.exchange_number, e.human_text, e.agent_text,
-		    ROW_NUMBER() OVER (PARTITION BY e.session_id, e.exchange_number, e.human_text, e.agent_text ORDER BY e.id) AS n,
-		    COUNT(*) OVER (PARTITION BY e.session_id, e.exchange_number) AS at_turn
-		  FROM exchanges e JOIN sibling_plan p ON p.session_id = e.session_id
-		  WHERE NOT p.uncontained
-		)
-		SELECT removed.id AS old_id, kept.id AS new_id FROM copies removed LEFT JOIN copies kept
-		  ON kept.session_id = removed.keep_id AND kept.exchange_number IS removed.exchange_number
-		  AND ((kept.human_text IS removed.human_text AND kept.agent_text IS removed.agent_text AND kept.n = removed.n)
-		    OR (removed.exchange_number IS NOT NULL AND removed.at_turn = 1 AND kept.at_turn = 1))
-		WHERE removed.session_id <> removed.keep_id;
-		CREATE TEMP TABLE thinking_collapse_map AS
-		SELECT removed.id AS old_id, kept.id AS new_id FROM thinking_blocks removed
-		JOIN session_collapse_map p ON p.old_id = removed.session_id
-		LEFT JOIN thinking_blocks kept ON kept.session_id = p.new_id
-		  AND kept.exchange_number IS removed.exchange_number AND kept.full_text IS removed.full_text`)
-	for _, remap := range []struct{ table, mapping string }{
-		{"session_id_remaps", "session_collapse_map"},
-		{"exchange_id_remaps", "exchange_collapse_map"},
-		{"thinking_block_id_remaps", "thinking_collapse_map"},
+		WHERE session_id <> keep_id AND NOT uncontained`)
+	for _, remap := range []struct{ table, mapping, query string }{
+		{"session_id_remaps", "session_collapse_map", ""},
+		{"exchange_id_remaps", "exchange_collapse_map", `SELECT removed.id AS old_id,
+		  COALESCE(MIN(CASE WHEN kept.human_text IS removed.human_text AND kept.agent_text IS removed.agent_text
+		      AND kept.exchange_number IS removed.exchange_number THEN kept.id END),
+		    MIN(CASE WHEN kept.human_text IS removed.human_text AND kept.agent_text IS removed.agent_text THEN kept.id END),
+		    MIN(CASE WHEN kept.exchange_number IS removed.exchange_number THEN kept.id END), MIN(kept.id)) AS new_id
+		FROM exchanges removed JOIN session_collapse_map sessions ON sessions.old_id = removed.session_id
+		LEFT JOIN exchanges kept ON kept.session_id = sessions.new_id
+		  AND (COALESCE(removed.human_text, '') = ''
+		    OR instr(CAST(kept.human_text AS BLOB), CAST(removed.human_text AS BLOB)) > 0)
+		  AND (COALESCE(removed.agent_text, '') = ''
+		    OR instr(CAST(kept.agent_text AS BLOB), CAST(removed.agent_text AS BLOB)) > 0)
+		WHERE removed.id IN (SELECT canonical_id FROM exchange_id_remaps)
+		GROUP BY removed.id`},
+		{"thinking_block_id_remaps", "thinking_collapse_map", `SELECT removed.id AS old_id,
+		  COALESCE(MIN(CASE WHEN kept.exchange_number IS removed.exchange_number THEN kept.id END), MIN(kept.id)) AS new_id
+		FROM thinking_blocks removed JOIN session_collapse_map sessions ON sessions.old_id = removed.session_id
+		LEFT JOIN thinking_blocks kept ON kept.session_id = sessions.new_id AND kept.full_text IS removed.full_text
+		WHERE removed.id IN (SELECT canonical_id FROM thinking_block_id_remaps)
+		GROUP BY removed.id`},
 	} {
 		if err == nil {
 			var present bool
 			present, err = tableExists(tx, remap.table)
+			if err == nil && present && remap.query != "" {
+				_, err = tx.ExecContext(ctx, `CREATE TEMP TABLE `+remap.mapping+` AS `+remap.query)
+			}
 			if err == nil && present {
 				_, err = tx.ExecContext(ctx, `UPDATE `+remap.table+` SET canonical_id =
 				(SELECT new_id FROM `+remap.mapping+` WHERE old_id = canonical_id)
