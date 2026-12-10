@@ -113,8 +113,10 @@ func collapseSessionData(ctx context.Context, tx *sql.Tx) (err error) {
 	for _, remap := range []struct{ table, mapping, query string }{
 		{"session_id_remaps", "session_collapse_map", ""},
 		{"exchange_id_remaps", "exchange_collapse_map", `SELECT removed.id AS old_id,
-		  COALESCE(MIN(CASE WHEN kept.human_text IS removed.human_text
-		    AND kept.agent_text IS removed.agent_text THEN kept.id END), MIN(kept.id)) AS new_id
+		  COALESCE(MIN(CASE WHEN kept.human_text IS removed.human_text AND kept.agent_text IS removed.agent_text
+		      AND kept.exchange_number IS removed.exchange_number THEN kept.id END),
+		    MIN(CASE WHEN kept.human_text IS removed.human_text AND kept.agent_text IS removed.agent_text THEN kept.id END),
+		    MIN(CASE WHEN kept.exchange_number IS removed.exchange_number THEN kept.id END), MIN(kept.id)) AS new_id
 		FROM exchanges removed JOIN session_collapse_map sessions ON sessions.old_id = removed.session_id
 		LEFT JOIN exchanges kept ON kept.session_id = sessions.new_id
 		  AND (COALESCE(removed.human_text, '') = ''

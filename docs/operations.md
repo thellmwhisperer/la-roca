@@ -532,8 +532,9 @@ count.
 In the same transaction, existing session, exchange and thinking-block remaps
 that point to removed rows are redirected to the kept rows. A removed exchange
 matches the kept exchange, at any turn number, whose human and agent text
-contain the removed exchange's text, preferring one with exactly the same text,
-then the lowest ID. A removed thinking block matches the kept block with the
+contain the removed exchange's text, preferring exactly the same text at the
+same turn number, then exactly the same text, then the same turn number, then
+the lowest ID. A removed thinking block matches the kept block with the
 same text, preferring the same turn number, then the lowest ID. A remap whose
 removed exchange or thinking block has no counterpart in the kept copy is
 deleted. Memory references move to the
