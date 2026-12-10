@@ -349,6 +349,7 @@ func TestCollapseSiblingMemoriesAndIdRemaps(t *testing.T) {
 		`INSERT INTO thinking_blocks(session_id, exchange_number, full_text) VALUES ('` + unmatched + `', 4, 'no counterpart')`,
 		`INSERT INTO sessions(session_id, started_at, title, metadata) VALUES ('` + renumbered + `', '2026-01-01', 'remaps', '{"copy":4}')`,
 		`INSERT INTO exchanges(session_id, exchange_number, human_text, agent_text) VALUES ('` + renumbered + `', 1, 'next', 'answer')`,
+		`INSERT INTO thinking_blocks(session_id, exchange_number, full_text) VALUES ('` + renumbered + `', 2, 'thought')`,
 	} {
 		if _, err := db.Exec(statement); err != nil {
 			t.Fatal(err)
@@ -359,7 +360,7 @@ func TestCollapseSiblingMemoriesAndIdRemaps(t *testing.T) {
 		t.Fatal(err)
 	}
 	var keptExchange, removedExchange, keptThinking, removedThinking, keptMemory, removedMemory int64
-	var shorterExchange, shorterMemory, unmatchedExchange, unmatchedThinking, keptNext, renumberedExchange int64
+	var shorterExchange, shorterMemory, unmatchedExchange, unmatchedThinking, keptNext, renumberedExchange, renumberedThinking int64
 	for query, dest := range map[string]*int64{
 		`SELECT id FROM exchanges WHERE session_id = '` + kept + `' AND exchange_number = 1`:      &keptExchange,
 		`SELECT id FROM exchanges WHERE session_id = '` + removed + `' AND exchange_number = 1`:   &removedExchange,
@@ -367,6 +368,7 @@ func TestCollapseSiblingMemoriesAndIdRemaps(t *testing.T) {
 		`SELECT id FROM exchanges WHERE session_id = '` + unmatched + `' AND exchange_number = 4`: &unmatchedExchange,
 		`SELECT id FROM exchanges WHERE session_id = '` + kept + `' AND exchange_number = 2`:      &keptNext,
 		`SELECT id FROM exchanges WHERE session_id = '` + renumbered + `'`:                        &renumberedExchange,
+		`SELECT id FROM thinking_blocks WHERE session_id = '` + renumbered + `'`:                  &renumberedThinking,
 		`SELECT id FROM thinking_blocks WHERE session_id = '` + unmatched + `'`:                   &unmatchedThinking,
 		`SELECT id FROM thinking_blocks WHERE session_id = '` + kept + `'`:                        &keptThinking,
 		`SELECT id FROM thinking_blocks WHERE session_id = '` + removed + `'`:                     &removedThinking,
@@ -401,6 +403,7 @@ func TestCollapseSiblingMemoriesAndIdRemaps(t *testing.T) {
 		`INSERT INTO exchange_id_remaps VALUES (9006, ?, 'run', 'sha', 'now')`:             {unmatchedExchange},
 		`INSERT INTO thinking_block_id_remaps VALUES (9007, ?, 'run', 'sha', 'now')`:       {unmatchedThinking},
 		`INSERT INTO exchange_id_remaps VALUES (9008, ?, 'run', 'sha', 'now')`:             {renumberedExchange},
+		`INSERT INTO thinking_block_id_remaps VALUES (9009, ?, 'run', 'sha', 'now')`:       {renumberedThinking},
 	} {
 		if _, err := db.Exec(statement, args...); err != nil {
 			t.Fatal(err)
@@ -436,6 +439,7 @@ func TestCollapseSiblingMemoriesAndIdRemaps(t *testing.T) {
 		{`SELECT canonical_id FROM exchange_id_remaps WHERE old_id = 9006`, unmatchedExchange},
 		{`SELECT canonical_id FROM thinking_block_id_remaps WHERE old_id = 9007`, unmatchedThinking},
 		{`SELECT canonical_id FROM exchange_id_remaps WHERE old_id = 9008`, keptNext},
+		{`SELECT canonical_id FROM thinking_block_id_remaps WHERE old_id = 9009`, keptThinking},
 	}
 	for _, check := range checks {
 		var got any

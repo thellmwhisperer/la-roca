@@ -534,8 +534,9 @@ that point to removed rows are redirected to the kept rows. A removed exchange
 matches the kept exchange, at any turn number, whose human and agent text
 contain the removed exchange's text, preferring one with exactly the same text,
 then the lowest ID. A removed thinking block matches the kept block with the
-same turn number and text. A remap whose removed exchange or thinking block has
-no counterpart in the kept copy is deleted. Memory references move to the
+same text, preferring the same turn number, then the lowest ID. A remap whose
+removed exchange or thinking block has no counterpart in the kept copy is
+deleted. Memory references move to the
 surviving session; if that would make a memory an exact duplicate of one
 already there, the existing memory stays and the duplicate is removed. Existing
 remaps to that duplicate memory point to the kept memory.
