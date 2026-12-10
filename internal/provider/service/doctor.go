@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/thellmwhisperer/la-roca/internal/distribution/rocacorpus"
 	"github.com/thellmwhisperer/la-roca/internal/ingest"
 	"github.com/thellmwhisperer/la-roca/internal/store/search"
 	resident "github.com/thellmwhisperer/la-roca/pkg/resident"
@@ -225,20 +226,22 @@ func (s *Service) bedrock(ctx context.Context) (*Bedrock, error) {
 	return &result, nil
 }
 
-// duplicateSessions reports historical sibling sessions: ids that differ only
-// in the last character with the same start and title. A shared stem alone is
-// not enough, two distinct conversations can share 35 characters.
+// duplicateSessions reports the historical sibling copies the repair can remove.
 func (s *Service) duplicateSessions(ctx context.Context) []string {
 	listing := `SELECT substr(session_id, 1, 35) AS stem, started_at, title, COUNT(*) AS copies, ` +
 		`group_concat(session_id, ' ') AS session_ids FROM plugin_roca_corpus.sessions ` +
 		`WHERE length(session_id) = 36 GROUP BY stem, started_at, title HAVING copies > 1`
+	corpus := s.residentCorpus()
+	if corpus == nil {
+		return nil
+	}
+	plan, err := rocacorpus.CollapseSessions(ctx, corpus.Database, false)
 	var groups, extra int
-	// A corpus that cannot be read already failed bedrock; no corpus has no duplicates.
-	connection, attached, err := s.openQueryConnection(ctx)
-	if err == nil {
-		defer closeQueryConnection(connection, attached)
-		err = connection.QueryRowContext(ctx,
-			"SELECT COUNT(*), COALESCE(SUM(copies - 1), 0) FROM ("+listing+")").Scan(&groups, &extra)
+	for _, group := range plan.Groups {
+		if len(group.Remove) > 0 {
+			groups++
+			extra += len(group.Remove)
+		}
 	}
 	if err != nil || extra == 0 {
 		return nil
@@ -247,7 +250,7 @@ func (s *Service) duplicateSessions(ctx context.Context) []string {
 		return fmt.Sprintf("%d %s%s", n, noun, strings.Repeat("s", min(n-1, 1)))
 	}
 	return []string{fmt.Sprintf("duplicate sessions: %s in %s share the id stem, started_at and title; "+
-		"nothing was changed. Repair: roca dedup sessions --db-path %s (add --apply to write). List them: roca exec \"%s\" --db-path %s",
+		"nothing was changed. Repair: roca dedup sessions --db-path %s (add --apply to write). List sibling candidates: roca exec \"%s\" --db-path %s",
 		count(extra, "extra row"), count(groups, "group"), shellQuoted(s.db.Path()), listing, shellQuoted(s.db.Path()))}
 }
 

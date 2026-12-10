@@ -15,25 +15,42 @@ import (
 
 func registerIngestDuplicateSteps(ctx *godog.ScenarioContext, w *ingestAcceptanceWorld) {
 	ctx.Given(`^an extracted Anthropic export with two sibling sessions is ready to ingest$`, func() error {
-		export := filepath.Join(w.home, "declared-anthropic-export-duplicates")
-		w.exportPath = export
-		return copyExportTree(export, "anthropic-export-duplicates")
+		w.exportPath = filepath.Join(w.home, "declared-anthropic-export-duplicates")
+		raw, err := os.ReadFile(filepath.Join("..", "..", "internal", "ingest", "testdata", "anthropic-export-duplicates", "conversations.json"))
+		if err != nil {
+			return err
+		}
+		// Preserve the shorter answer verbatim inside the longer copy.
+		return writeFixture(filepath.Join(w.exportPath, "conversations.json"), strings.Replace(string(raw), "first, then", "first. Then", 1))
 	})
 	ctx.When(`^I run doctor$`, func() error {
 		before, err := w.tableCounts()
 		if err != nil {
 			return err
 		}
-		result, err := w.runCommand("doctor", "--db-path", w.dbPath, "--json")
-		if err != nil {
+		if err := w.runDoctorJSON("--db-path", w.dbPath); err != nil {
 			return err
-		}
-		if result.code != 0 || result.doc == nil {
-			return fmt.Errorf("doctor code %d: %s%s", result.code, result.stdout, result.stderr)
 		}
 		after, err := w.tableCounts()
 		w.countsBefore, w.countsAfter = before, after
 		return err
+	})
+	ctx.Given(`^the roca-corpus plugin is uninstalled$`, func() error {
+		result, err := w.runCommand("plugin", "uninstall", "roca-corpus", "--yes", "--db-path", w.dbPath)
+		if err != nil {
+			return err
+		}
+		if result.code != 0 {
+			return fmt.Errorf("plugin uninstall code %d: %s%s", result.code, result.stdout, result.stderr)
+		}
+		if _, err := os.Stat(w.corpusPath()); !os.IsNotExist(err) {
+			return fmt.Errorf("corpus database still present after uninstall: %v", err)
+		}
+		return nil
+	})
+	ctx.When(`^I run read-only doctor on the home without the corpus plugin$`, func() error {
+		// Without --read-only, doctor reinstalls the bundled corpus plugin first.
+		return w.runDoctorJSON("--read-only", "--db-path", w.dbPath)
 	})
 	ctx.Then(`^doctor warns of 1 extra row in 1 group with the SELECT that lists them$`, func() error {
 		warnings := duplicateSessionWarnings(w.last.doc)
@@ -104,4 +121,16 @@ func duplicateSessionWarnings(doc map[string]any) []string {
 		}
 	}
 	return found
+}
+
+// runDoctorJSON runs doctor --json with args and fails unless it exits 0 with JSON.
+func (w *ingestAcceptanceWorld) runDoctorJSON(args ...string) error {
+	result, err := w.runCommand(append([]string{"doctor"}, append(args, "--json")...)...)
+	if err != nil {
+		return err
+	}
+	if result.code != 0 || result.doc == nil {
+		return fmt.Errorf("doctor code %d: %s%s", result.code, result.stdout, result.stderr)
+	}
+	return nil
 }

@@ -1,0 +1,18 @@
+schema: 1
+id: T-PONYTAIL-20261210-035542-2
+status: accepted
+category: alien_code
+title: "Quité la copia del árbol y la relectura del archivo temporal. La prueba lee `conversations.json` del fixture y escribe la versión ajustada una sola vez."
+created_at: 2026-12-10
+incident:
+  pattern: "Quité la copia del árbol y la relectura del archivo temporal. La prueba lee `conversations.json` del fixture y escribe la versión ajustada una sola vez."
+  what_went_wrong: "A coding agent wrote it and the ponytail pass cut it before delivery."
+  root_cause: "The coding agent wrote more than the issue needed."
+  rule_established: "Cut by the ponytail pass; it does not come back."
+  evidence:
+    - family: environment_layout_coupling
+      example: "Quité la copia del árbol y la relectura del archivo temporal. La prueba lee `conversations.json` del fixture y escribe la versión ajustada una sola vez."
+      artifact: "test/acceptance/ingest_duplicates_steps_test.go"
+match:
+  family: environment_layout_coupling
+  artifact: "test/acceptance/ingest_duplicates_steps_test.go"
