@@ -69,7 +69,7 @@ func CollapseSessions(ctx context.Context, path string, apply bool) (SessionColl
 		  HAVING COUNT(*) FILTER (WHERE e.session_id = copies.session_id)
 		    <> COUNT(*) FILTER (WHERE e.session_id = copies.keep_id)
 		) ELSE 0 END)
-		  OVER (PARTITION BY stem, id_length, source_agent, started_at, title) AS differs,
+		  OVER (PARTITION BY keep_id) AS differs,
 		  session_id <> keep_id AND EXISTS (
 		    SELECT 1 FROM exchanges removed WHERE removed.session_id = copies.session_id
 		    AND (
@@ -93,8 +93,7 @@ func CollapseSessions(ctx context.Context, path string, apply bool) (SessionColl
 		    'remove', json_group_array(session_id) FILTER (WHERE session_id <> keep_id AND NOT uncontained),
 		    'exchanges_to_remove', SUM(CASE WHEN session_id <> keep_id AND NOT uncontained THEN turns ELSE 0 END)) AS group_report
 		  FROM (SELECT * FROM sibling_plan ORDER BY session_id)
-		  GROUP BY stem, id_length, source_agent, started_at, title
-		  ORDER BY stem, started_at, title, id_length, source_agent)`,
+		  GROUP BY keep_id ORDER BY stem, started_at, title, id_length, source_agent)`,
 			apply).Scan(&report)
 	}
 	if err == nil {

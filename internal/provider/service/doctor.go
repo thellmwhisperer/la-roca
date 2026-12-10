@@ -228,10 +228,9 @@ func (s *Service) bedrock(ctx context.Context) (*Bedrock, error) {
 
 // duplicateSessions reports the historical sibling copies the repair can remove.
 func (s *Service) duplicateSessions(ctx context.Context) []string {
-	listing := `SELECT substr(session_id, 1, length(session_id) - 1) AS stem, length(session_id) AS id_length, ` +
-		`source_agent, started_at, title, COUNT(*) AS copies, ` +
+	listing := `SELECT substr(session_id, 1, length(session_id) - 1) AS stem, started_at, title, COUNT(*) AS copies, ` +
 		`group_concat(session_id, ' ') AS session_ids FROM plugin_roca_corpus.sessions ` +
-		`WHERE length(session_id) > 0 GROUP BY stem, id_length, source_agent, started_at, title HAVING copies > 1`
+		`WHERE length(session_id) > 0 GROUP BY stem, length(session_id), source_agent, started_at, title HAVING copies > 1`
 	corpus := s.residentCorpus()
 	if corpus == nil {
 		return nil
