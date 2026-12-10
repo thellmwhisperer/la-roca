@@ -1,0 +1,18 @@
+schema: 1
+id: T-PONYTAIL-20261210-124028-3
+status: accepted
+category: alien_code
+title: "Quité la consulta intermedia `missing` y apliqué el mismo filtro directamente al seleccionar los intercambios que se mueven."
+created_at: 2026-12-10
+incident:
+  pattern: "Quité la consulta intermedia `missing` y apliqué el mismo filtro directamente al seleccionar los intercambios que se mueven."
+  what_went_wrong: "A coding agent wrote it and the ponytail pass cut it before delivery."
+  root_cause: "The coding agent wrote more than the issue needed."
+  rule_established: "Cut by the ponytail pass; it does not come back."
+  evidence:
+    - family: inline_foreign_language
+      example: "Quité la consulta intermedia `missing` y apliqué el mismo filtro directamente al seleccionar los intercambios que se mueven.\nissue_sentence: After `CollapseSessions(..., apply=true)` one session remains, holding every text of both copies (the missing exchange moved into the kept session with its own timestamp), and `session_id_remaps` points the removed id at the kept one."
+      artifact: "internal/distribution/rocacorpus/collapse_sessions.go"
+match:
+  family: inline_foreign_language
+  artifact: "internal/distribution/rocacorpus/collapse_sessions.go"

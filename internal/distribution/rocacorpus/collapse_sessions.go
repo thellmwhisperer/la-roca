@@ -41,8 +41,8 @@ func CollapseSessions(ctx context.Context, path string, apply bool) (SessionColl
 	var report string
 	if err == nil {
 		defer tx.Rollback()
-		// Planning and applying share one snapshot. A concurrent writer cannot
-		// change a copy after comparison without failing the repair's write.
+		// The temporary plan and all deletes share one snapshot. A concurrent writer
+		// cannot change a copy between comparison and deletion without failing the write.
 		_, err = tx.ExecContext(ctx, `CREATE TEMP TABLE sibling_plan AS
 		WITH RECURSIVE candidates AS (
 		  SELECT session_id, substr(session_id, 1, length(session_id) - 1) AS stem,
@@ -122,10 +122,35 @@ func CollapseSessions(ctx context.Context, path string, apply bool) (SessionColl
 		    HAVING COUNT(*) FILTER (WHERE e.session_id = copies.session_id)
 		      <> COUNT(*) FILTER (WHERE e.session_id = copies.keep_id)
 		  ) ELSE 0 END) OVER (PARTITION BY keep_id) AS differs
-		FROM copies JOIN ranked kept ON kept.session_id = copies.keep_id`)
-	}
-	if err == nil {
-		err = planSessionExchangeMoves(ctx, tx)
+		FROM copies JOIN ranked kept ON kept.session_id = copies.keep_id;
+
+		CREATE TEMP TABLE session_exchange_moves AS
+		WITH sources AS MATERIALIZED (
+		  SELECT e.id, e.session_id, e.exchange_number, e.human_text, e.agent_text, plan.keep_id,
+		    plan.session_id = plan.keep_id AS kept
+		  FROM sibling_plan plan JOIN exchanges e ON e.session_id = plan.session_id
+		  WHERE plan.uncontained OR (plan.session_id = plan.keep_id
+		    AND plan.keep_id IN (SELECT keep_id FROM sibling_plan WHERE uncontained))
+		)
+		SELECT id, session_id, keep_id, exchange_number,
+		  CASE WHEN exchange_number IS NOT NULL THEN MAX(
+		    COALESCE((SELECT MAX(exchange_number) FROM exchanges WHERE session_id = removed.keep_id), 0),
+		    COALESCE((SELECT MAX(exchange_number) FROM thinking_blocks WHERE session_id = removed.keep_id), 0),
+		    COALESCE((SELECT MAX(exchange_number) FROM tool_uses WHERE session_id = removed.keep_id), 0)
+		  ) + DENSE_RANK() OVER (PARTITION BY keep_id ORDER BY session_id, exchange_number) END AS new_number
+		FROM sources removed
+		-- An earlier copy can supply a text too. Its text is either moved or
+		-- already contained in the kept session or an earlier copy in turn.
+		WHERE NOT removed.kept AND (
+		  (removed.human_text <> '' AND NOT EXISTS (
+		    SELECT 1 FROM sources e WHERE e.keep_id = removed.keep_id AND (e.kept OR e.session_id < removed.session_id)
+		      AND instr(CAST(e.human_text AS BLOB), CAST(removed.human_text AS BLOB)) > 0
+		  )) OR
+		  (removed.agent_text <> '' AND NOT EXISTS (
+		    SELECT 1 FROM sources e WHERE e.keep_id = removed.keep_id AND (e.kept OR e.session_id < removed.session_id)
+		      AND instr(CAST(e.agent_text AS BLOB), CAST(removed.agent_text AS BLOB)) > 0
+		  ))
+		)`)
 	}
 	if err == nil {
 		err = tx.QueryRowContext(ctx, `SELECT json_object('applied', json(CASE WHEN ? THEN 'true' ELSE 'false' END), 'groups', json_group_array(json(group_report)))
@@ -149,38 +174,6 @@ func CollapseSessions(ctx context.Context, path string, apply bool) (SessionColl
 		err = tx.Commit()
 	}
 	return result, err
-}
-
-func planSessionExchangeMoves(ctx context.Context, tx *sql.Tx) error {
-	_, err := tx.ExecContext(ctx, `CREATE TEMP TABLE session_exchange_moves AS
-		WITH sources AS MATERIALIZED (
-		  SELECT e.id, e.session_id, e.exchange_number, e.human_text, e.agent_text, plan.keep_id,
-		    plan.session_id = plan.keep_id AS kept
-		  FROM sibling_plan plan JOIN exchanges e ON e.session_id = plan.session_id
-		  WHERE plan.uncontained OR (plan.session_id = plan.keep_id
-		    AND plan.keep_id IN (SELECT keep_id FROM sibling_plan WHERE uncontained))
-		), missing AS (
-		  -- An earlier copy can supply a text too. Its text is either moved or
-		  -- already contained in the kept session or an earlier copy in turn.
-		  SELECT removed.* FROM sources removed WHERE NOT removed.kept AND (
-		    (removed.human_text <> '' AND NOT EXISTS (
-		      SELECT 1 FROM sources e WHERE e.keep_id = removed.keep_id AND (e.kept OR e.session_id < removed.session_id)
-		        AND instr(CAST(e.human_text AS BLOB), CAST(removed.human_text AS BLOB)) > 0
-		    )) OR
-		    (removed.agent_text <> '' AND NOT EXISTS (
-		      SELECT 1 FROM sources e WHERE e.keep_id = removed.keep_id AND (e.kept OR e.session_id < removed.session_id)
-		        AND instr(CAST(e.agent_text AS BLOB), CAST(removed.agent_text AS BLOB)) > 0
-		    ))
-		  )
-		)
-		SELECT id, session_id, keep_id, exchange_number,
-		  CASE WHEN exchange_number IS NOT NULL THEN MAX(
-		    COALESCE((SELECT MAX(exchange_number) FROM exchanges WHERE session_id = missing.keep_id), 0),
-		    COALESCE((SELECT MAX(exchange_number) FROM thinking_blocks WHERE session_id = missing.keep_id), 0),
-		    COALESCE((SELECT MAX(exchange_number) FROM tool_uses WHERE session_id = missing.keep_id), 0)
-		  ) + DENSE_RANK() OVER (PARTITION BY keep_id ORDER BY session_id, exchange_number) END AS new_number
-		FROM missing`)
-	return err
 }
 
 func collapseSessionData(ctx context.Context, tx *sql.Tx) (err error) {
