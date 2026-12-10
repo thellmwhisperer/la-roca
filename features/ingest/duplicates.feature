@@ -50,3 +50,11 @@ Feature: Doctor reports historical duplicate sessions
     Then the child session holds the shared turn and both branches
     When the child transcript grows and I run ingest again
     Then the child session holds all four turns and the old turn's tool and thinking
+
+  Scenario: A grown session that dedup removed comes back whole
+    Given a Claude session is ready to ingest
+    When I run ingest
+    And the ingested Claude session is deleted from the corpus
+    And a second exchange is appended and I run ingest again
+    Then ingest reports no errors
+    And the restored Claude session contains both exchanges

@@ -666,6 +666,7 @@ func (r *Result) categorize(discard parsers.Discard) {
 // never written, and that file would then be skipped forever.
 func ingestOne(ctx context.Context, db Database, layers layerResolver, opts Options,
 	target Target, fingerprint string, previous incrementality.FileState, result *Result) (bool, error) {
+	errorsBefore, detailsBefore := result.Errors, len(result.ErrorDetails)
 	records, reason := read(ctx, opts, target, previous, result)
 	if reason != "" {
 		result.fail(target, reason)
@@ -688,16 +689,22 @@ func ingestOne(ctx context.Context, db Database, layers layerResolver, opts Opti
 	}
 	records.Sessions = kept
 	labelRecords(target, &records)
-	result.addMessageCoverage(target.SourceAgent, records.MessageCoverage)
-	result.ExchangesHeld += records.Deferred
-	if records.Seen.Sessions > 0 || records.Seen.Messages > 0 {
-		agent := normalizedSource(target.SourceAgent)
-		seen := result.Seen[agent]
-		seen.Sessions += records.Seen.Sessions
-		seen.Messages += records.Seen.Messages
-		result.Seen[agent] = seen
+	recordRead := func() {
+		result.addMessageCoverage(target.SourceAgent, records.MessageCoverage)
+		result.ExchangesHeld += records.Deferred
+		if records.Seen.Sessions > 0 || records.Seen.Messages > 0 {
+			agent := normalizedSource(target.SourceAgent)
+			seen := result.Seen[agent]
+			seen.Sessions += records.Seen.Sessions
+			seen.Messages += records.Seen.Messages
+			result.Seen[agent] = seen
+		}
+		result.discard(target, records.Discards)
 	}
-	result.discard(target, records.Discards)
+	canReadTail := appendableSessionKind(target.Kind)
+	if !canReadTail {
+		recordRead()
+	}
 
 	destinationsComplete := true
 	var opsCounts Counts
@@ -730,9 +737,12 @@ func ingestOne(ctx context.Context, db Database, layers layerResolver, opts Opti
 	err := db.Write(ctx, func(tx *sql.Tx) error {
 		var written Counts
 		var err error
-		if target.Kind == parsers.KindLegacyStoreDB {
+		switch target.Kind {
+		case parsers.KindLegacyStoreDB:
 			written, err = writeLegacyStoreSessions(ctx, tx, records.Sessions)
-		} else {
+		case parsers.KindCodexHistory:
+			written, err = (&writer{tx: tx, layers: layers, codexHistory: true}).records(ctx, records)
+		default:
 			written, err = writeRecords(ctx, tx, layers, opts.HermesReservedMemories, records)
 			if err == nil && len(records.Sessions) != 0 &&
 				(records.Seen.Sessions == 0 || records.Seen.Sessions == len(records.Sessions)) {
@@ -767,6 +777,14 @@ func ingestOne(ctx context.Context, db Database, layers layerResolver, opts Opti
 		return incrementality.RecordState(ctx, tx, incrementalityTarget(target),
 			fingerprint, "", summary)
 	})
+	if err == errMissingIncrementalSession {
+		// The write transaction rolled back the tail. Reparse without its cursor.
+		result.Errors, result.ErrorDetails = errorsBefore, result.ErrorDetails[:detailsBefore]
+		return ingestOne(ctx, db, layers, opts, target, fingerprint, incrementality.FileState{}, result)
+	}
+	if canReadTail {
+		recordRead()
+	}
 	if err == nil {
 		result.recordWritten(target, counts)
 		return true, nil

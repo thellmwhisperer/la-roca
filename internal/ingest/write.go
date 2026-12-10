@@ -28,6 +28,8 @@ import (
 // defaultLayer preserves content whose declared type the registry does not know.
 const defaultLayer = "pattern"
 
+var errMissingIncrementalSession = errors.New("incremental session missing from corpus")
+
 // Counts is what one run wrote, per table. It is the delta the operator reads, and
 // on a second pass over the same disk every one of these is zero.
 type Counts struct {
@@ -79,6 +81,7 @@ type writer struct {
 	tx                              *sql.Tx
 	layers                          layerResolver
 	hermesReservedMemories          *sql.DB
+	codexHistory                    bool
 	preserveSessionThinkingPosition bool
 	machine                         string
 	// toolSources maps each tool row this session write landed or removed to
@@ -103,7 +106,10 @@ func WriteSessions(ctx context.Context, tx *sql.Tx,
 
 func writeRecords(ctx context.Context, tx *sql.Tx, layers layerResolver,
 	hermesReservedMemories *sql.DB, records parsers.Records) (Counts, error) {
-	w := &writer{tx: tx, layers: layers, hermesReservedMemories: hermesReservedMemories}
+	return (&writer{tx: tx, layers: layers, hermesReservedMemories: hermesReservedMemories}).records(ctx, records)
+}
+
+func (w *writer) records(ctx context.Context, records parsers.Records) (Counts, error) {
 	var counts Counts
 	written, err := w.sessions(ctx, records.Sessions)
 	counts.add(written)
@@ -190,6 +196,11 @@ func (w *writer) sessionWithPolicy(ctx context.Context, session parsers.Session,
 	current, exists, err := w.currentSession(ctx, session.ID)
 	if err != nil {
 		return counts, err
+	}
+	// Codex history can introduce a session wholly within the tail, numbered from 1.
+	if !exists && session.Incremental &&
+		!(w.codexHistory && len(session.Exchanges) > 0 && session.Exchanges[0].Number == 1) {
+		return counts, errMissingIncrementalSession
 	}
 	if exists && skipExisting {
 		counts.SessionsSkipped = 1
