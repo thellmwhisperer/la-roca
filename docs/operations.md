@@ -508,6 +508,13 @@ for SQLite reader traffic and operator-consented cleanup.
 `roca dedup sessions [database]` repairs the historical sibling groups that
 `roca doctor` reports: session IDs of any length that differ only in the last
 character, with the same ID length, `source_agent`, `started_at`, and title.
+It also collapses a copy saved again under an unrelated ID, such as a resumed or
+forked conversation written to a new file with its earlier history: sessions
+with the same non-empty `source_agent` and `started_at` whose IDs do not share
+a stem. Within one such start, sessions rank by the same order as the kept copy
+below, and a copy with text is removed into the highest ranked session that
+contains it, preferring its own sibling group. A copy without text is never
+removed across IDs.
 It prints a dry-run plan per group, with `--json` for
 structured output. `--apply` performs the repair in one transaction and refuses
 read-only mode. Without a
@@ -528,9 +535,12 @@ some exchange of the kept copy, at any turn number, including exchanges without
 one. The human and agent text may be found in different kept exchanges. A copy holding text the kept copy
 lacks stays, and the plan marks its group `uncontained`; `--apply` keeps it
 and removes only the group's contained copies. `roca doctor` counts only the
-copies the repair would remove, so it stops warning about an `uncontained`
-group once those are gone. Each plan lists the kept ID, the IDs to remove and their exchange
+same-stem copies the repair would remove, so it stops warning about an
+`uncontained` group once those are gone; it does not count copies under an
+unrelated ID. Each plan lists the kept ID, the IDs to remove and their exchange
 count.
+A copy removed across IDs is also recorded in `session_id_remaps` under a new
+`dedup_runs` row, pointing to the kept session.
 In the same transaction, existing session, exchange and thinking-block remaps
 that point to removed rows are redirected to the kept rows. A removed exchange
 matches the kept exchange, at any turn number, whose human and agent text
@@ -590,8 +600,8 @@ under [Memory authorship](#memory-authorship). CLI retries match the stored
 agent exactly, so distinct harness names stay distinct authors.
 
 For historical sibling session cleanup, see the [`roca dedup sessions`
-procedure](#exact-duplicate-maintenance). `roca doctor` reports the sibling
-copies that repair would remove, names `roca dedup sessions` as the repair, and
+procedure](#exact-duplicate-maintenance). `roca doctor` reports the same-stem
+sibling copies that repair would remove, names `roca dedup sessions` as the repair, and
 prints a query listing every sibling candidate group, including `uncontained`
 groups the repair keeps.
 
