@@ -30,11 +30,14 @@ Feature: Doctor reports historical duplicate sessions
 
   Scenario: An orphan sibling of a source session is folded into it on ingest
     Given a Hermes source session and its orphan sibling are ready to ingest
+    And an OpenCode source session and its orphan sibling are ready to ingest
     When I run ingest
     Then the Hermes exchange and orphan remap point to the source session
     And the Hermes sibling with text missing from the source stays in the corpus
+    And the OpenCode conversation and orphan remap point to its only session
     When I run ingest again
     Then ingest reports no errors
+    And the OpenCode conversation and orphan remap point to its only session
     When I run doctor
     Then doctor carries no duplicate-sessions warning
 

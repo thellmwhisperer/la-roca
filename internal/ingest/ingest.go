@@ -49,7 +49,8 @@ type Options struct {
 	Progress func(string)
 	// LiveProgress carries counters for an interactive renderer. It is separate
 	// from Progress so plain streams keep their stable sequential lines.
-	LiveProgress func(SourceProgress)
+	LiveProgress   func(SourceProgress)
+	liveSessionIDs map[string]bool
 }
 
 // SourceProgress is one redraw of a source row. Processed counts artefacts
@@ -267,7 +268,10 @@ func Run(ctx context.Context, db Database, layers layerResolver, opts Options) (
 	totals := map[string]int{}
 	remaining := map[string]int{}
 	sourceElapsed := map[string]time.Duration{}
+	opts.liveSessionIDs = make(map[string]bool)
 	for _, target := range plan.Targets {
+		opts.liveSessionIDs[target.SessionID] = true
+		opts.liveSessionIDs[QualifySessionID(target.Machine, target.SessionID)] = true
 		source := normalizedSource(target.SourceAgent)
 		result.source(source)
 		result.sourceStats(source)
@@ -731,8 +735,9 @@ func ingestOne(ctx context.Context, db Database, layers layerResolver, opts Opti
 		} else {
 			written, err = writeRecords(ctx, tx, layers, opts.HermesReservedMemories, records)
 		}
-		if err == nil && target.Kind == parsers.KindHermesDB && records.Seen.Sessions == len(records.Sessions) {
-			err = reconcileHermesSiblings(ctx, tx, records.Sessions)
+		if err == nil && target.Kind != parsers.KindLegacyStoreDB && len(records.Sessions) != 0 &&
+			(records.Seen.Sessions == 0 || records.Seen.Sessions == len(records.Sessions)) {
+			err = reconcileSessionSiblings(ctx, tx, records.Sessions, opts.liveSessionIDs)
 		}
 		if err != nil {
 			return err
