@@ -79,6 +79,43 @@ func TestCollapseSessionsMergesUncontainedCopies(t *testing.T) {
 	}
 }
 
+func TestCollapseSessionsKeepsUncontainedCopyWithStrandedThinking(t *testing.T) {
+	db, path := openCorpusDB(t)
+	defer db.Close()
+	if _, err := db.Exec(`INSERT INTO sessions (session_id, title, metadata)
+		VALUES ('sibling0', 'topic', '{"copy":0}'), ('sibling1', 'topic', '{"copy":1}');
+		INSERT INTO exchanges (session_id, exchange_number, human_text, agent_text) VALUES
+		('sibling0', 1, 'shared question', 'shared answer'),
+		('sibling0', 2, 'kept question', 'kept answer'),
+		('sibling1', 1, 'shared question', 'shared answer'),
+		('sibling1', 2, 'extra topic', 'extra reply');
+		INSERT INTO thinking_blocks (session_id, exchange_number, full_text) VALUES
+		('sibling1', 1, 'thinking only the copy holds')`); err != nil {
+		t.Fatal(err)
+	}
+	report, err := rocacorpus.CollapseSessions(t.Context(), path, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(report.Groups) != 1 || report.Groups[0].Status != "uncontained" || len(report.Groups[0].Remove) != 0 || report.Groups[0].Exchanges != 0 {
+		t.Fatalf("collapse report = %+v, want one uncontained group removing nothing", report)
+	}
+	var sessions, copyTexts, keptTexts, thinking string
+	var remaps int
+	if err := db.QueryRow(`SELECT
+		(SELECT group_concat(session_id, ' ' ORDER BY session_id) FROM sessions),
+		(SELECT group_concat(human_text, '|' ORDER BY exchange_number) FROM exchanges WHERE session_id = 'sibling1'),
+		(SELECT group_concat(human_text, '|' ORDER BY exchange_number) FROM exchanges WHERE session_id = 'sibling0'),
+		(SELECT group_concat(session_id || ':' || exchange_number || ':' || full_text) FROM thinking_blocks),
+		(SELECT COUNT(*) FROM sqlite_master WHERE name = 'session_id_remaps')`).Scan(&sessions, &copyTexts, &keptTexts, &thinking, &remaps); err != nil {
+		t.Fatal(err)
+	}
+	if sessions != "sibling0 sibling1" || copyTexts != "shared question|extra topic" || keptTexts != "shared question|kept question" ||
+		thinking != "sibling1:1:thinking only the copy holds" || remaps != 0 {
+		t.Fatalf("sessions %q, copy %q, kept %q, thinking %q, remaps %d: want the copy kept whole", sessions, copyTexts, keptTexts, thinking, remaps)
+	}
+}
+
 func TestCollapseSessionsApplyHandlesContainedAndUncontainedCopies(t *testing.T) {
 	root := t.TempDir()
 	installed, err := rocacorpus.Ensure(filepath.Join(root, "plugins"), root, "v-test")

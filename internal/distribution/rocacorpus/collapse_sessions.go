@@ -121,7 +121,7 @@ func CollapseSessions(ctx context.Context, path string, apply bool) (SessionColl
 		    GROUP BY exchange_number, human_text, agent_text
 		    HAVING COUNT(*) FILTER (WHERE e.session_id = copies.session_id)
 		      <> COUNT(*) FILTER (WHERE e.session_id = copies.keep_id)
-		  ) ELSE 0 END) OVER (PARTITION BY keep_id) AS differs
+		  ) ELSE 0 END) OVER (PARTITION BY keep_id) AS differs, 0 AS whole
 		FROM copies JOIN ranked kept ON kept.session_id = copies.keep_id;
 
 		CREATE TEMP TABLE session_exchange_moves AS
@@ -150,15 +150,34 @@ func CollapseSessions(ctx context.Context, path string, apply bool) (SessionColl
 		    SELECT 1 FROM sources e WHERE e.keep_id = removed.keep_id AND (e.kept OR e.session_id < removed.session_id)
 		      AND instr(CAST(e.agent_text AS BLOB), CAST(removed.agent_text AS BLOB)) > 0
 		  ))
-		)`)
+		);
+
+		UPDATE sibling_plan SET whole = 1 WHERE uncontained AND session_id <> keep_id AND (EXISTS (
+		  SELECT exchange_number, tool_name, tool_params_summary, had_error, error_message, initiative_type
+		  FROM tool_uses child WHERE child.session_id = sibling_plan.session_id AND NOT EXISTS (
+		    SELECT 1 FROM session_exchange_moves moves
+		    WHERE moves.session_id = child.session_id AND moves.exchange_number = child.exchange_number)
+		  EXCEPT
+		  SELECT exchange_number, tool_name, tool_params_summary, had_error, error_message, initiative_type
+		  FROM tool_uses WHERE session_id = sibling_plan.keep_id
+		) OR EXISTS (
+		  SELECT exchange_number, full_text, position_in_session, depth, caution_ratio, word_count, is_after_compaction
+		  FROM thinking_blocks child WHERE child.session_id = sibling_plan.session_id AND NOT EXISTS (
+		    SELECT 1 FROM session_exchange_moves moves
+		    WHERE moves.session_id = child.session_id AND moves.exchange_number = child.exchange_number)
+		  EXCEPT
+		  SELECT exchange_number, full_text, position_in_session, depth, caution_ratio, word_count, is_after_compaction
+		  FROM thinking_blocks WHERE session_id = sibling_plan.keep_id
+		));
+		DELETE FROM session_exchange_moves WHERE session_id IN (SELECT session_id FROM sibling_plan WHERE whole)`)
 	}
 	if err == nil {
 		err = tx.QueryRowContext(ctx, `SELECT json_object('applied', json(CASE WHEN ? THEN 'true' ELSE 'false' END), 'groups', json_group_array(json(group_report)))
 		  FROM (SELECT json_object('stem', stem, 'started_at', started_at, 'title', title,
 		    'session_ids', json_group_array(session_id), 'keep', keep_id,
 		    'status', CASE WHEN MAX(uncontained) THEN 'uncontained' WHEN differs THEN 'different' ELSE 'collapse' END,
-		    'remove', json_group_array(session_id) FILTER (WHERE session_id <> keep_id),
-		    'exchanges_to_remove', SUM(CASE WHEN session_id <> keep_id THEN turns ELSE 0 END)
+		    'remove', json_group_array(session_id) FILTER (WHERE session_id <> keep_id AND NOT whole),
+		    'exchanges_to_remove', SUM(CASE WHEN session_id <> keep_id AND NOT whole THEN turns ELSE 0 END)
 		      - (SELECT COUNT(*) FROM session_exchange_moves moves WHERE moves.keep_id = plan.keep_id)) AS group_report
 		  FROM (SELECT * FROM sibling_plan ORDER BY session_id) plan
 		  GROUP BY keep_id ORDER BY stem, started_at, title, id_length, source_agent)`,
@@ -179,7 +198,7 @@ func CollapseSessions(ctx context.Context, path string, apply bool) (SessionColl
 func collapseSessionData(ctx context.Context, tx *sql.Tx) (err error) {
 	_, err = tx.ExecContext(ctx, `CREATE TEMP TABLE session_collapse_map AS
 		SELECT session_id AS old_id, keep_id AS new_id, cross_id, uncontained FROM sibling_plan
-		WHERE session_id <> keep_id;
+		WHERE session_id <> keep_id AND NOT whole;
 		UPDATE exchanges SET session_id = moves.keep_id, exchange_number = moves.new_number
 		FROM session_exchange_moves moves WHERE exchanges.id = moves.id;
 		UPDATE thinking_blocks SET session_id = moves.keep_id, exchange_number = moves.new_number
