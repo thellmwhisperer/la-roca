@@ -741,7 +741,7 @@ func ingestOne(ctx context.Context, db Database, layers layerResolver, opts Opti
 		case parsers.KindLegacyStoreDB:
 			written, err = writeLegacyStoreSessions(ctx, tx, records.Sessions)
 		case parsers.KindCodexHistory:
-			written, err = (&writer{tx: tx, layers: layers, codexHistory: true}).records(ctx, records)
+			written, err = (&writer{tx: tx, codexHistory: true}).sessions(ctx, records.Sessions)
 		default:
 			written, err = writeRecords(ctx, tx, layers, opts.HermesReservedMemories, records)
 			if err == nil && len(records.Sessions) != 0 &&
