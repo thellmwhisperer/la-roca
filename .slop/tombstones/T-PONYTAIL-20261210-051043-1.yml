@@ -1,0 +1,18 @@
+schema: 1
+id: T-PONYTAIL-20261210-051043-1
+status: accepted
+category: alien_code
+title: "Quité la selección duplicada de la ruta de Claude Desktop y reutilicé appSupportPath()."
+created_at: 2026-12-10
+incident:
+  pattern: "Quité la selección duplicada de la ruta de Claude Desktop y reutilicé appSupportPath()."
+  what_went_wrong: "A coding agent wrote it and the ponytail pass cut it before delivery."
+  root_cause: "The coding agent wrote more than the issue needed."
+  rule_established: "Cut by the ponytail pass; it does not come back."
+  evidence:
+    - family: environment_layout_coupling
+      example: "Quité la selección duplicada de la ruta de Claude Desktop y reutilicé appSupportPath().\nissue_sentence: E2E: `features/ingest/duplicates.feature`, a new scenario \"A rewound Desktop conversation is one session with every turn\", built like \"Two sibling sessions give one duplicate-sessions warning\", run by `make accept`."
+      artifact: "test/acceptance/ingest_duplicates_steps_test.go"
+match:
+  family: environment_layout_coupling
+  artifact: "test/acceptance/ingest_duplicates_steps_test.go"

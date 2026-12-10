@@ -241,6 +241,15 @@ longer appear in the compacted transcript. JSON files inside a
 `local_<id>/` session sandbox are runtime data, not session metadata, and are
 reported as exclusions rather than parse discards.
 
+When a Claude Desktop conversation is rewound, Desktop continues it under a new
+CLI session id. Its metadata file records the earlier ids in
+`priorCliSessionIds` and `rewindEdges`. Ingest folds each earlier transcript
+into the current one, so the conversation is one session under the current id.
+Turns shared with the parent are kept once. The parent's turns that the rewind
+cut off are kept after the active transcript's turns, with their own
+timestamps. `session_id_remaps` points each parent id at the surviving id.
+Desktop conversations without these links ingest as before.
+
 ## Local memory files and completeness
 
 Claude Code's durable memory content lives in the individual Markdown files

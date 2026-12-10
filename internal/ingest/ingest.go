@@ -7,6 +7,7 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"os"
@@ -440,7 +441,9 @@ func Run(ctx context.Context, db Database, layers layerResolver, opts Options) (
 	}
 
 	if !opts.DryRun {
+		rewindErr := reconcileDesktopRewinds(ctx, db)
 		after, err := runTableCounts(ctx, db, opts.Ops)
+		err = errors.Join(rewindErr, err)
 		if err != nil {
 			return result, err
 		}
