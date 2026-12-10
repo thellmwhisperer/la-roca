@@ -737,13 +737,11 @@ func ingestOne(ctx context.Context, db Database, layers layerResolver, opts Opti
 	err := db.Write(ctx, func(tx *sql.Tx) error {
 		var written Counts
 		var err error
-		switch target.Kind {
-		case parsers.KindLegacyStoreDB:
+		if target.Kind == parsers.KindLegacyStoreDB {
 			written, err = writeLegacyStoreSessions(ctx, tx, records.Sessions)
-		case parsers.KindCodexHistory:
-			written, err = (&writer{tx: tx, codexHistory: true}).sessions(ctx, records.Sessions)
-		default:
-			written, err = writeRecords(ctx, tx, layers, opts.HermesReservedMemories, records)
+		} else {
+			written, err = (&writer{tx: tx, layers: layers, hermesReservedMemories: opts.HermesReservedMemories,
+				codexHistory: target.Kind == parsers.KindCodexHistory}).records(ctx, records)
 			if err == nil && len(records.Sessions) != 0 &&
 				(records.Seen.Sessions == 0 || records.Seen.Sessions == len(records.Sessions)) {
 				err = reconcileSessionSiblings(ctx, tx, records.Sessions, opts.liveSessionIDs)

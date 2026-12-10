@@ -106,7 +106,11 @@ func WriteSessions(ctx context.Context, tx *sql.Tx,
 
 func writeRecords(ctx context.Context, tx *sql.Tx, layers layerResolver,
 	hermesReservedMemories *sql.DB, records parsers.Records) (Counts, error) {
-	w := &writer{tx: tx, layers: layers, hermesReservedMemories: hermesReservedMemories}
+	return (&writer{tx: tx, layers: layers, hermesReservedMemories: hermesReservedMemories}).
+		records(ctx, records)
+}
+
+func (w *writer) records(ctx context.Context, records parsers.Records) (Counts, error) {
 	var counts Counts
 	written, err := w.sessions(ctx, records.Sessions)
 	counts.add(written)
