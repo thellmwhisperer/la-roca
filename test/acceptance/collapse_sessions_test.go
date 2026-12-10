@@ -79,6 +79,7 @@ func TestCollapseHistoricalSiblingSessions(t *testing.T) {
 		add(group, "1", "2026-01-01", group, 1)
 	}
 	execute(db, `UPDATE exchanges SET human_text = 'different human question' WHERE session_id = ?`, id("d", "1"))
+	add("d", "2", "2026-01-01", "d", 0)
 	execute(db, `UPDATE exchanges SET agent_text = 'sapphire ans' WHERE session_id = ?`, id("e", "0"))
 	execute(db, `UPDATE exchanges SET exchange_number = 2 WHERE session_id = ?`, id("f", "1"))
 	execute(db, `UPDATE sessions SET title = 'different title' WHERE session_id = ?`, id("g", "1"))
@@ -136,7 +137,7 @@ func TestCollapseHistoricalSiblingSessions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if warnings := doctorWarnings(); len(warnings) != 1 || !strings.Contains(warnings[0], "12 extra rows in 9 groups") ||
+	if warnings := doctorWarnings(); len(warnings) != 1 || !strings.Contains(warnings[0], "11 extra rows in 8 groups") ||
 		!strings.Contains(warnings[0], "Repair: roca dedup sessions") {
 		t.Fatalf("doctor before collapse = %q", warnings)
 	}
@@ -180,6 +181,9 @@ func TestCollapseHistoricalSiblingSessions(t *testing.T) {
 			if stem == "d" || stem == "i" {
 				status, remove, exchanges = "uncontained", []string{}, 0
 			}
+			if stem == "d" {
+				remove = []string{id(stem, "2")}
+			}
 			if stem == "l" {
 				exchanges = 2
 			}
@@ -221,10 +225,10 @@ func TestCollapseHistoricalSiblingSessions(t *testing.T) {
 		t.Fatalf("applied plan differs from dry run: %+v", written)
 	}
 	wantCounts := beforeCounts
-	wantCounts[0] -= 10
+	wantCounts[0] -= 11
 	wantCounts[1] -= 10
-	wantCounts[2] -= 10
-	wantCounts[3] -= 10
+	wantCounts[2] -= 11
+	wantCounts[3] -= 11
 	if got := counts(); got != wantCounts {
 		t.Fatalf("applied counts = %v, want %v", got, wantCounts)
 	}
@@ -285,7 +289,7 @@ func TestCollapseHistoricalSiblingSessions(t *testing.T) {
 	if query.code != 0 || !strings.Contains(query.stdout, fmt.Sprintf(`"n": %d`, wantCounts[1])) {
 		t.Fatalf("served exchange count = %+v", query)
 	}
-	if warnings := doctorWarnings(); len(warnings) != 1 || !strings.Contains(warnings[0], "2 extra rows in 2 groups") {
+	if warnings := doctorWarnings(); len(warnings) != 0 {
 		t.Fatalf("doctor after collapse = %q", warnings)
 	}
 	repeated := readPlan(run(nil, "--apply"))

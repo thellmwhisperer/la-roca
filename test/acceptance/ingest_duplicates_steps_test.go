@@ -17,7 +17,16 @@ func registerIngestDuplicateSteps(ctx *godog.ScenarioContext, w *ingestAcceptanc
 	ctx.Given(`^an extracted Anthropic export with two sibling sessions is ready to ingest$`, func() error {
 		export := filepath.Join(w.home, "declared-anthropic-export-duplicates")
 		w.exportPath = export
-		return copyExportTree(export, "anthropic-export-duplicates")
+		if err := copyExportTree(export, "anthropic-export-duplicates"); err != nil {
+			return err
+		}
+		path := filepath.Join(export, "conversations.json")
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		// Preserve the shorter answer verbatim inside the longer copy.
+		return writeFixture(path, strings.Replace(string(raw), "first, then", "first. Then", 1))
 	})
 	ctx.When(`^I run doctor$`, func() error {
 		before, err := w.tableCounts()
