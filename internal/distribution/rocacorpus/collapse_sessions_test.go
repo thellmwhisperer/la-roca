@@ -46,7 +46,40 @@ func TestCollapseSessionsAnyIdLength(t *testing.T) {
 	}
 }
 
-func TestCollapseSessionsApplyKeepsUncontainedCopies(t *testing.T) {
+func TestCollapseSessionsMergesUncontainedCopies(t *testing.T) {
+	db, path := openCorpusDB(t)
+	defer db.Close()
+	if _, err := db.Exec(`INSERT INTO sessions (session_id, title, metadata)
+		VALUES ('sibling0', 'topic', '{"copy":0}'), ('sibling1', 'topic', '{"copy":1}');
+		INSERT INTO exchanges (session_id, exchange_number, human_text, agent_text, human_timestamp, agent_timestamp) VALUES
+		('sibling0', 1, 'shared question', 'shared answer', '2026-01-01T10:00:00Z', '2026-01-01T10:00:01Z'),
+		('sibling0', 2, 'kept question', 'kept answer', '2026-01-01T10:01:00Z', '2026-01-01T10:01:01Z'),
+		('sibling1', 1, 'shared question', 'shared answer', '2026-01-01T10:00:00Z', '2026-01-01T10:00:01Z'),
+		('sibling1', 2, 'extra topic', 'extra reply', '2026-01-01T10:02:00Z', '2026-01-01T10:02:01Z')`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := rocacorpus.CollapseSessions(t.Context(), path, true); err != nil {
+		t.Fatal(err)
+	}
+	var sessions, texts, humanTime, agentTime, canonicalID string
+	if err := db.QueryRow(`SELECT group_concat(session_id ORDER BY session_id) FROM sessions`).Scan(&sessions); err != nil || sessions != "sibling0" {
+		t.Fatalf("sessions = %q, want sibling0: %v", sessions, err)
+	}
+	if err := db.QueryRow(`SELECT group_concat(human_text || '/' || agent_text, '|' ORDER BY exchange_number)
+		FROM exchanges WHERE session_id = 'sibling0'`).Scan(&texts); err != nil || texts != "shared question/shared answer|kept question/kept answer|extra topic/extra reply" {
+		t.Fatalf("merged texts = %q: %v", texts, err)
+	}
+	if err := db.QueryRow(`SELECT human_timestamp, agent_timestamp FROM exchanges
+		WHERE session_id = 'sibling0' AND human_text = 'extra topic'`).Scan(&humanTime, &agentTime); err != nil ||
+		humanTime != "2026-01-01T10:02:00Z" || agentTime != "2026-01-01T10:02:01Z" {
+		t.Fatalf("moved timestamps = %q, %q: %v", humanTime, agentTime, err)
+	}
+	if err := db.QueryRow(`SELECT canonical_id FROM session_id_remaps WHERE old_id = 'sibling1'`).Scan(&canonicalID); err != nil || canonicalID != "sibling0" {
+		t.Fatalf("session remap = %q, want sibling0: %v", canonicalID, err)
+	}
+}
+
+func TestCollapseSessionsApplyHandlesContainedAndUncontainedCopies(t *testing.T) {
 	root := t.TempDir()
 	installed, err := rocacorpus.Ensure(filepath.Join(root, "plugins"), root, "v-test")
 	if err != nil {
@@ -60,10 +93,10 @@ func TestCollapseSessionsApplyKeepsUncontainedCopies(t *testing.T) {
 	defer db.Close()
 	groups := []struct {
 		stem, shorterAnswer string
-		wantCopies          int
+		wantExchanges       int
 	}{
-		{strings.Repeat("a", 35), "answer", 1},
-		{strings.Repeat("b", 35), "answer with more text missing from the kept exchange", 2},
+		{strings.Repeat("a", 35), "answer", 2},
+		{strings.Repeat("b", 35), "answer with more text missing from the kept exchange", 3},
 	}
 	for _, group := range groups {
 		kept, shorter := group.stem+"0", group.stem+"1"
@@ -88,8 +121,8 @@ func TestCollapseSessionsApplyKeepsUncontainedCopies(t *testing.T) {
 			Scan(&copies, &exchanges); err != nil {
 			t.Fatal(err)
 		}
-		if copies != group.wantCopies || exchanges != group.wantCopies+1 {
-			t.Errorf("group %s has %d sessions and %d exchanges, want %d and %d", group.stem, copies, exchanges, group.wantCopies, group.wantCopies+1)
+		if copies != 1 || exchanges != group.wantExchanges {
+			t.Errorf("group %s has %d sessions and %d exchanges, want 1 and %d", group.stem, copies, exchanges, group.wantExchanges)
 		}
 	}
 }
@@ -98,11 +131,11 @@ func TestCollapseSessionsApplyMatchesTextAcrossNumbers(t *testing.T) {
 	db, path := openCorpusDB(t)
 	defer db.Close()
 	groups := []struct {
-		stem, question               string
-		wantCopies, wantRemovedTurns int
+		stem, question string
+		wantKeptTurns  int
 	}{
-		{strings.Repeat("a", 35), "question", 1, 0},
-		{strings.Repeat("b", 35), "missing human line", 2, 2},
+		{strings.Repeat("a", 35), "question", 3},
+		{strings.Repeat("b", 35), "missing human line", 4},
 	}
 	for _, group := range groups {
 		kept, removed := group.stem+"0", group.stem+"1"
@@ -131,9 +164,9 @@ func TestCollapseSessionsApplyMatchesTextAcrossNumbers(t *testing.T) {
 			Scan(&copies, &keptTurns, &removedTurns); err != nil {
 			t.Fatal(err)
 		}
-		if copies != group.wantCopies || keptTurns != 3 || removedTurns != group.wantRemovedTurns {
-			t.Errorf("group %s has %d sessions and %d+%d exchanges, want %d sessions and 3+%d exchanges",
-				group.stem, copies, keptTurns, removedTurns, group.wantCopies, group.wantRemovedTurns)
+		if copies != 1 || keptTurns != group.wantKeptTurns || removedTurns != 0 {
+			t.Errorf("group %s has %d sessions and %d+%d exchanges, want 1 session and %d+0 exchanges",
+				group.stem, copies, keptTurns, removedTurns, group.wantKeptTurns)
 		}
 	}
 }
