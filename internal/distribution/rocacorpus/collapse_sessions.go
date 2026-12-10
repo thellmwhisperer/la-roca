@@ -152,7 +152,7 @@ func CollapseSessions(ctx context.Context, path string, apply bool) (SessionColl
 		  ))
 		);
 
-		UPDATE sibling_plan SET whole = 1 WHERE uncontained AND session_id <> keep_id AND (EXISTS (
+		UPDATE sibling_plan SET whole = 1 WHERE session_id <> keep_id AND (EXISTS (
 		  SELECT tool_name, tool_params_summary, had_error, error_message, initiative_type
 		  FROM tool_uses child WHERE child.session_id = sibling_plan.session_id AND NOT EXISTS (
 		    SELECT 1 FROM session_exchange_moves moves

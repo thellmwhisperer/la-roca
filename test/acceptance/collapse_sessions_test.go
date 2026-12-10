@@ -59,8 +59,8 @@ func TestCollapseHistoricalSiblingSessions(t *testing.T) {
 			execute(db, `INSERT INTO exchanges(session_id, exchange_number, human_text, agent_text)
 			  VALUES (?, ?, ?, ?)`, session, turn, "sapphire question", "sapphire answer")
 		}
-		execute(db, `INSERT INTO thinking_blocks(session_id, exchange_number, full_text) VALUES (?, 1, ?)`, session, session)
-		execute(db, `INSERT INTO tool_uses(session_id, exchange_number, tool_name) VALUES (?, 1, ?)`, session, session)
+		execute(db, `INSERT INTO thinking_blocks(session_id, exchange_number, full_text) VALUES (?, 1, ?)`, session, group)
+		execute(db, `INSERT INTO tool_uses(session_id, exchange_number, tool_name) VALUES (?, 1, ?)`, session, group)
 	}
 	for _, suffix := range []string{"0", "1", "2"} {
 		turns := 0
@@ -93,8 +93,8 @@ func TestCollapseHistoricalSiblingSessions(t *testing.T) {
 	add("i", "2", "2026-01-09", "longer answer in shorter copy", 1)
 	execute(db, `UPDATE exchanges SET agent_text = 'sapphire answer with extra text', agent_timestamp = '2026-01-09T10:00:00Z'
 		WHERE session_id IN (?, ?)`, id("i", "1"), id("i", "2"))
-	execute(db, `UPDATE thinking_blocks SET full_text = ? WHERE session_id = ?`, id("i", "1"), id("i", "2"))
-	execute(db, `UPDATE tool_uses SET tool_name = ? WHERE session_id = ?`, id("i", "1"), id("i", "2"))
+	execute(db, `UPDATE thinking_blocks SET full_text = ? WHERE session_id IN (?, ?)`, id("i", "2"), id("i", "1"), id("i", "2"))
+	execute(db, `UPDATE tool_uses SET tool_name = ? WHERE session_id IN (?, ?)`, id("i", "2"), id("i", "1"), id("i", "2"))
 	add("l", "0", "2026-01-12", "renumbered exchanges", 2)
 	add("l", "1", "2026-01-12", "renumbered exchanges", 2)
 	execute(db, `UPDATE exchanges SET exchange_number = NULL, human_text = '', agent_text = 'sapphire subagent answer continued' WHERE session_id = ? AND exchange_number = 1`, id("l", "0"))
@@ -421,6 +421,23 @@ func TestCollapseHistoricalSiblingSessions(t *testing.T) {
 	if err != nil || sessions != "other-agent resumed-session separate-fork" ||
 		texts != "prefix first question/|/prefix first answer|next question/next answer|extra line/extra reply" || canonicalIDs != "resumed-session resumed-session resumed-session" {
 		t.Fatalf("cross-ID collapse kept %q with texts %q and remaps to %q: %v", sessions, texts, canonicalIDs, err)
+	}
+
+	add("p", "0", "2026-01-16", "contained copies with distinct children", 1)
+	add("p", "1", "2026-01-16", "contained copies with distinct children", 1)
+	copyID := id("p", "1")
+	execute(db, `UPDATE tool_uses SET tool_params_summary = 'sample.txt' WHERE session_id = ?`, copyID)
+	execute(db, `INSERT INTO thinking_blocks(session_id, exchange_number, full_text)
+		VALUES (?, 1, 'thinking only the copy holds')`, copyID)
+	if result := world.runAt(home, binary, "dedup", "sessions", "--apply"); result.code != 0 {
+		t.Fatalf("contained copy collapse: %+v", result)
+	}
+	var tools, thinking int
+	if err := db.QueryRow(`SELECT
+		(SELECT COUNT(*) FROM tool_uses WHERE session_id = ? AND tool_name = 'p' AND tool_params_summary = 'sample.txt'),
+		(SELECT COUNT(*) FROM thinking_blocks WHERE session_id = ? AND full_text = 'thinking only the copy holds')`,
+		copyID, copyID).Scan(&tools, &thinking); err != nil || tools != 1 || thinking != 1 {
+		t.Fatalf("contained copy has %d calls with params and %d extra thinking blocks, want one of each: %v", tools, thinking, err)
 	}
 }
 

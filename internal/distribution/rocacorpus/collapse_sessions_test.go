@@ -156,6 +156,43 @@ func TestCollapseSessionsKeepsUncontainedCopyWithStrandedThinking(t *testing.T) 
 	}
 }
 
+func TestCollapseSessionsKeepsContainedCopyWithStrandedChildren(t *testing.T) {
+	db, path := openCorpusDB(t)
+	defer db.Close()
+	if _, err := db.Exec(`INSERT INTO sessions (session_id, source_agent, started_at, title, metadata) VALUES
+		('sibling0', 'pi', '2026-01-01', 'topic', '{"copy":0}'),
+		('sibling1', 'pi', '2026-01-01', 'topic', '{"copy":1}');
+		INSERT INTO exchanges (session_id, exchange_number, human_text, agent_text) VALUES
+		('sibling0', 1, 'shared question', 'shared answer'),
+		('sibling1', 1, 'shared question', 'shared answer');
+		INSERT INTO tool_uses (session_id, exchange_number, tool_name, tool_params_summary) VALUES
+		('sibling0', 1, 'read', NULL), ('sibling0', 1, 'grep', NULL),
+		('sibling1', 1, 'read', 'first.txt'), ('sibling1', 1, 'grep', 'second.txt');
+		INSERT INTO thinking_blocks (session_id, exchange_number, full_text) VALUES
+		('sibling0', 1, 'shared thinking'), ('sibling1', 1, 'shared thinking'),
+		('sibling1', 1, 'thinking only the copy holds')`); err != nil {
+		t.Fatal(err)
+	}
+	report, err := rocacorpus.CollapseSessions(t.Context(), path, true)
+	if err != nil {
+		t.Fatalf("apply contained-copy collapse: %v", err)
+	}
+	var tools, thinking string
+	if err := db.QueryRow(`SELECT
+		(SELECT COALESCE(group_concat(tool_name || ':' || tool_params_summary, '|' ORDER BY tool_params_summary), '')
+		 FROM tool_uses WHERE session_id = 'sibling1'),
+		(SELECT COALESCE(group_concat(full_text, '|' ORDER BY full_text), '') FROM thinking_blocks WHERE session_id = 'sibling1')`).
+		Scan(&tools, &thinking); err != nil {
+		t.Fatal(err)
+	}
+	if tools != "read:first.txt|grep:second.txt" || thinking != "shared thinking|thinking only the copy holds" {
+		t.Fatalf("contained copy has tools %q and thinking %q, want both calls with params and both thinking blocks", tools, thinking)
+	}
+	if !report.Applied || len(report.Groups) != 1 || report.Groups[0].Status != "collapse" || len(report.Groups[0].Remove) != 0 {
+		t.Fatalf("collapse report = %+v, want one applied contained group removing nothing", report)
+	}
+}
+
 func TestCollapseSessionsApplyHandlesContainedAndUncontainedCopies(t *testing.T) {
 	root := t.TempDir()
 	installed, err := rocacorpus.Ensure(filepath.Join(root, "plugins"), root, "v-test")
