@@ -111,18 +111,15 @@ func collapseSessionData(ctx context.Context, tx *sql.Tx) (err error) {
 		SELECT session_id AS old_id, keep_id AS new_id FROM sibling_plan
 		WHERE session_id <> keep_id AND NOT uncontained;
 		CREATE TEMP TABLE exchange_collapse_map AS
-		WITH copies AS (
-		  SELECT e.id, e.session_id, p.keep_id, e.exchange_number, e.human_text, e.agent_text,
-		    ROW_NUMBER() OVER (PARTITION BY e.session_id, e.exchange_number, e.human_text, e.agent_text ORDER BY e.id) AS n,
-		    COUNT(*) OVER (PARTITION BY e.session_id, e.exchange_number) AS at_turn
-		  FROM exchanges e JOIN sibling_plan p ON p.session_id = e.session_id
-		  WHERE NOT p.uncontained
-		)
-		SELECT removed.id AS old_id, kept.id AS new_id FROM copies removed LEFT JOIN copies kept
-		  ON kept.session_id = removed.keep_id AND kept.exchange_number IS removed.exchange_number
-		  AND ((kept.human_text IS removed.human_text AND kept.agent_text IS removed.agent_text AND kept.n = removed.n)
-		    OR (removed.exchange_number IS NOT NULL AND removed.at_turn = 1 AND kept.at_turn = 1))
-		WHERE removed.session_id <> removed.keep_id;
+		SELECT removed.id AS old_id, COALESCE(MIN(CASE WHEN kept.human_text IS removed.human_text
+		    AND kept.agent_text IS removed.agent_text THEN kept.id END), MIN(kept.id)) AS new_id
+		FROM exchanges removed JOIN session_collapse_map sessions ON sessions.old_id = removed.session_id
+		LEFT JOIN exchanges kept ON kept.session_id = sessions.new_id
+		  AND (COALESCE(removed.human_text, '') = ''
+		    OR instr(CAST(kept.human_text AS BLOB), CAST(removed.human_text AS BLOB)) > 0)
+		  AND (COALESCE(removed.agent_text, '') = ''
+		    OR instr(CAST(kept.agent_text AS BLOB), CAST(removed.agent_text AS BLOB)) > 0)
+		GROUP BY removed.id;
 		CREATE TEMP TABLE thinking_collapse_map AS
 		SELECT removed.id AS old_id, kept.id AS new_id FROM thinking_blocks removed
 		JOIN session_collapse_map p ON p.old_id = removed.session_id

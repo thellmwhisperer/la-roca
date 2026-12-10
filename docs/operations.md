@@ -521,18 +521,19 @@ an all-empty group keeps its lowest session ID.
 The plan marks a group whose non-empty copies have different human or agent
 text at some turn number, or different duplicate turn counts, as `different`;
 `--apply` collapses it like the others, so the shorter copies are deleted.
-A copy is removed only when each of its exchanges is contained in the kept
-copy: some kept exchange with the same turn number has human and agent text
-that start with the removed exchange's text. A copy holding text the kept copy
+A copy is removed only when its text is contained in the kept copy: each
+non-empty human text and each non-empty agent text of the copy appears inside
+some exchange of the kept copy, at any turn number, including exchanges without
+one. The human and agent text may be found in different kept exchanges. A copy holding text the kept copy
 lacks stays, and the plan marks its group `uncontained`; `--apply` keeps it
 and removes only the group's contained copies, so `roca doctor` still reports
 that group. Each plan lists the kept ID, the IDs to remove and their exchange
 count.
 In the same transaction, existing session, exchange and thinking-block remaps
 that point to removed rows are redirected to the kept rows. A removed exchange
-matches the kept exchange with the same turn number and text, or the kept
-exchange at its turn number when each copy has only one exchange there, even
-if their text differs. A removed thinking block matches the kept block with the
+matches the kept exchange, at any turn number, whose human and agent text
+contain the removed exchange's text, preferring one with exactly the same text,
+then the lowest ID. A removed thinking block matches the kept block with the
 same turn number and text. A remap whose removed exchange or thinking block has
 no counterpart in the kept copy is deleted. Memory references move to the
 surviving session; if that would make a memory an exact duplicate of one
