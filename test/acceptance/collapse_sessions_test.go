@@ -88,6 +88,12 @@ func TestCollapseHistoricalSiblingSessions(t *testing.T) {
 	add("i", "0", "2026-01-01", "longer answer in shorter copy", 2)
 	add("i", "1", "2026-01-01", "longer answer in shorter copy", 1)
 	execute(db, `UPDATE exchanges SET agent_text = 'sapphire answer with extra text' WHERE session_id = ?`, id("i", "1"))
+	add("l", "0", "2026-01-01", "renumbered exchanges", 2)
+	add("l", "1", "2026-01-01", "renumbered exchanges", 2)
+	execute(db, `UPDATE exchanges SET exchange_number = NULL, agent_text = 'sapphire subagent answer continued' WHERE session_id = ? AND exchange_number = 1`, id("l", "0"))
+	execute(db, `UPDATE exchanges SET human_text = 'sapphire next question' WHERE session_id = ? AND exchange_number = 2`, id("l", "0"))
+	execute(db, `UPDATE exchanges SET exchange_number = 21, human_text = 'sapphire next question', agent_text = 'subagent answer' WHERE session_id = ? AND exchange_number = 1`, id("l", "1"))
+	execute(db, `UPDATE exchanges SET exchange_number = NULL WHERE session_id = ? AND exchange_number = 2`, id("l", "1"))
 	execute(db, `INSERT INTO sessions(session_id, started_at, title, metadata) VALUES ('short0', '2026-01-01', 'short', '{"copy":0}'), ('short1', '2026-01-01', 'short', '{"copy":1}')`)
 	execute(db, `INSERT INTO memories(layer, content, origin, source_session) VALUES ('discovery', 'retained reference', 'agent', ?)`, id("b", "1"))
 	if err := db.Close(); err != nil {
@@ -131,7 +137,7 @@ func TestCollapseHistoricalSiblingSessions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if warnings := doctorWarnings(); len(warnings) != 1 || !strings.Contains(warnings[0], "11 extra rows in 8 groups") ||
+	if warnings := doctorWarnings(); len(warnings) != 1 || !strings.Contains(warnings[0], "12 extra rows in 9 groups") ||
 		!strings.Contains(warnings[0], "Repair: roca dedup sessions") {
 		t.Fatalf("doctor before collapse = %q", warnings)
 	}
@@ -148,7 +154,7 @@ func TestCollapseHistoricalSiblingSessions(t *testing.T) {
 		t.Fatalf("human dry-run plan for group i = %+v", plain)
 	}
 	plan := readPlan(run(nil)) // Default target and default dry run.
-	if plan.Applied || len(plan.Groups) != 8 {
+	if plan.Applied || len(plan.Groups) != 9 {
 		t.Fatalf("dry-run plan = %+v", plan)
 	}
 	for i, group := range plan.Groups {
@@ -162,9 +168,9 @@ func TestCollapseHistoricalSiblingSessions(t *testing.T) {
 				t.Fatalf("identical-copy plan = %+v", group)
 			}
 		default:
-			stem := []string{"c", "d", "e", "f", "i", "j"}[i-2]
+			stem := []string{"c", "d", "e", "f", "i", "j", "l"}[i-2]
 			kept, removed := "1", "0"
-			if stem == "f" || stem == "i" || stem == "j" {
+			if stem == "f" || stem == "i" || stem == "j" || stem == "l" {
 				kept, removed = "0", "1"
 			}
 			remove := []string{id(stem, removed)}
@@ -172,8 +178,11 @@ func TestCollapseHistoricalSiblingSessions(t *testing.T) {
 				remove = append(remove, id(stem, "2"))
 			}
 			status, exchanges := "different", 1
-			if stem == "d" || stem == "f" || stem == "i" {
+			if stem == "d" || stem == "i" {
 				status, remove, exchanges = "uncontained", []string{}, 0
+			}
+			if stem == "l" {
+				exchanges = 2
 			}
 			if group.Status != status || group.Keep != id(stem, kept) || !reflect.DeepEqual(group.Remove, remove) || group.Exchanges != exchanges {
 				t.Fatalf("different-copy plan = %+v", group)
@@ -213,10 +222,10 @@ func TestCollapseHistoricalSiblingSessions(t *testing.T) {
 		t.Fatalf("applied plan differs from dry run: %+v", written)
 	}
 	wantCounts := beforeCounts
-	wantCounts[0] -= 8
-	wantCounts[1] -= 7
-	wantCounts[2] -= 8
-	wantCounts[3] -= 8
+	wantCounts[0] -= 10
+	wantCounts[1] -= 10
+	wantCounts[2] -= 10
+	wantCounts[3] -= 10
 	if got := counts(); got != wantCounts {
 		t.Fatalf("applied counts = %v, want %v", got, wantCounts)
 	}
@@ -249,6 +258,19 @@ func TestCollapseHistoricalSiblingSessions(t *testing.T) {
 		t.Fatalf("kept agent text = %q, %v", agentText, err)
 	}
 	var copies int
+	for _, check := range []struct {
+		group      string
+		wantCopies int
+	}{{"d", 2}, {"l", 1}} {
+		first, second := id(check.group, "0"), id(check.group, "1")
+		if err := db.QueryRow(`SELECT (SELECT COUNT(*) FROM sessions WHERE session_id IN (?, ?)),
+			(SELECT COUNT(*) FROM exchanges WHERE session_id IN (?, ?))`, first, second, first, second).Scan(&copies, &turns); err != nil || copies != check.wantCopies || turns != 2 {
+			t.Fatalf("group %s has %d copies and %d exchanges, want %d copies and two exchanges: %v", check.group, copies, turns, check.wantCopies, err)
+		}
+	}
+	if err := db.QueryRow(`SELECT COUNT(*) FROM exchanges WHERE session_id = ? AND human_text = 'different human question'`, id("d", "1")).Scan(&turns); err != nil || turns != 1 {
+		t.Fatalf("exchanges still holding the missing human line = %d, want one: %v", turns, err)
+	}
 	if err := db.QueryRow(`SELECT COUNT(*) FROM sessions WHERE session_id IN (?, ?)`, id("i", "0"), id("i", "1")).Scan(&copies); err != nil || copies != 2 {
 		t.Fatalf("uncontained group has %d copies, want two: %v", copies, err)
 	}
@@ -264,11 +286,11 @@ func TestCollapseHistoricalSiblingSessions(t *testing.T) {
 	if query.code != 0 || !strings.Contains(query.stdout, fmt.Sprintf(`"n": %d`, wantCounts[1])) {
 		t.Fatalf("served exchange count = %+v", query)
 	}
-	if warnings := doctorWarnings(); len(warnings) != 1 || !strings.Contains(warnings[0], "3 extra rows in 3 groups") {
+	if warnings := doctorWarnings(); len(warnings) != 1 || !strings.Contains(warnings[0], "2 extra rows in 2 groups") {
 		t.Fatalf("doctor after collapse = %q", warnings)
 	}
 	repeated := readPlan(run(nil, "--apply"))
-	if !repeated.Applied || len(repeated.Groups) != 3 || counts() != wantCounts {
+	if !repeated.Applied || len(repeated.Groups) != 2 || counts() != wantCounts {
 		t.Fatalf("repeat apply = %+v, counts %v", repeated, counts())
 	}
 	plain = world.runAt(home, binary, "dedup", "sessions", "--apply")

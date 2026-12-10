@@ -70,11 +70,15 @@ func CollapseSessions(ctx context.Context, path string, apply bool) (SessionColl
 		  OVER (PARTITION BY stem, started_at, title) AS differs,
 		  session_id <> keep_id AND EXISTS (
 		    SELECT 1 FROM exchanges removed WHERE removed.session_id = copies.session_id
-		    AND NOT EXISTS (
-		      SELECT 1 FROM exchanges kept WHERE kept.session_id = copies.keep_id
-		        AND kept.exchange_number IS removed.exchange_number
-		        AND instr(COALESCE(CAST(kept.human_text AS BLOB), x''), COALESCE(CAST(removed.human_text AS BLOB), x'')) = 1
-		        AND instr(COALESCE(CAST(kept.agent_text AS BLOB), x''), COALESCE(CAST(removed.agent_text AS BLOB), x'')) = 1
+		    AND (
+		      (COALESCE(removed.human_text, '') <> '' AND NOT EXISTS (
+		        SELECT 1 FROM exchanges kept WHERE kept.session_id = copies.keep_id
+		          AND instr(CAST(kept.human_text AS BLOB), CAST(removed.human_text AS BLOB)) > 0
+		      )) OR
+		      (COALESCE(removed.agent_text, '') <> '' AND NOT EXISTS (
+		        SELECT 1 FROM exchanges kept WHERE kept.session_id = copies.keep_id
+		          AND instr(CAST(kept.agent_text AS BLOB), CAST(removed.agent_text AS BLOB)) > 0
+		      ))
 		    )
 		  ) AS uncontained
 		FROM copies`)
