@@ -132,6 +132,42 @@ func registerIngestDuplicateSteps(ctx *godog.ScenarioContext, w *ingestAcceptanc
 			WHERE session_id IN (substr(?2, 1, length(?2) - 1) || '0', ?3)`, "previous-"+hostname, w.sessionID, w.seeded[0])
 		return err
 	})
+	ctx.Given(`^a Hermes source session and its orphan sibling with placeholder answers are ready to ingest$`, func() error {
+		if err := w.seedHermesSession(""); err != nil {
+			return err
+		}
+		corpus, err := w.openDB()
+		if err != nil {
+			return err
+		}
+		defer corpus.Close()
+		if _, err := corpus.Exec(`ATTACH DATABASE ? AS hermes`, w.fixturePath); err != nil {
+			return err
+		}
+		_, err = corpus.Exec(`UPDATE hermes.messages SET role = 'user', content = 'second question' WHERE id = 2;
+			INSERT INTO sessions (session_id, source_agent, started_at, title, source_surface)
+			VALUES (?1, 'hermes', ?2, 'hermes', 'Hermes');
+			INSERT INTO exchanges (session_id, exchange_number, human_text, agent_text)
+			VALUES (?1, 1, 'question', '[tool use]'), (?1, 2, 'second question', '[thinking only]');
+			CREATE TABLE exchange_id_remaps (
+				old_id INTEGER PRIMARY KEY, canonical_id INTEGER NOT NULL REFERENCES exchanges(id));
+			INSERT INTO exchange_id_remaps
+			SELECT 1000 + exchange_number, id FROM exchanges WHERE session_id = ?1`,
+			w.sessionID[:len(w.sessionID)-1]+"0", parsers.ISOFromEpochSeconds(1785542400))
+		return err
+	})
+	ctx.Then(`^the Hermes session and exchange remaps point to the unanswered source turns$`, func() error {
+		got, err := w.queryStrings(`SELECT human_text FROM sessions JOIN exchanges USING (session_id)
+			JOIN session_id_remaps ON session_id_remaps.canonical_id = sessions.session_id
+			JOIN exchange_id_remaps ON exchange_id_remaps.canonical_id = exchanges.id
+			WHERE session_id = ?1 AND session_id_remaps.old_id = substr(?1, 1, length(?1) - 1) || '0'
+			  AND COALESCE(agent_text, '') = '' ORDER BY exchange_id_remaps.old_id`, w.sessionID)
+		want := []string{"question", "second question"}
+		if err != nil || !slices.Equal(got, want) {
+			return fmt.Errorf("remapped unanswered turns = %q, want %q: %v", got, want, err)
+		}
+		return nil
+	})
 	ctx.Then(`^the Hermes exchange and orphan remap point to the source session$`, func() error {
 		count, err := w.queryInt(`SELECT count(*) FROM sessions JOIN exchanges USING (session_id)
 			JOIN session_id_remaps ON session_id_remaps.canonical_id = sessions.session_id

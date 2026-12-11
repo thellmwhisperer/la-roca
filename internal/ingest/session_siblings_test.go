@@ -9,13 +9,18 @@ import (
 
 func TestOrphanSiblingFoldEveryAgent(t *testing.T) {
 	for _, tc := range []struct {
-		name, agent string
-		machine     any
+		name, agent  string
+		machine      any
+		orphanAnswer string
+		keepOrphan   bool
 	}{
 		{name: "opencode", agent: "opencode"},
 		{name: "claude-code", agent: "claude-code"},
 		{name: "pi", agent: "pi"},
 		{name: "older machine name", agent: "opencode", machine: "previous-host"},
+		{name: "hermes tool placeholder", agent: "hermes", orphanAnswer: "[tool use]"},
+		{name: "hermes thinking placeholder", agent: "hermes", orphanAnswer: "[thinking only]"},
+		{name: "hermes extra answer", agent: "hermes", orphanAnswer: "[tool use]\nA real answer", keepOrphan: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			w := &world{home: t.TempDir()}
@@ -39,18 +44,41 @@ func TestOrphanSiblingFoldEveryAgent(t *testing.T) {
 `)
 				id, start = "pi:pi-1", "2026-08-01T13:00:00Z"
 				human, answer = "question", "answer"
+			case "hermes":
+				const epoch = 1785542400
+				id, start, human = "hermes-fixture-session-20260801-009", parsers.ISOFromEpochSeconds(epoch), "question"
+				source := openSynthetic(t, roots.HermesDB)
+				t.Cleanup(func() { source.Close() })
+				exec(t, source, `CREATE TABLE sessions (id TEXT PRIMARY KEY, started_at REAL, ended_at REAL);
+					CREATE TABLE messages (session_id TEXT, role TEXT, content TEXT, timestamp REAL)`)
+				exec(t, source, `INSERT INTO sessions VALUES (?, ?, ?)`, id, epoch, epoch+60)
+				exec(t, source, `INSERT INTO messages VALUES (?, 'user', ?, ?)`, id, human, epoch)
 			}
 			if exchanges == nil {
 				exchanges = []parsers.Exchange{{HumanText: human, AgentText: answer}}
+			}
+			orphanAnswer := answer
+			if tc.orphanAnswer != "" {
+				orphanAnswer = tc.orphanAnswer
 			}
 			orphan := id[:len(id)-1] + "0"
 			db := rocaDatabase(t)
 			exec(t, db.SQL(), `INSERT INTO sessions (session_id, source_agent, started_at, machine) VALUES (?, ?, ?, ?)`, orphan, tc.agent, start, tc.machine)
 			exec(t, db.SQL(), `INSERT INTO exchanges (session_id, exchange_number, human_text, agent_text)
-				VALUES (?, 2, ?, ?)`, orphan, human, answer)
+				VALUES (?, 2, ?, ?)`, orphan, human, orphanAnswer)
 			for pass := 1; pass <= 2; pass++ {
 				if result := runIngestOn(t, db, roots); result.Errors != 0 {
 					t.Fatalf("ingest %d: %+v", pass, result.ErrorDetails)
+				}
+				if tc.keepOrphan {
+					if count := countRows(t, db.SQL(), "sessions"); count != 2 {
+						t.Fatalf("ingest %d: sessions = %d, want 2", pass, count)
+					}
+					var saved string
+					if err := db.SQL().QueryRow(`SELECT agent_text FROM exchanges WHERE session_id = ?`, orphan).Scan(&saved); err != nil || saved != orphanAnswer {
+						t.Fatalf("ingest %d: orphan answer = %q, want %q: %v", pass, saved, orphanAnswer, err)
+					}
+					continue
 				}
 				var kept string
 				if count := countRows(t, db.SQL(), "sessions"); count != 1 {
