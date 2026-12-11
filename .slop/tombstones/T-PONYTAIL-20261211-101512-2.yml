@@ -1,0 +1,18 @@
+schema: 1
+id: T-PONYTAIL-20261211-101512-2
+status: accepted
+category: alien_code
+title: "Quité el campo opcional source_surface de la sesión huérfana de prueba y dejé que SQLite aplique su valor por defecto."
+created_at: 2026-12-11
+incident:
+  pattern: "Quité el campo opcional source_surface de la sesión huérfana de prueba y dejé que SQLite aplique su valor por defecto."
+  what_went_wrong: "A coding agent wrote it and the ponytail pass cut it before delivery."
+  root_cause: "The coding agent wrote more than the issue needed."
+  rule_established: "Cut by the ponytail pass; it does not come back."
+  evidence:
+    - family: mock_heavy_test
+      example: "Quité el campo opcional source_surface de la sesión huérfana de prueba y dejé que SQLite aplique su valor por defecto."
+      artifact: "test/acceptance/ingest_duplicates_steps_test.go"
+match:
+  family: mock_heavy_test
+  artifact: "test/acceptance/ingest_duplicates_steps_test.go"

@@ -50,6 +50,14 @@ Feature: Doctor reports historical duplicate sessions
     And the Hermes exchange and orphan remap point to the source session
     And the Hermes sibling with text missing from the source stays in the corpus
 
+  Scenario: An orphan sibling whose only extra answer is a placeholder is folded into it on ingest
+    Given a Hermes source session and its orphan sibling with placeholder answers are ready to ingest
+    When I run ingest
+    Then ingest reports no errors
+    When I run doctor
+    Then doctor carries no duplicate-sessions warning
+    And the Hermes session and exchange remaps point to the unanswered source turns
+
   Scenario: A rewound Desktop conversation is one session with every turn
     Given the transcripts of a rewound Desktop conversation are ready to ingest
     When I run ingest

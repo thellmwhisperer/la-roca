@@ -1,0 +1,18 @@
+schema: 1
+id: T-PONYTAIL-20261211-101512-1
+status: accepted
+category: alien_code
+title: "Integré el ATTACH de Hermes en la misma llamada SQL que prepara el escenario. La llamada sigue devolviendo cualquier error de preparación."
+created_at: 2026-12-11
+incident:
+  pattern: "Integré el ATTACH de Hermes en la misma llamada SQL que prepara el escenario. La llamada sigue devolviendo cualquier error de preparación."
+  what_went_wrong: "A coding agent wrote it and the ponytail pass cut it before delivery."
+  root_cause: "The coding agent wrote more than the issue needed."
+  rule_established: "Cut by the ponytail pass; it does not come back."
+  evidence:
+    - family: mock_heavy_test
+      example: "Integré el ATTACH de Hermes en la misma llamada SQL que prepara el escenario. La llamada sigue devolviendo cualquier error de preparación.\nissue_sentence: E2E: a new scenario in `features/ingest/duplicates.feature`, \"An orphan sibling whose only extra answer is a placeholder is folded into it on ingest\", built like \"An orphan sibling saved under an older machine name is folded into it on ingest\": after `roca ingest`, `roca doctor` prints no duplicate-sessions warning."
+      artifact: "test/acceptance/ingest_duplicates_steps_test.go"
+match:
+  family: mock_heavy_test
+  artifact: "test/acceptance/ingest_duplicates_steps_test.go"
