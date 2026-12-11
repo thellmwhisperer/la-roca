@@ -57,6 +57,11 @@ func reconcileSessionSiblings(ctx context.Context, tx *sql.Tx, sessions []parser
 	return err
 }
 
+// Hermes labels are synthetic. The fold checks tool uses and thinking blocks separately.
+const siblingAgentText = `CASE WHEN siblings.source_agent = 'hermes'
+	AND old.agent_text IN ('[tool use]', '[thinking only]') THEN ''
+	ELSE COALESCE(old.agent_text, '') END`
+
 const siblingCandidates = `
 	WITH sources AS MATERIALIZED (
 	  SELECT key AS id, substr(key, 1, length(key) - 1) AS stem,
@@ -64,7 +69,7 @@ const siblingCandidates = `
 	    json_extract(value, '$.Title') AS title, json_extract(value, '$.Machine') AS machine
 	  FROM json_each(?)
 	), siblings AS (
-	  SELECT old.session_id AS orphan, sources.id AS source,
+	  SELECT old.session_id AS orphan, sources.id AS source, old.source_agent,
 	    count(*) OVER (PARTITION BY old.session_id) AS possible_sources
 	  FROM sources CROSS JOIN sessions old
 	  WHERE sources.stem <> '' AND sources.started_at <> ''
@@ -81,17 +86,17 @@ const siblingCandidates = `
 	        sources.machine || '/pi:' || COALESCE(json_extract(old.metadata, '$.native_session_id'), ''))
 	      ELSE 0 END)
 	)
-	SELECT siblings.orphan, siblings.source, old.human_text, old.agent_text
+	SELECT siblings.orphan, siblings.source, old.human_text, ` + siblingAgentText + ` AS agent_text
 	FROM siblings LEFT JOIN exchanges old ON old.session_id = siblings.orphan
 	WHERE siblings.possible_sources = 1
 	  AND NOT EXISTS (
-	    SELECT 1 FROM exchanges stale WHERE stale.session_id = siblings.orphan
+	    SELECT 1 FROM exchanges old WHERE old.session_id = siblings.orphan
 	    AND (NOT EXISTS (
 	      SELECT 1 FROM exchanges kept WHERE kept.session_id = siblings.source
-	      AND (COALESCE(stale.human_text, '') = '' OR instr(CAST(kept.human_text AS BLOB), CAST(stale.human_text AS BLOB)) > 0)
-	    ) OR (COALESCE(stale.agent_text, '') <> '' AND NOT EXISTS (
+	      AND (COALESCE(old.human_text, '') = '' OR instr(CAST(kept.human_text AS BLOB), CAST(old.human_text AS BLOB)) > 0)
+	    ) OR (` + siblingAgentText + ` <> '' AND NOT EXISTS (
 	      SELECT 1 FROM exchanges kept WHERE kept.session_id = siblings.source
-	      AND instr(CAST(kept.agent_text AS BLOB), CAST(stale.agent_text AS BLOB)) > 0
+	      AND instr(CAST(kept.agent_text AS BLOB), CAST(old.agent_text AS BLOB)) > 0
 	    )))
 	  )
 	  AND NOT EXISTS (
@@ -117,10 +122,11 @@ const foldSessionSiblings = `
 	UPDATE exchange_id_remaps SET canonical_id = (
 	  SELECT kept.id FROM exchanges old
 	  JOIN json_each(?1) plan ON plan.key = old.session_id
+	  JOIN sessions siblings ON siblings.session_id = old.session_id
 	  JOIN exchanges kept ON kept.session_id = plan.value
 	  WHERE old.id = exchange_id_remaps.canonical_id
-	    AND (COALESCE(old.agent_text, '') = '' OR instr(CAST(kept.agent_text AS BLOB), CAST(old.agent_text AS BLOB)) > 0)
-	    AND (COALESCE(old.agent_text, '') <> '' OR COALESCE(old.human_text, '') = ''
+	    AND (` + siblingAgentText + ` = '' OR instr(CAST(kept.agent_text AS BLOB), CAST(old.agent_text AS BLOB)) > 0)
+	    AND (` + siblingAgentText + ` <> '' OR COALESCE(old.human_text, '') = ''
 	      OR instr(CAST(kept.human_text AS BLOB), CAST(old.human_text AS BLOB)) > 0)
 	  ORDER BY (kept.human_text IS old.human_text AND kept.agent_text IS old.agent_text) DESC,
 	    (COALESCE(old.human_text, '') = '' OR instr(CAST(kept.human_text AS BLOB), CAST(old.human_text AS BLOB)) > 0) DESC,

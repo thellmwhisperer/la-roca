@@ -69,7 +69,9 @@ except for Hermes, title when both have one. Its machine may differ, since a
 renamed machine keeps older sessions under the old hostname. It must not be read
 live in the same pass, and must match exactly one source already stored. It must hold nothing the source lacks: each of its human and agent
 texts appears inside the source's conversation, and every tool use and thinking
-block equals one of the source's. The fold records the sibling in
+block equals one of the source's. A Hermes agent text that is only the
+reader's `[tool use]` or `[thinking only]` placeholder counts as empty, since
+those tool uses and thinking blocks are compared on their own. The fold records the sibling in
 `session_id_remaps`, moves its memory references and exchange and
 thinking-block remaps to the source, and deletes the sibling's rows, so
 `roca dedup sessions` cannot delete the source copy only for the next ingest to
