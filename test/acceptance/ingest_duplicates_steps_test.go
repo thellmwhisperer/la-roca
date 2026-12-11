@@ -141,19 +141,17 @@ func registerIngestDuplicateSteps(ctx *godog.ScenarioContext, w *ingestAcceptanc
 			return err
 		}
 		defer corpus.Close()
-		if _, err := corpus.Exec(`ATTACH DATABASE ? AS hermes`, w.fixturePath); err != nil {
-			return err
-		}
-		_, err = corpus.Exec(`UPDATE hermes.messages SET role = 'user', content = 'second question' WHERE id = 2;
-			INSERT INTO sessions (session_id, source_agent, started_at, title, source_surface)
-			VALUES (?1, 'hermes', ?2, 'hermes', 'Hermes');
+		_, err = corpus.Exec(`ATTACH DATABASE ?3 AS hermes;
+			UPDATE hermes.messages SET role = 'user', content = 'second question' WHERE id = 2;
+			INSERT INTO sessions (session_id, source_agent, started_at, title)
+			VALUES (?1, 'hermes', ?2, 'hermes');
 			INSERT INTO exchanges (session_id, exchange_number, human_text, agent_text)
 			VALUES (?1, 1, 'question', '[tool use]'), (?1, 2, 'second question', '[thinking only]');
 			CREATE TABLE exchange_id_remaps (
 				old_id INTEGER PRIMARY KEY, canonical_id INTEGER NOT NULL REFERENCES exchanges(id));
 			INSERT INTO exchange_id_remaps
 			SELECT 1000 + exchange_number, id FROM exchanges WHERE session_id = ?1`,
-			w.sessionID[:len(w.sessionID)-1]+"0", parsers.ISOFromEpochSeconds(1785542400))
+			w.sessionID[:len(w.sessionID)-1]+"0", parsers.ISOFromEpochSeconds(1785542400), w.fixturePath)
 		return err
 	})
 	ctx.Then(`^the Hermes session and exchange remaps point to the unanswered source turns$`, func() error {
