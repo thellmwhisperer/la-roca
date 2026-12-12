@@ -273,7 +273,10 @@ behind, whose SYSTEM zone cannot be proven to be La Roca's. Update and `roca
 skill install` name that file, say which of the two happened, and give the
 force command for it (`roca update --force-artifacts`, or `roca skill install
 <runtime> --force` for one skill), then leave it alone without prompting.
-Forcing a diverged artifact replaces SYSTEM and still preserves USER.
+Forcing a diverged artifact replaces SYSTEM and still preserves USER. A SYSTEM
+zone that already equals this release's text is current whatever checksum the
+registry recorded, as when several runtimes reach one shared skill file: it is
+not rewritten, and its entry is recorded at this release.
 
 A registered artifact the operator deleted — a skill or prompt file, or the
 Claude authorship hook entry removed from Claude's settings — is a withdrawal,

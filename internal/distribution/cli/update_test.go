@@ -188,6 +188,8 @@ func TestArtifactRefreshHonoursTheDefaultOffGateAndSystemDivergence(t *testing.T
 			wantSummary: "agent artifacts: automatic refresh is off (features.artifact_refresh); 1 outdated"},
 		{name: "flag on", config: "[features]\nartifact_refresh = true\n", current: "shipped-v1\n", wantChanged: true,
 			wantSummary: "agent artifacts: 1 refreshed; 0 outdated"},
+		{name: "stale registry", config: "[features]\nartifact_refresh = true\n", current: skill.Content(),
+			wantSummary: "agent artifacts: 0 refreshed; 0 outdated"},
 		{name: "edited system", config: "[features]\nartifact_refresh = true\n", current: "operator edit\n", diverged: true,
 			wantSummary: "agent artifacts: 0 refreshed; 1 outdated"},
 		{name: "forced edit", config: "[features]\nartifact_refresh = true\n", current: "operator edit\n", force: true, wantChanged: true,
@@ -197,7 +199,12 @@ func TestArtifactRefreshHonoursTheDefaultOffGateAndSystemDivergence(t *testing.T
 		t.Run(test.name, func(t *testing.T) {
 			home := skillTestHome(t)
 			path := filepath.Join(home, ".codex", "skills", "roca", "SKILL.md")
-			writeFile(t, path, artifact.Zoned(test.current, "operator bytes\n"))
+			previous := artifact.Zoned(test.current, "operator bytes\n")
+			if test.current == skill.Content() {
+				// The final newline is optional. A current file should keep its exact bytes.
+				previous = strings.TrimSuffix(previous, "\n")
+			}
+			writeFile(t, path, previous)
 			registryPath := filepath.Join(home, ".roca", "artifacts.json")
 			if err := artifact.SaveRegistry(registryPath, artifact.Registry{Entries: []artifact.Entry{{
 				Kind: "skill", Runtime: "codex", Path: path, InstalledVersion: "v1.0.0",
@@ -221,8 +228,12 @@ func TestArtifactRefreshHonoursTheDefaultOffGateAndSystemDivergence(t *testing.T
 			if err != nil {
 				t.Fatal(err)
 			}
-			if got := zones.System == skill.Content(); got != test.wantChanged {
-				t.Fatalf("system refreshed = %v, want %v; system=%q", got, test.wantChanged, zones.System)
+			wantCurrent := test.wantChanged || test.current == skill.Content()
+			if got := zones.System == skill.Content(); got != wantCurrent {
+				t.Fatalf("system current = %v, want %v; system=%q", got, wantCurrent, zones.System)
+			}
+			if !test.wantChanged && string(body) != previous {
+				t.Fatal("refresh rewrote the file")
 			}
 			if zones.User != "operator bytes\n" {
 				t.Fatalf("user zone changed: %q", zones.User)
@@ -230,8 +241,13 @@ func TestArtifactRefreshHonoursTheDefaultOffGateAndSystemDivergence(t *testing.T
 			if got := len(report.Diverged) == 1; got != test.diverged {
 				t.Fatalf("report = %+v", report)
 			}
-			if summary, _ := refreshOutput(report); !strings.Contains(summary, test.wantSummary) {
+			summary, warnings := refreshOutput(report)
+			if !strings.Contains(summary, test.wantSummary) {
 				t.Fatalf("update told the operator %q, want %q", summary, test.wantSummary)
+			}
+			if test.diverged && !strings.Contains(warnings, "has edits in its SYSTEM zone") ||
+				!test.diverged && warnings != "" {
+				t.Fatalf("unexpected update warnings: %q", warnings)
 			}
 			registry, err := artifact.LoadRegistry(registryPath)
 			if err != nil {
@@ -241,7 +257,10 @@ func TestArtifactRefreshHonoursTheDefaultOffGateAndSystemDivergence(t *testing.T
 			if entry.AvailableVersion != "v2.0.0" {
 				t.Fatalf("outdated version was not recorded: %+v", entry)
 			}
-			if !test.wantChanged && entry.InstalledVersion != "v1.0.0" {
+			if wantCurrent && (entry.InstalledVersion != "v2.0.0" || entry.SystemSHA256 != artifact.Checksum(skill.Content())) {
+				t.Fatalf("current artifact was not recorded: %+v", entry)
+			}
+			if !wantCurrent && entry.InstalledVersion != "v1.0.0" {
 				t.Fatalf("unrefreshed install version changed: %+v", entry)
 			}
 		})
