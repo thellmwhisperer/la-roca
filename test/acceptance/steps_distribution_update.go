@@ -40,6 +40,12 @@ func (w *distributionWorld) removeRegisteredPromptAndHook() error {
 		distributionPreparedConfig+"artifact_refresh = true\n"); err != nil {
 		return err
 	}
+	// A refresh while both are still there keeps them tracked and says nothing
+	// about them, so the removals below are what the updates react to.
+	refresh := w.run("_artifacts", "--executable", w.installed)
+	if refresh.code != 0 || strings.Contains(refresh.stdout, `"missing"`) {
+		return fmt.Errorf("refresh with every artifact present: %s%s", refresh.stdout, refresh.stderr)
+	}
 	if err := os.Remove(filepath.Join(w.home, ".roca", "prompt.md")); err != nil {
 		return err
 	}
