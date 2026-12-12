@@ -74,6 +74,15 @@ Feature: The full installation cycle
     And the output names the file it refuses to overwrite
     And that file keeps its original content
 
+  @fast
+  Scenario: The installer never overwrites a file that is not its own, even with --force
+    Given a clean HOME with no trace of Roca
+    And there is a regular file named "roca" in the binaries directory
+    When I run the installer for the current platform with --force
+    Then the command exits with a code other than 0
+    And the output names the file it refuses to overwrite
+    And that file keeps its original content
+
   @fast @acceptance @plugin-staging
   Scenario: Plugin staging leftovers are swept on installation
     Given abandoned bundled plugin staging folders

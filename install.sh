@@ -334,7 +334,7 @@ trap cleanup EXIT INT TERM
 # A file at the target that is not this product is named and nothing is done.
 # The check is "does it answer as roca", because a file that answers as roca is
 # a roca whatever its mtime says.
-if [ -e "$TARGET" ] && [ "$FORCE" -eq 0 ]; then
+if [ -e "$TARGET" ]; then
   version_of "$TARGET" | grep -qi "^roca " || \
     die "there is a file at $TARGET that is not a La Roca binary. It has not been touched: move it aside, or install elsewhere with --prefix"
 fi
