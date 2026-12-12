@@ -1,0 +1,18 @@
+schema: 1
+id: T-PONYTAIL-20261212-211444-1
+status: accepted
+category: alien_code
+title: "Sustituí la preparación propia del escenario por el paso existente que instala La Roca y guarda una memoria."
+created_at: 2026-12-12
+incident:
+  pattern: "Sustituí la preparación propia del escenario por el paso existente que instala La Roca y guarda una memoria."
+  what_went_wrong: "A coding agent wrote it and the ponytail pass cut it before delivery."
+  root_cause: "The coding agent wrote more than the issue needed."
+  rule_established: "Cut by the ponytail pass; it does not come back."
+  evidence:
+    - family: speculative_feature
+      example: "Sustituí la preparación propia del escenario por el paso existente que instala La Roca y guarda una memoria.\nissue_sentence: E2E: a new scenario in `features/distribution/install.feature`, \"Read-only init refuses to reinitialize and keeps the database\": after `roca --read-only init` answered `reinitialize`, the command exits with a code other than 0 and `roca exec` still counts the stored memory."
+      artifact: "features/distribution/install.feature"
+match:
+  family: speculative_feature
+  artifact: "features/distribution/install.feature"
