@@ -81,6 +81,9 @@ func (w *distributionWorld) checkArtifactRemovalReports() error {
 			return fmt.Errorf("second update still mentioned %s: %s%s", path, second.stdout, second.stderr)
 		}
 	}
+	if strings.Contains(second.stdout+second.stderr, "roca hooks install claude") {
+		return fmt.Errorf("second update offered to reinstall the removed hook: %s%s", second.stdout, second.stderr)
+	}
 	edited, err := distributionSkillPath("codex", w.home)
 	if err != nil {
 		return err

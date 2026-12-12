@@ -75,6 +75,7 @@ func (env *cliEnv) registerZonedArtifact(kind, runtime, path, desiredSystem stri
 	}
 	entry.AvailableVersion = env.build.Version
 	entry.Format = "zoned-v1"
+	entry.Withdrawn = false
 	if currentChecksum == desiredChecksum {
 		entry.InstalledVersion = env.build.Version
 		entry.SystemSHA256 = currentChecksum
@@ -243,7 +244,9 @@ func (env *cliEnv) refreshManagedArtifacts(executable string, force bool) (artif
 				continue
 			}
 			missing = out.Missing
-			env.finishFileRefresh(entry, out, desired, &report)
+			if !missing {
+				env.finishFileRefresh(entry, out, desired, &report)
+			}
 		case artifactKindHook:
 			if entry.Runtime != agentcfg.RuntimeClaude {
 				continue
@@ -255,9 +258,21 @@ func (env *cliEnv) refreshManagedArtifacts(executable string, force bool) (artif
 				continue
 			}
 			missing = out.Missing
-			env.finishHookRefresh(entry, out, &report)
+			if !missing {
+				env.finishHookRefresh(entry, out, &report)
+			}
 		}
-		if missing {
+		if !missing {
+			entry.Withdrawn = false
+			continue
+		}
+		if !entry.Withdrawn {
+			report.Diverged = append(report.Diverged, divergedArtifact{
+				Path: entry.Path, Missing: true, Hook: entry.Kind == artifactKindHook})
+		}
+		if entry.Kind == artifactKindHook || entry.Kind == artifactKindSkill {
+			entry.Withdrawn = true
+		} else {
 			kept = kept[:len(kept)-1]
 		}
 	}
@@ -311,15 +326,11 @@ func (report *artifactRefreshReport) failed(path string, err error, backup strin
 // noteRefresh records the part of an outcome a file and a hook report the same
 // way, and answers whether the entry may still be stamped: a diverged artifact
 // was left alone, so nothing about it is this release's.
-func (report *artifactRefreshReport) noteRefresh(entry *artifact.Entry,
-	diverged, missing, unregistered, changed bool, backup string) bool {
-	if diverged || missing {
-		report.Diverged = append(report.Diverged, divergedArtifact{
-			Path: entry.Path, Missing: missing, Hook: missing && entry.Kind == artifactKindHook, Unregistered: unregistered,
-		})
-		if !missing {
-			report.Outdated++
-		}
+func (report *artifactRefreshReport) noteRefresh(path string,
+	diverged, unregistered, changed bool, backup string) bool {
+	if diverged {
+		report.Diverged = append(report.Diverged, divergedArtifact{Path: path, Unregistered: unregistered})
+		report.Outdated++
 		return false
 	}
 	if changed {
@@ -333,7 +344,7 @@ func (report *artifactRefreshReport) noteRefresh(entry *artifact.Entry,
 
 func (env *cliEnv) finishFileRefresh(entry *artifact.Entry, out artifact.FileOutcome,
 	desired string, report *artifactRefreshReport) {
-	if !report.noteRefresh(entry, out.Diverged, out.Missing, out.Unregistered,
+	if !report.noteRefresh(entry.Path, out.Diverged, out.Unregistered,
 		out.Changed, out.Backup) {
 		return
 	}
@@ -349,7 +360,7 @@ func (env *cliEnv) finishFileRefresh(entry *artifact.Entry, out artifact.FileOut
 
 func (env *cliEnv) finishHookRefresh(entry *artifact.Entry, out hooks.RefreshOutcome,
 	report *artifactRefreshReport) {
-	if !report.noteRefresh(entry, out.Diverged, out.Missing, false,
+	if !report.noteRefresh(entry.Path, out.Diverged, false,
 		out.Changed, out.Backup) {
 		return
 	}

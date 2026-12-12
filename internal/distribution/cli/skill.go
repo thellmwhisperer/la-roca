@@ -499,7 +499,8 @@ func (env *cliEnv) hooksEnv() hooks.Env {
 			return route.Databases, nil
 		},
 		RegisteredHook: func(runtime, path string) (artifact.Entry, bool, error) {
-			return env.registeredArtifact(artifactKindHook, runtime, path)
+			entry, found, err := env.registeredArtifact(artifactKindHook, runtime, path)
+			return entry, found && !entry.Withdrawn, err
 		},
 		RegisterHook: env.registerHook,
 		UnregisterHook: func(runtime, path string) error {

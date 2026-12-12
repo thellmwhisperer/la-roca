@@ -346,6 +346,7 @@ func TestArtifactRefreshReportsDeletedAndUnreadableApartFromEdits(t *testing.T) 
 		prompt := filepath.Join(home, "deleted-worktree", "prompt.md")
 		settings := filepath.Join(home, ".claude", "settings.json")
 		edited := filepath.Join(home, ".codex", "skills", "roca", "SKILL.md")
+		deletedSkill := filepath.Join(home, ".claude", "skills", "roca", "SKILL.md")
 		const remainingSettings = `{"hooks":{"PreToolUse":[{"hooks":[{"type":"command","command":"other-tool"}]}]}}` + "\n"
 		const editedSystem = "operator edit\n"
 		writeFile(t, settings, remainingSettings)
@@ -359,9 +360,10 @@ func TestArtifactRefreshReportsDeletedAndUnreadableApartFromEdits(t *testing.T) 
 			artifact.Entry{Kind: artifactKindHook, Runtime: "claude", Path: settings,
 				SystemSHA256: artifact.Checksum(hookSystem)},
 			entryOf("codex", edited, shipped),
+			entryOf("claude", deletedSkill, shipped),
 		)
-		_, warnings := refreshOutput(report)
-		for _, path := range []string{prompt, settings} {
+		proposals, warnings := refreshOutput(report)
+		for _, path := range []string{prompt, settings, deletedSkill} {
 			if strings.Count(warnings, path) != 1 ||
 				!strings.Contains(warnings, path+" was removed after La Roca registered it and is no longer tracked") {
 				t.Errorf("first refresh did not say it forgot %s once: %q", path, warnings)
@@ -375,24 +377,36 @@ func TestArtifactRefreshReportsDeletedAndUnreadableApartFromEdits(t *testing.T) 
 		if err != nil {
 			t.Fatal(err)
 		}
-		if len(registry.Entries) != 1 || registry.Entries[0].Path != edited {
-			t.Errorf("registry should keep only the edited skill: %+v", registry.Entries)
+		if _, found := registry.Find(artifactKindPrompt, "", prompt); found {
+			t.Errorf("registry still tracks the deleted prompt: %+v", registry.Entries)
+		}
+		if entry, _ := registry.Find(artifactKindSkill, "codex", edited); entry.Withdrawn {
+			t.Errorf("the edited skill was marked withdrawn: %+v", entry)
 		}
 		env := &cliEnv{build: Build{Version: "v2.0.0"}}
 		second, err := env.refreshManagedArtifacts(executable, false)
 		if err != nil {
 			t.Fatal(err)
 		}
-		_, warnings = refreshOutput(second)
+		secondProposals, warnings := refreshOutput(second)
 		if strings.Contains(warnings, prompt) || strings.Contains(warnings, settings) ||
-			!strings.Contains(warnings, wantEditWarning) {
+			strings.Contains(warnings, deletedSkill) || !strings.Contains(warnings, wantEditWarning) {
 			t.Errorf("second refresh should warn only about the edited skill: %q", warnings)
+		}
+		for _, offer := range []string{"roca hooks install claude", "roca skill install claude"} {
+			if strings.Contains(proposals+secondProposals, offer) {
+				t.Errorf("a refresh offered to reinstall what the operator removed (%s): %q %q",
+					offer, proposals, secondProposals)
+			}
 		}
 		if _, err := os.Stat(prompt); !os.IsNotExist(err) {
 			t.Errorf("deleted prompt was restored: %v", err)
 		}
 		if got := string(mustRead(t, settings)); got != remainingSettings {
 			t.Errorf("Claude settings changed after the hook was removed: %s", got)
+		}
+		if _, err := os.Stat(deletedSkill); !os.IsNotExist(err) {
+			t.Errorf("deleted skill was restored: %v", err)
 		}
 	})
 }
