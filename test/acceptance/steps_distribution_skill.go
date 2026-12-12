@@ -12,6 +12,7 @@ import (
 
 	"github.com/cucumber/godog"
 	"github.com/thellmwhisperer/la-roca/internal/artifact"
+	"github.com/thellmwhisperer/la-roca/internal/distribution/release"
 )
 
 func registerDistributionSkillSteps(ctx *godog.ScenarioContext, w *distributionWorld) {
@@ -25,6 +26,9 @@ func registerDistributionSkillSteps(ctx *godog.ScenarioContext, w *distributionW
 	ctx.Given(`^the operator deleted a registered prompt and removed a registered Claude authorship hook$`, w.removeRegisteredPromptAndHook)
 	ctx.When(`^the operator runs two updates at the current release$`, w.updateTwiceAtCurrentRelease)
 	ctx.Then(`^the first update reports both removals once and the second reports neither$`, w.checkArtifactRemovalReports)
+	ctx.Given(`^two runtimes share one skill file that an earlier release refreshed for only one runtime$`, w.shareSkillFromEarlierRelease)
+	ctx.When(`^the operator updates La Roca with the shared skill$`, w.updateWithSharedSkill)
+	ctx.Then(`^the update reports no edits and records the shared skill as current for both runtimes$`, w.sharedSkillIsCurrent)
 	ctx.When(`^the operator requests a skill install without choosing an agent or all agents$`, w.installSkillWithoutChoice)
 	ctx.Then(`^the request fails and every agent home remains without the skill$`, w.noAgentReceivedSkill)
 	ctx.Given(`^every supported harness already has a session hook of its own$`,
@@ -159,6 +163,91 @@ func (w *distributionWorld) skillIsARegisteredArtifact() error {
 	}
 	if !strings.Contains(string(registry), path) || !strings.Contains(string(registry), `"skill"`) {
 		return fmt.Errorf("the registry does not record the installed skill: %s", registry)
+	}
+	return nil
+}
+
+func (w *distributionWorld) shareSkillFromEarlierRelease() error {
+	if err := w.ensurePrepared(); err != nil {
+		return err
+	}
+	olderBinary, err := releaseStampedBinary()
+	if err != nil {
+		return err
+	}
+	installed := filepath.Join(w.home, "bin", "roca")
+	if err := copyAcceptanceFile(olderBinary, installed, 0o755); err != nil {
+		return err
+	}
+	w.installed = installed
+	shared := filepath.Join(w.home, "shared-skill")
+	oldSystem := "Skill text from before either runtime was refreshed.\n"
+	if err := writeFixture(filepath.Join(shared, "SKILL.md"), artifact.Zoned(oldSystem, "")); err != nil {
+		return err
+	}
+	registryPath := filepath.Join(w.home, ".roca", "artifacts.json")
+	registry, err := artifact.LoadRegistry(registryPath)
+	if err != nil {
+		return err
+	}
+	for _, runtime := range []string{"claude", "codex"} {
+		path, _ := distributionSkillPath(runtime, w.home)
+		directory := filepath.Dir(path)
+		if err := os.MkdirAll(filepath.Dir(directory), 0o700); err != nil {
+			return err
+		}
+		if err := os.Symlink(shared, directory); err != nil {
+			return err
+		}
+		registry.Upsert(artifact.Entry{Kind: "skill", Runtime: runtime, Path: path,
+			InstalledVersion: "v0.9.0", SystemSHA256: artifact.Checksum(oldSystem), Format: "zoned-v1"})
+	}
+	if err := artifact.SaveRegistry(registryPath, registry); err != nil {
+		return err
+	}
+	refreshed := w.run("skill", "install", "codex")
+	if refreshed.code != 0 {
+		return fmt.Errorf("older release could not refresh the Codex skill: %s%s", refreshed.stdout, refreshed.stderr)
+	}
+	return writeFixture(filepath.Join(w.home, ".roca", "config.toml"), distributionPreparedConfig+"artifact_refresh = true\n")
+}
+
+func (w *distributionWorld) updateWithSharedSkill() error {
+	newBinary, err := newStampedBinary()
+	if err != nil {
+		return err
+	}
+	payload, err := os.ReadFile(newBinary)
+	if err != nil {
+		return err
+	}
+	mirror := (&world{home: w.home}).openTheChannel(theNewVersion, map[string][]byte{theNewVersion: payload})
+	defer mirror.server.Close()
+	w.last = w.runAtInput(w.home, w.installed, "", []string{release.EnvToken + "="},
+		"update", "--api", mirror.server.URL, "--repo", mirror.repo)
+	return nil
+}
+
+func (w *distributionWorld) sharedSkillIsCurrent() error {
+	output := w.last.stdout + w.last.stderr
+	if w.last.code != 0 || !strings.Contains(output, "roca "+theNewVersion+" installed at ") ||
+		strings.Contains(output, "has edits in its SYSTEM zone") {
+		return fmt.Errorf("update did not install the release without edit warnings: %s", output)
+	}
+	registry, err := artifact.LoadRegistry(filepath.Join(w.home, ".roca", "artifacts.json"))
+	if err != nil {
+		return err
+	}
+	for _, runtime := range []string{"claude", "codex"} {
+		path, _ := distributionSkillPath(runtime, w.home)
+		zones, err := artifact.ParseFile(path)
+		if err != nil {
+			return err
+		}
+		entry, found := registry.Find("skill", runtime, path)
+		if !found || entry.InstalledVersion != theNewVersion || entry.SystemSHA256 != artifact.Checksum(zones.System) {
+			return fmt.Errorf("shared skill is not current for %s: %+v", runtime, entry)
+		}
 	}
 	return nil
 }

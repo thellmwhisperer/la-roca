@@ -32,6 +32,11 @@ Feature: Distribution agent teaching
     When the operator runs two updates at the current release
     Then the first update reports both removals once and the second reports neither
 
+  Scenario: Two runtimes that share one skill file are both current after an update
+    Given two runtimes share one skill file that an earlier release refreshed for only one runtime
+    When the operator updates La Roca with the shared skill
+    Then the update reports no edits and records the shared skill as current for both runtimes
+
   Scenario: Nothing is ever installed into an agent without being asked
     When the operator requests a skill install without choosing an agent or all agents
     Then the request fails and every agent home remains without the skill
