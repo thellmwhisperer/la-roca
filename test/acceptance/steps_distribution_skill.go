@@ -175,9 +175,11 @@ func (w *distributionWorld) shareSkillFromEarlierRelease() error {
 	if err != nil {
 		return err
 	}
-	if err := copyAcceptanceFile(olderBinary, w.installed, 0o755); err != nil {
+	older := filepath.Join(w.home, "older", "roca")
+	if err := copyAcceptanceFile(olderBinary, older, 0o755); err != nil {
 		return err
 	}
+	w.installed = older
 	shared := filepath.Join(w.home, "shared-skill")
 	oldSystem := "Skill text from before either runtime was refreshed.\n"
 	if err := writeFixture(filepath.Join(shared, "SKILL.md"), artifact.Zoned(oldSystem, "")); err != nil {
