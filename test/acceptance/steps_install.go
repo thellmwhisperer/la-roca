@@ -105,6 +105,9 @@ func registerInstallSteps(ctx *godog.ScenarioContext, m *world) {
 		m.installedInTheConfigurationsOf)
 
 	ctx.When(`^I run the installer for the current platform$`, m.iRunTheInstaller)
+	ctx.When(`^I run the installer for the current platform with --force$`, func() error {
+		return m.installerRun("--force")
+	})
 	ctx.When(`^I download the installer from the repository and pipe it to a shell$`,
 		m.iPipeTheInstallerToAShell)
 	ctx.When(`^I launch the installer of a new version and kill it with SIGKILL halfway$`,
@@ -666,10 +669,10 @@ func (m *world) iPipeTheInstallerToAShell() error {
 
 // installerRun runs the real script with the real shell against the scenario's
 // own channel.
-func (m *world) installerRun() error {
+func (m *world) installerRun(flags ...string) error {
 	channel := m.theChannel()
-	return m.shell(fmt.Sprintf(`sh %q --repo %q --api %q`,
-		theInstallerPath(), channel.repo, channel.server.URL))
+	return m.shell(fmt.Sprintf(`sh %q --repo %q --api %q %s`,
+		theInstallerPath(), channel.repo, channel.server.URL, strings.Join(flags, " ")))
 }
 
 // iKillTheInstallerHalfway is requirement I2, measured the way it was measured
