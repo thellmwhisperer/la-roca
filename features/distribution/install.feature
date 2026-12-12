@@ -36,6 +36,19 @@ Feature: The full installation cycle
     And no resident process has been started
 
   @fast @acceptance
+  Scenario: Read-only init refuses to reinitialize and keeps the database
+    Given plugins are disabled
+    And La Roca is installed and initialized
+    When I run "roca store --layer discovery --content 'memory to keep during read-only init'"
+    Then the command exits with code 0
+    When I run "roca --read-only init" in a terminal and answer "reinitialize"
+    Then the command exits with a code other than 0
+    And the output contains "read-only mode"
+    When I exec the SQL "SELECT count(*) AS n FROM main.memories WHERE content = 'memory to keep during read-only init'" as json
+    Then the command exits with code 0
+    And the JSON output has "rows[0].n" equal to "1"
+
+  @fast @acceptance
   Scenario: A half installation converges on the next one
     Given La Roca is installed and initialized
     When I launch the installer of a new version and kill it with SIGKILL halfway

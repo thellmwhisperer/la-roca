@@ -3,6 +3,7 @@
 package acceptance
 
 import (
+	"context"
 	"crypto/sha256"
 	"database/sql"
 	"encoding/json"
@@ -88,6 +89,9 @@ type installWorld struct {
 func registerInstallSteps(ctx *godog.ScenarioContext, m *world) {
 	registerPluginStagingSteps(ctx, m)
 	ctx.Given(`^a clean HOME with no trace of Roca$`, m.aCleanHome)
+	ctx.Given(`^plugins are disabled$`, func() error {
+		return m.writeConfig("[features]\nplugins = false\n")
+	})
 	ctx.Given(`^La Roca is installed but not initialized$`, m.installedNotInitialized)
 	ctx.Given(`^La Roca is installed and initialized with data$`, m.installedWithData)
 	ctx.Given(`^a valid credential for the release repository$`, m.aValidReleaseCredential)
@@ -114,6 +118,7 @@ func registerInstallSteps(ctx *godog.ScenarioContext, m *world) {
 	ctx.When(`^I run the installer of that same version$`, m.iRunTheInstaller)
 	ctx.When(`^I run "roca uninstall" and answer "([^"]*)" to the question about keeping data$`,
 		m.iUninstallAnswering)
+	ctx.When(`^I run "roca --read-only init" in a terminal and answer "([^"]*)"$`, m.iReadOnlyInitAnswering)
 
 	ctx.Then(`^the binaries directory contains only "roca" and "roca-vector"$`,
 		m.onlyRocaExecutables)
@@ -710,6 +715,21 @@ func (m *world) iUninstallAnswering(answer string) error {
 	command := exec.Command(m.binaryPath(), "uninstall")
 	command.Stdin = strings.NewReader(answer + "\n")
 	return m.record("roca uninstall <"+answer, command)
+}
+
+func (m *world) iReadOnlyInitAnswering(ctx context.Context, answer string) error {
+	master, slave, err := openPTY()
+	if err != nil {
+		return err
+	}
+	defer master.Close()
+	defer slave.Close()
+	if _, err := master.WriteString(answer + "\n\x04"); err != nil {
+		return err
+	}
+	command := exec.CommandContext(ctx, m.binaryPath(), "--read-only", "init")
+	command.Stdin = slave
+	return m.record("roca --read-only init", command)
 }
 
 // shell runs one command line through /bin/sh with the scenario's environment.

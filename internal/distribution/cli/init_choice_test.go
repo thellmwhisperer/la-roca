@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bytes"
 	"os"
 	"path/filepath"
 	"strings"
@@ -83,6 +84,49 @@ func TestInitOffersToKeepOrReinitializeItsHomeDatabase(t *testing.T) {
 		"schema: 17 required structures verified",
 	)
 	assertSchemaLine(t, "keep", out, "schema: 17 required structures verified")
+}
+
+func TestReadOnlyInitRefusesBeforeTouchingTheDatabase(t *testing.T) {
+	home := hermeticHome(t)
+	writeConfig(t, home, "[features]\nplugins = false\n")
+	path := filepath.Join(home, ".roca", "roca.db")
+	const content = "memory to keep during read-only init"
+	initMustSucceed(t, "init", "--db-path", path)
+	initMustSucceed(t, "store", "--layer", "discovery", "--content", content)
+	before, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	previous := terminalInput
+	terminalInput = func(any) bool { return true }
+	t.Cleanup(func() { terminalInput = previous })
+	var out strings.Builder
+	env := hermeticCLIEnv(&cliEnv{build: Build{Version: "test", Commit: "test-sha"}, out: &out, errOut: &out})
+	code, err := executeWithEnv(env, []string{"--read-only", "init"}, strings.NewReader("reinitialize\n"))
+	if code == ExitOK || err == nil || !strings.Contains(err.Error(), "read-only mode") {
+		t.Errorf("read-only init = code %d, err %v; want a read-only mode refusal\n%s", code, err, &out)
+	}
+	after, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read the database after read-only init: %v", err)
+	}
+	if !bytes.Equal(after, before) {
+		t.Error("read-only init changed the database bytes")
+	}
+
+	db, err := store.OpenReadOnly(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	var count int
+	if err := db.SQL().QueryRowContext(t.Context(), `SELECT count(*) FROM memories WHERE content = ?`, content).Scan(&count); err != nil {
+		t.Fatal(err)
+	}
+	if count != 1 {
+		t.Errorf("stored memory count = %d, want 1", count)
+	}
 }
 
 func TestInitLeavesAnExistingConfigByteExact(t *testing.T) {
