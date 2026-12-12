@@ -1,0 +1,18 @@
+schema: 1
+id: T-PONYTAIL-20261212-163328-5
+status: accepted
+category: alien_code
+title: "Quité la segunda ruta de instalación del binario de prueba. Las dos actualizaciones usan la ruta que ya preparó el escenario."
+created_at: 2026-12-12
+incident:
+  pattern: "Quité la segunda ruta de instalación del binario de prueba. Las dos actualizaciones usan la ruta que ya preparó el escenario."
+  what_went_wrong: "A coding agent wrote it and the ponytail pass cut it before delivery."
+  root_cause: "The coding agent wrote more than the issue needed."
+  rule_established: "Cut by the ponytail pass; it does not come back."
+  evidence:
+    - family: environment_layout_coupling
+      example: "Quité la segunda ruta de instalación del binario de prueba. Las dos actualizaciones usan la ruta que ya preparó el escenario.\nissue_sentence: the first `roca update` mentions it once, the second does not mention it."
+      artifact: "test/acceptance/steps_distribution_update.go"
+match:
+  family: environment_layout_coupling
+  artifact: "test/acceptance/steps_distribution_update.go"

@@ -269,18 +269,23 @@ migration. A recognized file is replaced whole, so anything appended to it goes
 too, and the command names the recovery copy that holds it.
 
 An edit inside SYSTEM is divergence. So is a zoned file no registry entry stands
-behind, whose SYSTEM zone cannot be proven to be La Roca's, and so is a
-registered file the operator deleted between refreshes. Update and `roca skill
-install` name that file, say which of the three happened, and give the force
-command for it (`roca update --force-artifacts`, or `roca skill install
+behind, whose SYSTEM zone cannot be proven to be La Roca's. Update and `roca
+skill install` name that file, say which of the two happened, and give the
+force command for it (`roca update --force-artifacts`, or `roca skill install
 <runtime> --force` for one skill), then leave it alone without prompting.
 Forcing a diverged artifact replaces SYSTEM and still preserves USER.
 
-A deleted skill is the one case an explicit install answers by itself: `roca
-skill install <runtime>` writes it again without force, because the operator
-asked for that file by name and a file that is gone has no bytes of theirs to
-overwrite. An automatic refresh has no such instruction and leaves the deletion
-alone.
+A registered artifact the operator deleted — a skill or prompt file, or the
+Claude authorship hook entry removed from Claude's settings — is a withdrawal,
+not divergence. Update says once that it was removed and is no longer tracked,
+writes nothing back even with `--force-artifacts`, and stays silent about it on
+later runs. A deleted prompt's entry is dropped; a deleted skill or hook keeps a
+`withdrawn` entry so update does not propose reinstalling it.
+
+An explicit install is the one thing that brings a deleted artifact back:
+`roca skill install <runtime>` and `roca hooks install claude` write it again
+without force, because the operator asked for it by name and an artifact that
+is gone has no bytes of theirs to overwrite.
 
 An artifact whose zone markers are there but broken is the one state no zone can
 be read from, so nothing can be transplanted: it is reported apart from
