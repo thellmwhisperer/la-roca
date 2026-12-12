@@ -289,9 +289,16 @@ func (env *cliEnv) renderArtifactRefresh(report artifactRefreshReport) {
 		env.print("agent artifacts: automatic refresh is off (features.artifact_refresh); %d outdated", report.Outdated)
 	}
 	for _, artifact := range report.Diverged {
+		if artifact.Missing {
+			name := artifact.Path
+			if artifact.Hook {
+				name = "the Claude authorship hook in " + name
+			}
+			fmt.Fprintf(env.errOut, "warning: %s was removed after La Roca registered it and is no longer tracked\n", name)
+			continue
+		}
 		fmt.Fprintf(env.errOut, "warning: %s\n",
-			divergedArtifactWarning(artifact.Path, forceArtifactRefresh,
-				artifact.Missing, artifact.Unregistered))
+			divergedArtifactWarning(artifact.Path, forceArtifactRefresh, false, artifact.Unregistered))
 	}
 	for _, failure := range report.Failed {
 		remedy := ""

@@ -339,6 +339,62 @@ func TestArtifactRefreshReportsDeletedAndUnreadableApartFromEdits(t *testing.T) 
 	if !strings.Contains(warnings, unreadable) || !strings.Contains(warnings, forceArtifactRefresh) {
 		t.Fatalf("the unreadable artifact was not named with its remedy: %q", warnings)
 	}
+
+	t.Run("forgotten prompt and Claude hook", func(t *testing.T) {
+		home := skillTestHome(t)
+		executable := filepath.Join(home, "bin", "roca")
+		prompt := filepath.Join(home, "deleted-worktree", "prompt.md")
+		settings := filepath.Join(home, ".claude", "settings.json")
+		edited := filepath.Join(home, ".codex", "skills", "roca", "SKILL.md")
+		const remainingSettings = `{"hooks":{"PreToolUse":[{"hooks":[{"type":"command","command":"other-tool"}]}]}}` + "\n"
+		const editedSystem = "operator edit\n"
+		writeFile(t, settings, remainingSettings)
+		writeFile(t, edited, artifact.Zoned(editedSystem, ""))
+		hookSystem, err := canonicalClaudeHookSystem(executable)
+		if err != nil {
+			t.Fatal(err)
+		}
+		report := enabledRefresh(t, home,
+			artifact.Entry{Kind: artifactKindPrompt, Path: prompt, SystemSHA256: shipped},
+			artifact.Entry{Kind: artifactKindHook, Runtime: "claude", Path: settings,
+				SystemSHA256: artifact.Checksum(hookSystem)},
+			entryOf("codex", edited, shipped),
+		)
+		_, warnings := refreshOutput(report)
+		for _, path := range []string{prompt, settings} {
+			if strings.Count(warnings, path) != 1 ||
+				!strings.Contains(warnings, path+" was removed after La Roca registered it and is no longer tracked") {
+				t.Errorf("first refresh did not say it forgot %s once: %q", path, warnings)
+			}
+		}
+		wantEditWarning := divergedArtifactWarning(edited, forceArtifactRefresh, false, false)
+		if !strings.Contains(warnings, wantEditWarning) || strings.Count(warnings, forceArtifactRefresh) != 1 {
+			t.Errorf("only the edited SYSTEM zone should suggest force: %q", warnings)
+		}
+		registry, err := artifact.LoadRegistry(filepath.Join(home, ".roca", "artifacts.json"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(registry.Entries) != 1 || registry.Entries[0].Path != edited {
+			t.Errorf("registry should keep only the edited skill: %+v", registry.Entries)
+		}
+		env := &cliEnv{build: Build{Version: "v2.0.0"}}
+		second, err := env.refreshManagedArtifacts(executable, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, warnings = refreshOutput(second)
+		if strings.Contains(warnings, prompt) || strings.Contains(warnings, settings) ||
+			!strings.Contains(warnings, wantEditWarning) {
+			t.Errorf("second refresh should warn only about the edited skill: %q", warnings)
+		}
+		if _, err := os.Stat(prompt); !os.IsNotExist(err) {
+			t.Errorf("deleted prompt was restored: %v", err)
+		}
+		if got := string(mustRead(t, settings)); got != remainingSettings {
+			t.Errorf("Claude settings changed after the hook was removed: %s", got)
+		}
+	})
 }
 
 // enabledRefresh registers the given artifacts in a home, turns automatic

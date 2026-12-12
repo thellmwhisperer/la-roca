@@ -22,6 +22,9 @@ func registerDistributionSkillSteps(ctx *godog.ScenarioContext, w *distributionW
 	ctx.When(`^the operator writes their own lines into the skill's operator zone$`, w.editSkillOperatorZone)
 	ctx.Then(`^the operator's lines survive, the product zone is canonical, and the registry records the skill$`,
 		w.skillIsARegisteredArtifact)
+	ctx.Given(`^the operator deleted a registered prompt and removed a registered Claude authorship hook$`, w.removeRegisteredPromptAndHook)
+	ctx.When(`^the operator runs two updates at the current release$`, w.updateTwiceAtCurrentRelease)
+	ctx.Then(`^the first update reports both removals once and the second reports neither$`, w.checkArtifactRemovalReports)
 	ctx.When(`^the operator requests a skill install without choosing an agent or all agents$`, w.installSkillWithoutChoice)
 	ctx.Then(`^the request fails and every agent home remains without the skill$`, w.noAgentReceivedSkill)
 	ctx.Given(`^every supported harness already has a session hook of its own$`,

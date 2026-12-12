@@ -110,6 +110,8 @@ type FileRequest struct {
 	// that consent; an automatic refresh does not, and a deletion it finds is a
 	// withdrawal it leaves alone.
 	RestoreMissing bool
+	// SkipMissing leaves a missing file unwritten even when Force is set.
+	SkipMissing bool
 }
 
 type FileOutcome struct {
@@ -165,6 +167,9 @@ func RefreshFile(request FileRequest) (FileOutcome, error) {
 	} else {
 		out.Missing = true
 		out.Outdated = true
+		if request.SkipMissing {
+			return out, nil
+		}
 		out.Diverged = request.PreviousSystemSHA256 != "" && !request.RestoreMissing
 		if out.Diverged && !request.Force {
 			return out, nil

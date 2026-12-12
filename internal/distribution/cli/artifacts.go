@@ -156,13 +156,11 @@ func claudeHookSystem(path string) (string, bool, error) {
 	return "", false, nil
 }
 
-// divergedArtifact carries why an artifact was left alone, not only which one.
-// An edited SYSTEM zone, a deleted file and a file no registry entry stands
-// behind all need the same consent to replace, and they are not the same
-// sentence to an operator.
+// divergedArtifact records edits, unregistered files and removed artifacts.
 type divergedArtifact struct {
 	Path         string `json:"path"`
 	Missing      bool   `json:"missing,omitempty"`
+	Hook         bool   `json:"hook,omitempty"`
 	Unregistered bool   `json:"unregistered,omitempty"`
 }
 
@@ -223,9 +221,12 @@ func (env *cliEnv) refreshManagedArtifacts(executable string, force bool) (artif
 		}
 		return catalog
 	}
-	for index := range registry.Entries {
-		entry := &registry.Entries[index]
-		entry.AvailableVersion = env.build.Version
+	kept := registry.Entries[:0]
+	for _, registered := range registry.Entries {
+		registered.AvailableVersion = env.build.Version
+		kept = append(kept, registered)
+		entry := &kept[len(kept)-1]
+		var missing bool
 		switch entry.Kind {
 		case artifactKindSkill, artifactKindSkillCatalog, artifactKindPrompt:
 			desired, signature := desiredFileContent(entry.Kind, entry.Path, desiredCatalog)
@@ -235,25 +236,32 @@ func (env *cliEnv) refreshManagedArtifacts(executable string, force bool) (artif
 			out, err := artifact.RefreshFile(artifact.FileRequest{
 				Path: entry.Path, System: desired, LegacySignature: signature,
 				PreviousSystemSHA256: entry.SystemSHA256, Enabled: report.Enabled, Force: force,
+				SkipMissing: true,
 			})
 			if err != nil {
 				report.failed(entry.Path, err, out.Backup)
 				continue
 			}
+			missing = out.Missing
 			env.finishFileRefresh(entry, out, desired, &report)
 		case artifactKindHook:
 			if entry.Runtime != agentcfg.RuntimeClaude {
 				continue
 			}
-			out, err := refreshClaudeHook(entry.Path, executable, entry.SystemSHA256,
-				report.Enabled, force)
+			out, err := refreshClaudeHookWithMissingPolicy(entry.Path, executable, entry.SystemSHA256,
+				report.Enabled, force, true)
 			if err != nil {
 				report.failed(entry.Path, err, out.Backup)
 				continue
 			}
+			missing = out.Missing
 			env.finishHookRefresh(entry, out, &report)
 		}
+		if missing {
+			kept = kept[:len(kept)-1]
+		}
 	}
+	registry.Entries = kept
 	sort.Slice(report.Diverged, func(i, j int) bool {
 		return report.Diverged[i].Path < report.Diverged[j].Path
 	})
@@ -300,19 +308,20 @@ func (report *artifactRefreshReport) failed(path string, err error, backup strin
 	report.Outdated++
 }
 
-func (report *artifactRefreshReport) diverged(path string, missing, unregistered bool) {
-	report.Diverged = append(report.Diverged,
-		divergedArtifact{Path: path, Missing: missing, Unregistered: unregistered})
-	report.Outdated++
-}
-
 // noteRefresh records the part of an outcome a file and a hook report the same
 // way, and answers whether the entry may still be stamped: a diverged artifact
 // was left alone, so nothing about it is this release's.
-func (report *artifactRefreshReport) noteRefresh(path string,
+func (report *artifactRefreshReport) noteRefresh(entry *artifact.Entry,
 	diverged, missing, unregistered, changed bool, backup string) bool {
+	if missing {
+		report.Diverged = append(report.Diverged, divergedArtifact{
+			Path: entry.Path, Missing: true, Hook: entry.Kind == artifactKindHook,
+		})
+		return false
+	}
 	if diverged {
-		report.diverged(path, missing, unregistered)
+		report.Diverged = append(report.Diverged, divergedArtifact{Path: entry.Path, Unregistered: unregistered})
+		report.Outdated++
 		return false
 	}
 	if changed {
@@ -326,7 +335,7 @@ func (report *artifactRefreshReport) noteRefresh(path string,
 
 func (env *cliEnv) finishFileRefresh(entry *artifact.Entry, out artifact.FileOutcome,
 	desired string, report *artifactRefreshReport) {
-	if !report.noteRefresh(entry.Path, out.Diverged, out.Missing, out.Unregistered,
+	if !report.noteRefresh(entry, out.Diverged, out.Missing, out.Unregistered,
 		out.Changed, out.Backup) {
 		return
 	}
@@ -342,7 +351,7 @@ func (env *cliEnv) finishFileRefresh(entry *artifact.Entry, out artifact.FileOut
 
 func (env *cliEnv) finishHookRefresh(entry *artifact.Entry, out hooks.RefreshOutcome,
 	report *artifactRefreshReport) {
-	if !report.noteRefresh(entry.Path, out.Diverged, out.Missing, false,
+	if !report.noteRefresh(entry, out.Diverged, out.Missing, false,
 		out.Changed, out.Backup) {
 		return
 	}
@@ -440,6 +449,11 @@ func canonicalClaudeHookSystem(executable string) (string, error) {
 
 func refreshClaudeHook(path, executable, previousChecksum string,
 	enabled, force bool) (hooks.RefreshOutcome, error) {
+	return refreshClaudeHookWithMissingPolicy(path, executable, previousChecksum, enabled, force, false)
+}
+
+func refreshClaudeHookWithMissingPolicy(path, executable, previousChecksum string,
+	enabled, force, skipMissing bool) (hooks.RefreshOutcome, error) {
 	desired, err := canonicalClaudeHookSystem(executable)
 	if err != nil {
 		return hooks.RefreshOutcome{}, err
@@ -448,6 +462,10 @@ func refreshClaudeHook(path, executable, previousChecksum string,
 	current, found, err := claudeHookSystem(path)
 	if err != nil {
 		return out, err
+	}
+	out.Missing = !found
+	if out.Missing && skipMissing {
+		return out, nil
 	}
 	currentChecksum := ""
 	currentCommand := ""
@@ -460,7 +478,6 @@ func refreshClaudeHook(path, executable, previousChecksum string,
 		currentCommand = hooks.CommandOf(hook)
 	}
 	out.Diverged = currentChecksum != previousChecksum
-	out.Missing = !found
 	if out.Diverged && !force {
 		return out, nil
 	}
