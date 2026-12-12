@@ -141,12 +141,11 @@ func RefreshFile(request FileRequest) (FileOutcome, error) {
 	if !missing {
 		zones, parseErr := Parse(current)
 		if parseErr == nil {
-			currentChecksum := Checksum(zones.System)
-			if currentChecksum == out.SystemSHA256 {
+			if zones.System == request.System {
 				return out, nil
 			}
 			out.Outdated = true
-			out.Diverged = currentChecksum != request.PreviousSystemSHA256
+			out.Diverged = Checksum(zones.System) != request.PreviousSystemSHA256
 			out.Unregistered = out.Diverged && request.PreviousSystemSHA256 == ""
 			if out.Diverged && !request.Force {
 				return out, nil

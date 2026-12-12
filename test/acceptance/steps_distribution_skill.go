@@ -175,11 +175,9 @@ func (w *distributionWorld) shareSkillFromEarlierRelease() error {
 	if err != nil {
 		return err
 	}
-	installed := filepath.Join(w.home, "bin", "roca")
-	if err := copyAcceptanceFile(olderBinary, installed, 0o755); err != nil {
+	if err := copyAcceptanceFile(olderBinary, w.installed, 0o755); err != nil {
 		return err
 	}
-	w.installed = installed
 	shared := filepath.Join(w.home, "shared-skill")
 	oldSystem := "Skill text from before either runtime was refreshed.\n"
 	if err := writeFixture(filepath.Join(shared, "SKILL.md"), artifact.Zoned(oldSystem, "")); err != nil {
@@ -217,11 +215,7 @@ func (w *distributionWorld) updateWithSharedSkill() error {
 	if err != nil {
 		return err
 	}
-	payload, err := os.ReadFile(newBinary)
-	if err != nil {
-		return err
-	}
-	mirror := (&world{home: w.home}).openTheChannel(theNewVersion, map[string][]byte{theNewVersion: payload})
+	mirror := (&world{home: w.home}).openTheChannel(theNewVersion, map[string][]byte{theNewVersion: mustRead(newBinary)})
 	defer mirror.server.Close()
 	w.last = w.runAtInput(w.home, w.installed, "", []string{release.EnvToken + "="},
 		"update", "--api", mirror.server.URL, "--repo", mirror.repo)
