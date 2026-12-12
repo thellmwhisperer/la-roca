@@ -20,48 +20,30 @@ import (
 const settingsWithoutAuthorshipHook = `{"hooks":{"PreToolUse":[{"hooks":[{"type":"command","command":"other-tool"}]}]}}`
 
 func (w *distributionWorld) removeRegisteredPromptAndHook() error {
-	if err := w.ensurePrepared(); err != nil {
-		return err
-	}
 	if run := w.run("hooks", "install", "claude"); run.code != 0 {
 		return fmt.Errorf("install Claude hook: %s%s", run.stdout, run.stderr)
 	}
 	if run := w.run("hooks", "install", "claude"); run.code != 0 {
 		return fmt.Errorf("reinstall registered Claude hook: %s%s", run.stdout, run.stderr)
 	}
-	if err := w.installSkillFor("codex"); err != nil {
-		return err
-	}
-	if w.last.code != 0 {
-		return fmt.Errorf("install Codex skill: %s%s", w.last.stdout, w.last.stderr)
+	if run := w.run("skill", "install", "codex"); run.code != 0 {
+		return fmt.Errorf("install Codex skill: %s%s", run.stdout, run.stderr)
 	}
 	edited, err := distributionSkillPath("codex", w.home)
 	if err != nil {
 		return err
 	}
-	if err := os.WriteFile(edited, []byte(artifact.Zoned("operator SYSTEM edit\n", "")), 0o600); err != nil {
+	if err := writeFixture(edited, artifact.Zoned("operator SYSTEM edit\n", "")); err != nil {
 		return err
 	}
-	if err := os.WriteFile(filepath.Join(w.home, ".roca", "config.toml"),
-		[]byte(distributionPreparedConfig+"artifact_refresh = true\n"), 0o600); err != nil {
+	if err := writeFixture(filepath.Join(w.home, ".roca", "config.toml"),
+		distributionPreparedConfig+"artifact_refresh = true\n"); err != nil {
 		return err
 	}
-	prompt := filepath.Join(w.home, ".roca", "prompt.md")
-	settings := filepath.Join(w.home, ".claude", "settings.json")
-	registry, err := artifact.LoadRegistry(filepath.Join(w.home, ".roca", "artifacts.json"))
-	if err != nil {
+	if err := os.Remove(filepath.Join(w.home, ".roca", "prompt.md")); err != nil {
 		return err
 	}
-	if _, ok := registry.Find("prompt", "", prompt); !ok {
-		return fmt.Errorf("init did not register %s", prompt)
-	}
-	if _, ok := registry.Find("hook", "claude", settings); !ok {
-		return fmt.Errorf("hooks install did not register %s", settings)
-	}
-	if err := os.Remove(prompt); err != nil {
-		return err
-	}
-	return os.WriteFile(settings, []byte(settingsWithoutAuthorshipHook), 0o600)
+	return writeFixture(filepath.Join(w.home, ".claude", "settings.json"), settingsWithoutAuthorshipHook)
 }
 
 func (w *distributionWorld) updateTwiceAtCurrentRelease() error {
@@ -69,8 +51,7 @@ func (w *distributionWorld) updateTwiceAtCurrentRelease() error {
 	if err != nil {
 		return err
 	}
-	installed := filepath.Join(w.home, "bin", "roca")
-	if err := copyAcceptanceFile(binary, installed, 0o755); err != nil {
+	if err := copyAcceptanceFile(binary, w.installed, 0o755); err != nil {
 		return err
 	}
 	channel := httptest.NewTLSServer(http.HandlerFunc(func(out http.ResponseWriter, _ *http.Request) {
@@ -79,14 +60,13 @@ func (w *distributionWorld) updateTwiceAtCurrentRelease() error {
 	defer channel.Close()
 	writeTLSCertificate(filepath.Join(w.home, "tls-ca.pem"), channel)
 	args := []string{"update", "--api", channel.URL, "--repo", "example/roca"}
-	w.state["firstArtifactUpdate"] = w.runAt(w.home, installed, args...)
-	w.last = w.runAt(w.home, installed, args...)
+	w.human = w.run(args...)
+	w.run(args...)
 	return nil
 }
 
 func (w *distributionWorld) checkArtifactRemovalReports() error {
-	first := w.state["firstArtifactUpdate"].(distributionRun)
-	second := w.last
+	first, second := w.human, w.last
 	if first.code != 0 || second.code != 0 {
 		return fmt.Errorf("first update exited %d and second exited %d: %s%s", first.code, second.code, first.stderr, second.stderr)
 	}

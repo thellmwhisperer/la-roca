@@ -313,15 +313,13 @@ func (report *artifactRefreshReport) failed(path string, err error, backup strin
 // was left alone, so nothing about it is this release's.
 func (report *artifactRefreshReport) noteRefresh(entry *artifact.Entry,
 	diverged, missing, unregistered, changed bool, backup string) bool {
-	if missing {
+	if diverged || missing {
 		report.Diverged = append(report.Diverged, divergedArtifact{
-			Path: entry.Path, Missing: true, Hook: entry.Kind == artifactKindHook,
+			Path: entry.Path, Missing: missing, Hook: missing && entry.Kind == artifactKindHook, Unregistered: unregistered,
 		})
-		return false
-	}
-	if diverged {
-		report.Diverged = append(report.Diverged, divergedArtifact{Path: entry.Path, Unregistered: unregistered})
-		report.Outdated++
+		if !missing {
+			report.Outdated++
+		}
 		return false
 	}
 	if changed {
