@@ -73,6 +73,10 @@ func initCommand(env *cliEnv) *cobra.Command {
 			"Init does not return until word search works. A terminal run then asks once whether to read the\n" +
 			"history for meaning as well; that yes downloads what it needs and indexes in the background.",
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			if env.forceReadOnly || config.ReadOnly(os.Getenv(config.EnvReadOnly)) {
+				env.forceReadOnly = true
+				return fmt.Errorf("init refuses to write in read-only mode")
+			}
 			commandStarted := time.Now()
 			env.wantIngestProgress = true
 			paths, err := env.resolvePaths()
