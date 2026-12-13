@@ -212,12 +212,17 @@ fn backup(db: &Connection, p: &Paths) -> Res<PathBuf> {
         p.db.file_stem().unwrap_or_default().to_string_lossy(),
         chrono::Utc::now().format("%Y%m%dT%H%M%SZ")
     ));
+    copy_database(db, &dest)?;
+    Ok(dest)
+}
+
+fn copy_database(db: &Connection, dest: &Path) -> Res<()> {
     if dest.exists() {
         return Err(format!("a backup already exists at {dest:?}"));
     }
     db.execute("VACUUM INTO ?", [dest.to_string_lossy()])
         .map_err(err)?;
-    let saved = connect(&dest, false)?;
+    let saved = connect(dest, false)?;
     if names(&saved).map_err(err)?.contains("sessions_fts") {
         saved
             .execute_batch("INSERT INTO sessions_fts(sessions_fts) VALUES ('rebuild')")
@@ -240,11 +245,18 @@ fn backup(db: &Connection, p: &Paths) -> Res<PathBuf> {
             return Err(format!("verify the backup {dest:?}: changed {t} row count"));
         }
     }
-    Ok(dest)
+    Ok(())
 }
 
 pub(super) fn adopt(db: &Connection, p: &Paths) -> Res<Value> {
-    let mut status = inspect(db).map_err(err)?;
+    adopt_inspected(db, p, inspect(db).map_err(err)?)
+}
+
+fn adopt_inspected(db: &Connection, p: &Paths, mut status: Value) -> Res<Value> {
+    // Another connection can drop a required index after the initial inspection.
+    if status["verdict"] == "current" {
+        status = inspect(db).map_err(err)?;
+    }
     if status["verdict"] == "current" {
         return Ok(status);
     }
@@ -317,26 +329,92 @@ pub(super) fn lexical(db: &Connection, core: bool) -> Res<bool> {
     if core {
         db.execute_batch(SEARCH).map_err(err)?;
     }
-    let ready=db.query_row("SELECT COUNT(*)=2 FROM search_state WHERE (key='lexical_index' AND value='built') OR (key='lexical_tokenizer' AND value='unicode61-remove-diacritics-2')",[],|r|r.get::<_,bool>(0)).map_err(err)?;
-    if ready {
-        return Ok(false);
-    }
-    let tx = db.unchecked_transaction().map_err(err)?;
-    for name in [
+    const TABLES: [&str; 4] = [
         "memories_fts",
         "exchanges_fts",
         "thinking_fts",
         "sessions_fts",
-    ] {
-        tx.execute_batch(&format!("INSERT INTO {name}({name}) VALUES ('rebuild')"))
-            .map_err(err)?;
-        tx.execute(
-            "INSERT OR REPLACE INTO search_state(key,value) VALUES(?,'built')",
-            [format!("lexical_index:{name}")],
-        )
-        .map_err(err)?;
+    ];
+    const TOKENIZER: &str = "unicode61-remove-diacritics-2";
+    let state = |key: &str| -> Res<Option<String>> {
+        db.query_row("SELECT value FROM search_state WHERE key=?", [key], |r| {
+            r.get(0)
+        })
+        .optional()
+        .map_err(err)
+    };
+    let generation = state("lexical_tokenizer")?;
+    let complete = state("lexical_index")?.as_deref() == Some("built");
+    let mut replace = false;
+    if generation.as_deref() != Some(TOKENIZER) {
+        for name in TABLES {
+            let ddl: String = db
+                .query_row(
+                    "SELECT sql FROM sqlite_master WHERE type='table' AND name=?",
+                    [name],
+                    |r| r.get(0),
+                )
+                .map_err(err)?;
+            let ddl = ddl
+                .to_lowercase()
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ");
+            if !ddl.contains("using fts5") {
+                return Err(format!(
+                    "inspect the tokenizer of {name}: it is not an FTS5 table"
+                ));
+            }
+            replace |= !ddl.contains("unicode61 remove_diacritics 2");
+        }
     }
-    tx.execute_batch("INSERT OR REPLACE INTO search_state(key,value) VALUES ('lexical_index','built'),('lexical_tokenizer','unicode61-remove-diacritics-2')").map_err(err)?;
-    tx.commit().map_err(err)?;
-    Ok(true)
+    // A tokenizer replacement is all-or-nothing. A failed replacement must
+    // leave the previous index answering until a successful retry.
+    let replacement = if replace {
+        let tx = db.unchecked_transaction().map_err(err)?;
+        for name in TABLES {
+            tx.execute_batch(&format!("DROP TABLE {name}"))
+                .map_err(err)?;
+        }
+        tx.execute_batch(SEARCH).map_err(err)?;
+        Some(tx)
+    } else {
+        None
+    };
+    if !complete || replace {
+        for name in TABLES {
+            let key = format!("lexical_index:{name}");
+            if !replace && state(&key)?.as_deref() == Some("built") {
+                continue;
+            }
+            // On initial population persist each completed table, so the
+            // next invocation can resume after a failed or interrupted build.
+            let step = if replace {
+                None
+            } else {
+                Some(db.unchecked_transaction().map_err(err)?)
+            };
+            db.execute_batch(&format!("INSERT INTO {name}({name}) VALUES ('rebuild')"))
+                .map_err(err)?;
+            db.execute(
+                "INSERT OR REPLACE INTO search_state(key,value) VALUES(?,'built')",
+                [key],
+            )
+            .map_err(err)?;
+            if let Some(tx) = step {
+                tx.commit().map_err(err)?
+            }
+        }
+    }
+    if !complete || replace || generation.as_deref() != Some(TOKENIZER) {
+        db.execute("INSERT OR REPLACE INTO search_state(key,value) VALUES ('lexical_index','built'),('lexical_tokenizer',?)",[TOKENIZER]).map_err(err)?;
+    }
+    if let Some(tx) = replacement {
+        tx.commit().map_err(err)?
+    }
+    Ok(!complete || replace)
 }
+
+#[cfg(test)]
+#[path = "../../tests/service/adopt.rs"]
+mod adopt_tests;
