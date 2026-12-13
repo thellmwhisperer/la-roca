@@ -47,8 +47,22 @@ pub fn write(path: &Path, old: Option<&str>, new: &str) -> Result<Option<String>
             path.display()
         ));
     }
+    #[cfg(unix)]
+    let original = old
+        .map(|_| fs::symlink_metadata(path).map(|m| m.permissions()))
+        .transpose()
+        .map_err(|e| e.to_string())?;
     let bak = old.map(|old| skills::backup(path, old)).transpose()?;
     skills::replace_checked(path, old.map(str::as_bytes), new.as_bytes())?;
+    #[cfg(unix)]
+    if let Some(permissions) = original {
+        fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(roca::NOFOLLOW | roca::NONBLOCK)
+            .open(path)
+            .and_then(|file| file.set_permissions(permissions))
+            .map_err(|e| format!("restore permissions on {}: {e}", path.display()))?;
+    }
     Ok(bak)
 }
 pub fn report(runtime: &str, path: &Path, changed: bool, backup: Option<String>) -> Value {
@@ -171,7 +185,11 @@ fn splice(
             } else if let Some(prev) = last {
                 next.replace_range(prev..end, "")
             } else if i < close {
-                let stop = if keep_space { t[i].1 } else { t[i + 1].0 };
+                let stop = if keep_space || !text[t[i].1..t[i + 1].0].trim().is_empty() {
+                    t[i].1
+                } else {
+                    t[i + 1].0
+                };
                 next.replace_range(start..stop, "")
             } else {
                 next.replace_range(t[0].1..t[close].0, "")
@@ -207,5 +225,43 @@ mod tests {
         let keys = &["mcp", "roca"];
         let installed = member(original, keys, Some("{}"), 0).unwrap();
         assert_eq!(member(&installed, keys, None, 0).unwrap(), original)
+    }
+}
+
+#[cfg(all(test, unix))]
+#[allow(non_snake_case)]
+mod races {
+    use super::*;
+    fn changed(existing: bool) {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join(format!(
+            ".scratch/desktop-edit-{}-{existing}",
+            std::process::id()
+        ));
+        fs::create_dir_all(dir.parent().unwrap()).unwrap();
+        fs::create_dir(&dir).unwrap();
+        let target = dir.join("managed.json");
+        let path = dir.join("desktop.json");
+        fs::write(&target, "{}").unwrap();
+        if existing {
+            fs::write(&path, "{}").unwrap()
+        }
+        let before = read(&path).unwrap();
+        if existing {
+            fs::remove_file(&path).unwrap()
+        }
+        std::os::unix::fs::symlink(&target, &path).unwrap();
+        assert!(write(&path, before.as_deref(), "replacement").is_err());
+        assert_eq!(fs::read_link(&path).unwrap(), target);
+        assert_eq!(fs::read_to_string(target).unwrap(), "{}");
+        assert!(!path.with_added_extension("roca.bak").exists());
+        fs::remove_dir_all(dir).unwrap();
+    }
+    #[test]
+    fn TestClaudeDesktopEditPreservesPathCreatedDuringMissingConfigEdit() {
+        changed(false)
+    }
+    #[test]
+    fn TestClaudeDesktopEditPreservesSameContentSymlinkReplacement() {
+        changed(true)
     }
 }

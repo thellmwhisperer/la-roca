@@ -8,6 +8,33 @@ use crate::{print_json, runtime as edit};
 use std::path::{Path, PathBuf};
 
 fn hermes(s: &str, exe: Option<&str>) -> Result<String> {
+    if let Some(range) = super::status::flow_servers(s)? {
+        let mapping = &s[range.clone()];
+        let body = mapping[1..mapping.len() - 1].trim();
+        if !body.is_empty() && !body.starts_with("roca: {command: ") {
+            return Err("mcp_servers is a flow mapping with other servers; use a block mapping before editing".into());
+        }
+        if !body.is_empty() && !body.ends_with(", args: [mcp, serve]}") {
+            return Err("cannot safely edit this mcp_servers mapping".into());
+        }
+        let replacement = match exe {
+            None => "{}".to_owned(),
+            Some(command) => {
+                let value = if command
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || "/_.-".contains(c))
+                {
+                    command.to_owned()
+                } else {
+                    json!(command).to_string()
+                };
+                format!("{{roca: {{command: {value}, args: [mcp, serve]}}}}")
+            }
+        };
+        let mut updated = s.to_owned();
+        updated.replace_range(range, &replacement);
+        return Ok(updated);
+    }
     let mut out = String::new();
     let mut section = false;
     let mut skip = false;
@@ -61,6 +88,15 @@ fn change(
     mut owner: Option<&mut Ownership>,
 ) -> Result<String> {
     let active = instance(runtime, old)?;
+    if active.is_none()
+        && let Some(o) = owner.as_mut()
+    {
+        // The operator may have replaced a configuration we previously owned.
+        o.doc.as_object_mut().unwrap().shift_remove("mcp");
+        if let Some(claims) = o.doc["claims"].as_object_mut() {
+            claims.shift_remove("mcp.servers.roca");
+        }
+    }
     if (runtime != "hermes" || exe.is_none())
         && active.as_deref() == exe.map(|e| format!("{e} mcp serve")).as_deref()
     {
@@ -208,7 +244,8 @@ pub(crate) fn run(c: &Invocation, p: &Paths) -> Result<()> {
         text,
         install.then_some(exe.as_str()),
         owner.as_mut(),
-    )?;
+    )
+    .map_err(|e| format!("edit {}: {e}", file.display()))?;
     let backup = if new != text {
         edit::write(&file, old.as_deref(), &new)?
     } else {

@@ -20,6 +20,8 @@ pub(super) fn path(runtime: &str, home: &Path) -> PathBuf {
         "claude-desktop" => {
             let base = if cfg!(target_os = "macos") {
                 home.join("Library/Application Support")
+            } else if cfg!(windows) {
+                expand("APPDATA", "AppData/Roaming")
             } else {
                 expand("XDG_CONFIG_HOME", ".config")
             };
@@ -135,7 +137,24 @@ pub(super) fn instance(runtime: &str, s: &str) -> Result<Option<String>> {
             }
             json!(doc)["mcp_servers"]["roca"].clone()
         }
-        "hermes" => yaml_entry(s),
+        "hermes" => {
+            if s.trim_start().starts_with(['{', '[']) && serde_json::from_str::<Value>(s).is_err() {
+                return Err("invalid YAML configuration".into());
+            }
+            if let Some(range) = flow_servers(s)? {
+                let mapping = &s[range];
+                if let Some(command) = mapping
+                    .strip_prefix("{roca: {command: ")
+                    .and_then(|v| v.strip_suffix(", args: [mcp, serve]}}"))
+                {
+                    let command = serde_json::from_str::<String>(command)
+                        .unwrap_or_else(|_| command.to_owned());
+                    return Ok(Some(format!("{command} mcp serve")));
+                }
+                return Ok(None);
+            }
+            yaml_entry(s)
+        }
         _ => {
             let view = if matches!(runtime, "pi" | "opencode") {
                 uncomment(s)
@@ -304,4 +323,75 @@ fn yaml_entry(text: &str) -> Value {
         }
     }
     entry
+}
+
+// A flow mapping may span lines and contain literal braces in a quoted scalar.
+// Stop before trailing comments so edits keep neighbouring bytes intact.
+pub(super) fn flow_servers(s: &str) -> Result<Option<std::ops::Range<usize>>> {
+    let mut offset = 0;
+    for line in s.split_inclusive('\n') {
+        if let Some(tail) = line.strip_prefix("mcp_servers:")
+            && tail.trim_start().starts_with('{')
+        {
+            let first = offset + line.len() - tail.trim_start().len();
+            let mut depth = 0;
+            let mut quote = None;
+            let mut chars = s[first..].char_indices().peekable();
+            while let Some((i, c)) = chars.next() {
+                if let Some(q) = quote {
+                    if q == '"' && c == '\\'
+                        || q == '\'' && c == q && chars.peek().is_some_and(|(_, n)| *n == q)
+                    {
+                        chars.next();
+                    } else if c == q {
+                        quote = None;
+                    }
+                } else {
+                    match c {
+                        '"' | '\'' => quote = Some(c),
+                        '{' => depth += 1,
+                        '}' => {
+                            depth -= 1;
+                            if depth == 0 {
+                                return Ok(Some(first..first + i + 1));
+                            }
+                        }
+                        '#' => {
+                            for (_, c) in chars.by_ref() {
+                                if c == '\n' {
+                                    break;
+                                }
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            return Err("unterminated mcp_servers mapping".into());
+        }
+        offset += line.len();
+    }
+    Ok(None)
+}
+#[cfg(test)]
+#[allow(non_snake_case)]
+mod flow_tests {
+    use super::flow_servers;
+    #[test]
+    fn TestYamlFlowSpanEndsAtTheClosingBrace() {
+        for v in ["x", "'x}y'", r#""x}y""#, "'don''t'", r#""x\\""#] {
+            let mapping = format!("{{a: {{command: {v}}}}}");
+            let line = format!("mcp_servers: {mapping}  # keep me");
+            let range = flow_servers(&line).unwrap().unwrap();
+            assert_eq!(&line[range.end..], "  # keep me");
+            assert_eq!(&line[range], mapping);
+        }
+    }
+    #[test]
+    fn TestYamlFlowSpanCoversMultilineMappings() {
+        let s = "mcp_servers: {\n  roca: {command: old, args: [mcp, serve]}\n}\nafter: keep\n";
+        let range = flow_servers(s).unwrap().unwrap();
+        assert_eq!(&s[range.end..], "\nafter: keep\n");
+        assert!(s[range].ends_with("\n}"));
+    }
 }
