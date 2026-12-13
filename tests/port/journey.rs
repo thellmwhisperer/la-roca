@@ -465,3 +465,26 @@ fn TestJourneyAcceptanceSuite() {
     let d = adopt(true);
     operator_flow(&d);
 }
+
+#[test]
+#[ignore = "CI supplies the previous signed-off binary in the two live upgrade jobs"]
+fn TestPublishedReleaseUpdateInitSmoke() {
+    let old = std::env::var_os("ROCA_PUBLISHED_BIN").expect("published release");
+    let new = std::env::var_os("ROCA_BIN").expect("packaged candidate");
+    let output = Command::new("python3")
+        .args(["-B", "tests/upgrade.py"])
+        .arg(old)
+        .arg(new)
+        .output()
+        .unwrap();
+    let text = ok(output);
+    for evidence in [
+        "clean update and initialization verified",
+        "install ",
+        "update ",
+        "MCP continuity",
+    ] {
+        assert!(text.contains(evidence), "{text}");
+    }
+    println!("{text}");
+}

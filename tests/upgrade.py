@@ -79,6 +79,16 @@ def rehearse(lab, server, method):
         "/assets/core": body,
         "/assets/sums": f"{hashlib.sha256(body).hexdigest()}  {name}\n".encode()}
     server.access = []
+    if method == "clean":
+        previous = run(executable, "version")
+        assert previous.startswith(b"roca v") and b"dirty" not in previous
+        run(executable, "update", "--version", tag, "--json")
+        assert executable.read_bytes() == body
+        assert run(executable, "version") == run(NEW, "version")
+        result = json.loads(run(executable, "init", "--db-path", db, "--json"))
+        assert result["database"] == "created", result
+        print("clean update and initialization verified", flush=True)
+        return
     run(executable, "_install-bundled-plugins", "--json")
     run(executable, "init", "--db-path", db, "--json")
     run(executable, "hooks", "install", "codex", "--handoff", "--json")
@@ -144,7 +154,7 @@ with tempfile.TemporaryDirectory(dir=ROOT / ".scratch", prefix="u") as directory
         server.socket = certificate(lab).wrap_socket(server.socket, server_side=True)
         threading.Thread(target=server.serve_forever, daemon=True).start()
         try:
-            for method in ("install", "update"):
+            for method in ("clean", "install", "update"):
                 rehearse(lab, server, method)
         finally:
             server.shutdown()

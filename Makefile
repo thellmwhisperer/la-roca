@@ -53,7 +53,7 @@ published-binary:
 	@test -n "$(ROCA_PUBLISHED_BIN)" && test -x "$(ROCA_PUBLISHED_BIN)" || { echo "set ROCA_PUBLISHED_BIN to the published binary" >&2; exit 1; }
 
 upgrade-live e2e-smoke: published-binary build
-	python3 -B tests/upgrade.py "$(ROCA_PUBLISHED_BIN)" bin/roca
+	ROCA_PUBLISHED_BIN="$(ROCA_PUBLISHED_BIN)" ROCA_BIN=bin/roca cargo test --offline --locked --test release_contract -- --ignored --exact journey::TestPublishedReleaseUpdateInitSmoke
 
 e2e-federation: published-binary
 	@test -n "$(ROCA_BIN)" && test -x "$(ROCA_BIN)" || { echo "set ROCA_BIN to an installed candidate" >&2; exit 1; }
