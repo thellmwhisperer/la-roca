@@ -1499,3 +1499,85 @@ fn TestMemtraceRecordCountDistinguishesEmptyAndLargeFiles() {
         assert_eq!(reason_count(&r["discard_summary"], EXCLUDED), want);
     }
 }
+
+fn machine_cursor(failed: bool) -> Home {
+    let h = Home::new();
+    h.init();
+    h.file(CLAUDE, include_str!("fixtures/matrix/claude.data"));
+    let db = h.corpus();
+    if failed {
+        db.execute_batch("CREATE TRIGGER interrupt_ingest BEFORE INSERT ON exchanges BEGIN SELECT RAISE(ABORT,'synthetic transient ingest failure'); END;").unwrap();
+    }
+    let result = h.raw(&["ingest"]);
+    let report: Value = serde_json::from_slice(&result.stdout).unwrap();
+    assert_eq!(report["errors"] != 0, failed);
+    assert_eq!(report["files_read"], 1);
+    let path = h.0.join(CLAUDE).to_string_lossy().into_owned();
+    let old: String = h.value("SELECT fingerprint FROM ingest_file_state LIMIT 1");
+    let (_, suffix) = old.rsplit_once(":machine:").unwrap();
+    let suffix = suffix.split(":parser:").next().unwrap();
+    db.execute(
+        r##"UPDATE ingest_file_state
+		SET fingerprint = replace(fingerprint, ?, ''), metadata = json_remove(metadata, '$.machine')
+		WHERE path = ?"##,
+        params![format!(":machine:{suffix}"), path],
+    )
+    .unwrap();
+    if failed {
+        db.execute_batch("DROP TRIGGER interrupt_ingest").unwrap();
+    }
+    h
+}
+#[test]
+fn TestFailedMachineLessIngestRetriesBeforePromotion() {
+    let h = machine_cursor(true);
+    assert_ne!(
+        h.value::<String>("SELECT last_error FROM ingest_file_state"),
+        ""
+    );
+    assert_eq!(h.count("exchanges"), 0);
+    let second = h.ingest();
+    assert_eq!(second["errors"], 0);
+    assert_eq!(second["files_read"], 1);
+    assert_ne!(h.count("exchanges"), 0);
+    let third = h.ingest();
+    assert_eq!(third["errors"], 0);
+    assert_eq!(third["files_read"], 0);
+}
+#[test]
+fn TestMachineLessCursorIsAcceptedWithoutReparsing() {
+    let h = machine_cursor(false);
+    let next = h.ingest();
+    assert_eq!(next["errors"], 0);
+    assert_eq!(next["files_read"], 0);
+    let row = h
+        .corpus()
+        .query_row(
+            r##"SELECT fingerprint, metadata FROM ingest_file_state WHERE path = ?"##,
+            [h.0.join(CLAUDE).to_str().unwrap()],
+            |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)),
+        )
+        .unwrap();
+    assert!(!row.0.contains(":machine:"));
+    assert!(
+        serde_json::from_str::<Value>(&row.1)
+            .unwrap()
+            .get("machine")
+            .is_none()
+    );
+}
+#[test]
+fn TestChangedContentStillReparsesAfterLegacyWatermark() {
+    let h = machine_cursor(false);
+    let before = h.count("exchanges");
+    let mut data = fs::read_to_string(h.0.join(CLAUDE)).unwrap();
+    data.push_str(r##"{"type":"user","timestamp":"2026-08-01T10:00:02Z","message":{"content":"second question"}}"##);
+    data.push('\n');
+    data.push_str(r##"{"type":"assistant","timestamp":"2026-08-01T10:00:03Z","message":{"content":[{"type":"text","text":"second answer"}]}}"##);
+    data.push('\n');
+    h.file(CLAUDE, data);
+    let next = h.ingest();
+    assert_eq!(next["errors"], 0);
+    assert_eq!(next["files_read"], 1);
+    assert!(h.count("exchanges") > before);
+}
