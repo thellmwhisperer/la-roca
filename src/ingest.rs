@@ -18,6 +18,7 @@ mod cursor;
 mod display;
 pub(crate) use display::outcome as render_outcome;
 mod foreign;
+mod legacy;
 mod local;
 mod progress;
 mod reconcile;
@@ -494,6 +495,18 @@ fn perform(
                 inc(&mut out["sources"][t.agent]["memories_inserted"], 1);
             }
             skip(&mut out, &t.path, "dry run pending");
+            continue;
+        }
+        if t.agent == "legacy-store" {
+            legacy::ingest(
+                &db,
+                ops.as_ref().map(|_| paths.ops.as_path()),
+                t,
+                &fingerprint,
+                &mut out,
+                st,
+            )?;
+            st.ms += start.elapsed().as_millis();
             continue;
         }
         let records = if t.kind.starts_with("claude_web_") || t.kind.starts_with("chatgpt_") {

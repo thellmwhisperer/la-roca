@@ -4,7 +4,7 @@ use super::*;
 use rusqlite::types::ValueRef;
 type ResultSet<T> = rusqlite::Result<T>;
 
-fn rows(db: &Connection, sql: &str, args: &[&str]) -> ResultSet<Vec<Value>> {
+pub(super) fn rows(db: &Connection, sql: &str, args: &[&str]) -> ResultSet<Vec<Value>> {
     let mut query = db.prepare(sql)?;
     let names = query
         .column_names()

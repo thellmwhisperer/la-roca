@@ -377,7 +377,7 @@ impl Plan {
             .into();
         Self::build(home, cfg, export, env::consts::OS, |key| env::var(key).ok())
     }
-    fn build(
+    pub(super) fn build(
         home: &Path,
         cfg: toml::Value,
         export: Option<&str>,
@@ -495,6 +495,17 @@ impl Plan {
             "grok",
             r["grok_sessions"].exists() || r["grok_memory_v2"].exists(),
         );
+        if !self.remote && r["legacy_store_db"].is_file() {
+            self.detect("legacy-store", true);
+            self.add(
+                "legacy_store_databases",
+                "legacy-store",
+                "legacy_store_database",
+                r["legacy_store_db"].clone(),
+                "",
+                "",
+            );
+        }
         let projects = fs::read(&r["claude_project_config"])
             .ok()
             .and_then(|data| serde_json::from_slice::<Value>(&data).ok())
