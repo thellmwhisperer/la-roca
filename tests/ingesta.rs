@@ -16,6 +16,8 @@ mod fingerprint;
 mod ids;
 #[path = "ingesta/lab.rs"]
 mod lab;
+#[path = "ingesta/matrix.rs"]
+mod matrix;
 #[path = "ingesta/memories.rs"]
 mod memories;
 #[path = "ingesta/sources.rs"]

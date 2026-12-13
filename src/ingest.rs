@@ -12,6 +12,7 @@ use std::{
     path::{Path, PathBuf},
     time::Instant,
 };
+mod anchors;
 mod codex;
 mod cursor;
 mod display;
@@ -245,6 +246,23 @@ fn fail(out: &mut Value, t: &Target, reason: &str) {
         json!({"path":t.path,"parser":t.kind,"error":reason}),
     );
 }
+fn fingerprint_failure(
+    out: &mut Value,
+    target: &Target,
+    stats: &mut Stats,
+    error: &std::io::Error,
+) {
+    if error.kind() == std::io::ErrorKind::NotFound {
+        inc(&mut out["files_skipped"], 1);
+        file_status(out, "skipped", "disappeared after scan");
+        skip(out, &target.path, "disappeared after scan");
+    } else {
+        fail(out, target, &format!("fingerprint: {error}"));
+        stats.errors += 1;
+        file_status(out, "error", "fingerprint failed");
+        skip(out, &target.path, "fingerprint failed");
+    }
+}
 fn file_status(out: &mut Value, status: &str, reason: &str) {
     category(
         &mut out["file_coverage"],
@@ -322,7 +340,32 @@ fn perform(
         );
         discard(&mut out, t, Discard::new(0, t.reason, true));
     }
-    let before = counts(&db, ops.as_ref()).map_err(str_err)?;
+    let mut read_state = true;
+    if dry
+        && let Err(e) =
+            db.prepare("SELECT path,fingerprint,last_error,metadata FROM ingest_file_state")
+    {
+        push(
+            &mut out["warnings"],
+            json!(format!(
+                "the ingest state could not be read, so every file counts as pending: {e}"
+            )),
+        );
+        read_state = false;
+    }
+    let before = match counts(&db, ops.as_ref()) {
+        Ok(value) => value,
+        Err(e) if dry => {
+            push(
+                &mut out["warnings"],
+                json!(format!(
+                    "the row counts could not be read, so counts_before, counts_after and delta are reported as zero: {e}"
+                )),
+            );
+            out["counts_before"].clone()
+        }
+        Err(e) => return Err(str_err(e)),
+    };
     out["counts_before"] = before.clone();
     if !dry {
         codex::reconcile(&mut db)?;
@@ -342,7 +385,11 @@ fn perform(
     for t in &plan.targets {
         let st = stats.get_mut(t.agent).unwrap();
         let start = Instant::now();
-        let last = t.load_state(&db).map_err(str_err)?;
+        let last = if read_state {
+            t.load_state(&db).map_err(str_err)?
+        } else {
+            None
+        };
         let database = t.is_database();
         let cached = last.as_ref().filter(|(fp, err, _)| t.can_reuse(fp, err));
         let input = if cached.is_some() {
@@ -367,10 +414,7 @@ fn perform(
                         "unchanged metadata after fingerprint failure",
                     );
                 } else {
-                    fail(&mut out, t, &format!("fingerprint: {e}"));
-                    st.errors += 1;
-                    file_status(&mut out, "error", "fingerprint failed");
-                    skip(&mut out, &t.path, "fingerprint failed");
+                    fingerprint_failure(&mut out, t, st, &e);
                 }
                 continue;
             }
@@ -498,17 +542,7 @@ fn perform(
                     }
                     discard(&mut out, t, item);
                 }
-                for (key, v) in counts.as_object().unwrap() {
-                    inc(&mut out["sources"][t.agent][key], n(v));
-                    if t.agent == "opencode"
-                        && matches!(
-                            key.as_str(),
-                            "sessions" | "exchanges" | "thinking_blocks" | "tool_uses"
-                        )
-                    {
-                        inc(&mut out["coverage"]["opencode"]["extracted"][key], n(v));
-                    }
-                }
+                record_written(&mut out, t, &counts, st);
             }
             Err(e) => {
                 let reason = e.to_string();
@@ -538,13 +572,19 @@ fn perform(
                     "SELECT count(*) FROM {table} WHERE session_id IN (SELECT session_id FROM sessions WHERE source_agent='opencode')"
                 )
             };
-            let count = db
-                .query_row(&query, [], |r| r.get::<_, i64>(0))
-                .map_err(str_err)?;
+            let count = match db.query_row(&query, [], |r| r.get::<_, i64>(0)) {
+                Ok(n) => n,
+                Err(_) if dry => 0,
+                Err(e) => return Err(str_err(e)),
+            };
             out["coverage"]["opencode"]["extracted"][table] = json!(count);
         }
     }
-    let after = counts(&db, ops.as_ref()).map_err(str_err)?;
+    let after = if dry {
+        before.clone()
+    } else {
+        counts(&db, ops.as_ref()).map_err(str_err)?
+    };
     for (k, v) in before.as_object().unwrap() {
         out["delta"][k] = json!(n(&after[k]) - n(v));
     }
@@ -642,4 +682,30 @@ pub fn run(args: &[String], paths: &Paths, json: bool, read_only: bool) -> Resul
         return Err("ingest failed".to_owned());
     }
     Ok(())
+}
+
+fn record_written(out: &mut Value, t: &Target, counts: &Value, st: &mut Stats) {
+    for (key, reason) in [
+        ("anchor_conflicts", "exchange anchor conflict"),
+        (
+            "thinking_blocks_discarded",
+            "thinking block has no exchange number",
+        ),
+    ] {
+        for _ in 0..n(&counts[key]) {
+            st.discarded += 1;
+            discard(out, t, Discard::new(0, reason, false));
+        }
+    }
+    for (key, v) in counts.as_object().unwrap() {
+        inc(&mut out["sources"][t.agent][key], n(v));
+        if t.agent == "opencode"
+            && matches!(
+                key.as_str(),
+                "sessions" | "exchanges" | "thinking_blocks" | "tool_uses"
+            )
+        {
+            inc(&mut out["coverage"]["opencode"]["extracted"][key], n(v));
+        }
+    }
 }

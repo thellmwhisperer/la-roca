@@ -29,6 +29,8 @@ pub(super) struct Session {
 #[derive(Default)]
 #[cfg_attr(test, derive(Debug, PartialEq))]
 pub(super) struct Exchange {
+    pub number: Option<i64>,
+    pub depth: String,
     pub human: String,
     pub agent: String,
     pub start: String,
@@ -366,7 +368,17 @@ pub(super) fn save_session(
     let old=db.query_row("SELECT coalesce(started_at,''),coalesce(ended_at,''),coalesce(metadata,'{}') FROM sessions WHERE session_id=?",[id],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get::<_,String>(2)?))).optional()?;
     let mut meta = json!({});
     let mut next = 1;
-    let patch = old.is_some() && (t.kind == "session_metadata" || t.agent == "codex");
+    let mut history = anchors::History::default();
+    let mut harness = surface(&ses.agent).to_owned();
+    if ses.agent == "hermes"
+        && let Some(channel) = nullable(s(&ses.meta["channel"]))
+    {
+        harness.push('/');
+        harness.push_str(channel);
+    }
+
+    let patch = old.is_some()
+        && (matches!(t.kind, "session_metadata" | "claude_session") || t.agent == "codex");
     if let Some((start, end, old_meta)) = old {
         let older_web_snapshot = ses.agent == "claude-web" && !end.is_empty() && ses.ended < end;
         if older_web_snapshot {
@@ -382,8 +394,11 @@ pub(super) fn save_session(
                 "session_metadata" | "grok_session_metadata" | "cowork_audit"
             )
             || t.is_database();
+        let continued = append_only || (!ses.started.is_empty() && ses.started == start);
+        if !append_only && ses.exchanges.iter().any(|e| e.source_id.is_empty()) {
+            history = anchors::History::read(db, id)?;
+        }
         if !snapshot {
-            let continued = ses.started == start || prior > 0;
             if !start.is_empty() && (!continued || ses.started.is_empty() || start < ses.started) {
                 ses.started = start;
             }
@@ -424,20 +439,13 @@ pub(super) fn save_session(
             source_agent=CASE WHEN ?1 THEN ?2 ELSE source_agent END,
             source_surface=CASE WHEN ?1 THEN ?3 ELSE coalesce(source_surface,?3) END,
             project=CASE WHEN ?1 THEN coalesce(?4,project) ELSE coalesce(project,?4) END,
-            started_at=coalesce(?5,started_at),ended_at=coalesce(?6,ended_at),duration_minutes=coalesce(?7,duration_minutes),
+            started_at=coalesce(?5,started_at),ended_at=coalesce(?6,ended_at),duration_minutes=CASE WHEN ?11 THEN coalesce(?7,duration_minutes) ELSE coalesce(duration_minutes,?7) END,
             machine=coalesce(machine,?8),title=CASE WHEN (?1 AND ?2='claude-web') OR trim(coalesce(title,''))='' THEN coalesce(?9,title) ELSE title END
             WHERE session_id=?10",
-            params![snapshot,ses.agent,surface(&ses.agent),nullable(&ses.project),nullable(&ses.started),nullable(&ses.ended),
-                ses.duration(t.kind),t.machine,nullable(&ses.title),id])?;
+            params![snapshot,ses.agent,harness,nullable(&ses.project),nullable(&ses.started),nullable(&ses.ended),
+                ses.duration(t.kind),t.machine,nullable(&ses.title),id,snapshot||continued])?;
         inc(&mut c["sessions_updated"], 1);
     } else {
-        let mut harness = surface(&ses.agent).to_owned();
-        if ses.agent == "hermes"
-            && let Some(channel) = nullable(s(&ses.meta["channel"]))
-        {
-            harness.push('/');
-            harness.push_str(channel);
-        }
         let inserted=db.execute("INSERT INTO sessions(session_id,source_agent,source_surface,project,started_at,ended_at,duration_minutes,title,metadata,machine) VALUES(?,?,?,?,?,?,?,?,'{}',?) ON CONFLICT(session_id) DO NOTHING",
             params![id,ses.agent,harness,nullable(&ses.project),nullable(&ses.started),nullable(&ses.ended),ses.duration(t.kind),nullable(&ses.title),t.machine]);
         let inserted = match inserted {
@@ -509,7 +517,7 @@ pub(super) fn save_session(
                 .map(|x| x as i64)
                 .unwrap_or(next)
         } else {
-            i as i64 + 1
+            e.number.unwrap_or(i as i64 + 1)
         };
         if number == next && ses.agent == "codex-cloud" && next > 1 {
             if let Some(held)=db.query_row("SELECT exchange_number FROM exchanges WHERE session_id=? AND human_text=? AND agent_text=? ORDER BY exchange_number LIMIT 1",params![id,e.human,e.agent],|row|row.get::<_,i64>(0)).optional()?{
@@ -521,7 +529,32 @@ pub(super) fn save_session(
         } else {
             millis(&e.start, &e.end).filter(|x| *x >= 0)
         };
-        let mut stored = if number < next {
+        let mut matched = None;
+        if !append_only
+            && e.source_id.is_empty()
+            && !matches!(
+                ses.agent.as_str(),
+                "opencode" | "claude-web" | "chatgpt-web"
+            )
+        {
+            let revision = matches!(t.kind, "claude_session" | "cowork_audit" | "subagent")
+                && (number <= prior as i64 || meta["source_exchange_ids"].is_object());
+            match history.find(number, e) {
+                anchors::Match::Found(row, held) => {
+                    number = held.unwrap_or_default();
+                    matched = Some(row);
+                }
+                anchors::Match::Conflict if !revision => {
+                    inc(&mut c["anchor_conflicts"], 1);
+                    continue;
+                }
+                _ if !revision && number < next => number = next,
+                _ => (),
+            }
+        }
+        let mut stored = if let Some(row) = matched {
+            Some((row, e.human.clone(), e.agent.clone()))
+        } else if number < next {
             db.query_row("SELECT id,coalesce(human_text,''),coalesce(agent_text,'') FROM exchanges WHERE session_id=? AND exchange_number=?",params![id,number],|r|Ok((r.get::<_,i64>(0)?,r.get::<_,String>(1)?,r.get::<_,String>(2)?))).optional()?
         } else {
             None
@@ -539,7 +572,12 @@ pub(super) fn save_session(
                 if prior == 0 && !e.source_id.is_empty() {
                     inc(&mut c["exchanges_unchanged"], 1);
                 }
-                if reconcile_tools(db, id, number, &e.tools)? {
+                if number == 0 || reconcile_tools(db, id, number, &e.tools)? {
+                    if number == 0 {
+                        inc(&mut c["thinking_blocks_discarded"], e.thinking.len() as i64);
+                    } else if !e.thinking.is_empty() {
+                        write_thinking(db, t, id, number, total, e, c)?;
+                    }
                     let (start,end)=db.query_row("SELECT coalesce(human_timestamp,?1),coalesce(agent_timestamp,?2) FROM exchanges WHERE id=?3",params![e.start,e.end,row],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?)))?;
                     let effective = millis(&start, &end).filter(|v| *v >= 0);
                     if ses.owners {
@@ -611,11 +649,7 @@ pub(super) fn save_session(
             inc(&mut c["exchanges"], 1);
         }
         next = next.max(number + 1);
-        for text in &e.thinking {
-            let inserted=db.execute("INSERT OR IGNORE INTO thinking_blocks(session_id,exchange_number,position_in_session,word_count,is_after_compaction,full_text,machine) VALUES(?,?,?,?,?,?,?)",
-                params![id,number,if t.agent=="opencode"{number as f64}else{thinking_position(number,total as usize)},text.split_whitespace().count() as i64,e.compacted,text,t.machine])?;
-            inc(&mut c["thinking_blocks"], inserted as i64);
-        }
+        write_thinking(db, t, id, number, total, e, c)?;
         tools(db, t, id, Some(number), &e.tools, &mut meta, c)?;
         if ses.owners {
             for (key, val) in [("human_timestamp", &e.start), ("agent_timestamp", &e.end)] {
@@ -866,3 +900,20 @@ mod opencode_tests {
 #[allow(non_snake_case)]
 #[path = "../../tests/ingesta/writer.rs"]
 mod tests;
+
+fn write_thinking(
+    db: &Connection,
+    t: &Target,
+    id: &str,
+    number: i64,
+    total: usize,
+    e: &Exchange,
+    c: &mut Value,
+) -> WriteResult<()> {
+    for text in &e.thinking {
+        let inserted=db.execute("INSERT OR IGNORE INTO thinking_blocks(session_id,exchange_number,position_in_session,word_count,is_after_compaction,full_text,machine,depth) VALUES(?,?,?,?,?,?,?,?)",
+                params![id,number,if t.agent=="opencode"{number as f64}else{thinking_position(number,total)},text.split_whitespace().count() as i64,e.compacted,text,t.machine,nullable(&e.depth)])?;
+        inc(&mut c["thinking_blocks"], inserted as i64);
+    }
+    Ok(())
+}

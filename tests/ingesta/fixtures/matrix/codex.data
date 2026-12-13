@@ -1,0 +1,8 @@
+
+{"type":"session_meta","timestamp":"2026-08-01T09:00:00Z","payload":{"id":"codex-thread-1","cwd":"/w/demo","timestamp":"2026-08-01T09:00:00Z","cli_version":"9.9.9","model_provider":"fixture-provider"}}
+{"type":"turn_context","timestamp":"2026-08-01T09:00:01Z","payload":{"model":"fixture-codex-model","effort":"high","summary":"auto"}}
+{"type":"event_msg","timestamp":"2026-08-01T09:00:01Z","payload":{"type":"user_message","message":"start the sixth fixture"}}
+{"type":"event_msg","timestamp":"2026-08-01T09:00:02Z","payload":{"type":"agent_reasoning","text":"the matrix first"}}
+{"type":"response_item","timestamp":"2026-08-01T09:00:02Z","payload":{"type":"reasoning","summary":[{"text":"the matrix first"}]}}
+{"type":"event_msg","timestamp":"2026-08-01T09:00:03Z","payload":{"type":"token_count","info":{"last_token_usage":{"input_tokens":31,"output_tokens":9,"reasoning_output_tokens":4}}}}
+{"type":"event_msg","timestamp":"2026-08-01T09:00:30Z","payload":{"type":"task_complete","last_agent_message":"running"}}

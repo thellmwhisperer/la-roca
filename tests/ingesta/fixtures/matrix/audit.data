@@ -1,0 +1,3 @@
+
+{"type":"user","session_id":"cowork-1","_audit_timestamp":"2026-08-01T12:00:00Z","message":{"content":[{"type":"text","text":"review the matrix"}]}}
+{"type":"assistant","_audit_timestamp":"2026-08-01T12:00:04Z","message":{"model":"fixture-cowork-model","usage":{"input_tokens":6,"output_tokens":1},"content":"reviewed"}}

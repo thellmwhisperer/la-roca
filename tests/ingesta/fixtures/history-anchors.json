@@ -1,0 +1,524 @@
+[
+  {
+    "name": "equivalent timestamp spellings precede a repeated content anchor",
+    "stored": [
+      {
+        "Number": 1,
+        "HumanText": "same formatted turn",
+        "AgentText": "same formatted answer",
+        "HumanTimestamp": "2026-01-10T01:29:10.553000+00:00",
+        "AgentTimestamp": "2026-01-10T01:29:10.653000+00:00"
+      },
+      {
+        "Number": 7,
+        "HumanText": "same formatted turn",
+        "AgentText": "same formatted answer",
+        "HumanTimestamp": "2026-01-10T01:29:10.554000+00:00",
+        "AgentTimestamp": "2026-01-10T01:29:10.654000+00:00"
+      }
+    ],
+    "replay": [
+      {
+        "Number": 1,
+        "HumanText": "same formatted turn",
+        "AgentText": "same formatted answer",
+        "HumanTimestamp": "2026-01-10T01:29:10.554Z",
+        "AgentTimestamp": "2026-01-10T01:29:10.654Z",
+        "Provenance": "normalized-timestamp-match"
+      }
+    ],
+    "want": [
+      {
+        "number": 1,
+        "humanText": "same formatted turn",
+        "agentText": "same formatted answer"
+      },
+      {
+        "number": 7,
+        "humanText": "same formatted turn",
+        "agentText": "same formatted answer",
+        "model": "normalized-timestamp-match"
+      }
+    ]
+  },
+  {
+    "name": "timestamp anchors match a historical row without an exchange number",
+    "wantThinkingDiscards": 1,
+    "nullNumber": 9,
+    "stored": [
+      {
+        "Number": 9,
+        "HumanText": "numberless turn",
+        "AgentText": "numberless answer",
+        "HumanTimestamp": "2026-01-10T01:29:10.554000+00:00",
+        "AgentTimestamp": "2026-01-10T01:29:10.654000+00:00"
+      }
+    ],
+    "replay": [
+      {
+        "Number": 1,
+        "HumanText": "numberless turn",
+        "AgentText": "numberless answer",
+        "HumanTimestamp": "2026-01-10T01:29:10.554Z",
+        "AgentTimestamp": "2026-01-10T01:29:10.654Z",
+        "Provenance": "numberless-match",
+        "Text": "thinking without a row key"
+      }
+    ],
+    "want": [
+      {
+        "humanText": "numberless turn",
+        "agentText": "numberless answer",
+        "model": "numberless-match"
+      }
+    ]
+  },
+  {
+    "name": "a numbered original wins over its numberless duplicate",
+    "nullNumber": 9,
+    "stored": [
+      {
+        "Number": 6,
+        "HumanText": "duplicated turn",
+        "AgentText": "duplicated answer",
+        "HumanTimestamp": "2026-03-18T13:07:01.053000+00:00",
+        "AgentTimestamp": "2026-03-18T13:07:02.053000+00:00"
+      },
+      {
+        "Number": 9,
+        "HumanText": "duplicated turn",
+        "AgentText": "duplicated answer",
+        "HumanTimestamp": "2026-03-18T13:07:01.053Z",
+        "AgentTimestamp": "2026-03-18T13:07:02.053Z"
+      }
+    ],
+    "replay": [
+      {
+        "Number": 6,
+        "HumanText": "duplicated turn",
+        "AgentText": "duplicated answer",
+        "HumanTimestamp": "2026-03-18T13:07:01.053Z",
+        "AgentTimestamp": "2026-03-18T13:07:02.053Z",
+        "Provenance": "numbered-original"
+      }
+    ],
+    "want": [
+      {
+        "humanText": "duplicated turn",
+        "agentText": "duplicated answer"
+      },
+      {
+        "number": 6,
+        "humanText": "duplicated turn",
+        "agentText": "duplicated answer",
+        "model": "numbered-original"
+      }
+    ]
+  },
+  {
+    "name": "a textless numbered original wins over its numberless duplicate",
+    "nullNumber": 9,
+    "stored": [
+      {
+        "Number": 6,
+        "HumanTimestamp": "2026-03-18T13:08:01.053000+00:00",
+        "AgentTimestamp": "2026-03-18T13:08:02.053000+00:00"
+      },
+      {
+        "Number": 9,
+        "HumanText": "recovered turn",
+        "AgentText": "recovered answer",
+        "HumanTimestamp": "2026-03-18T13:08:01.053Z",
+        "AgentTimestamp": "2026-03-18T13:08:02.053Z"
+      }
+    ],
+    "replay": [
+      {
+        "Number": 6,
+        "HumanText": "recovered turn",
+        "AgentText": "recovered answer",
+        "HumanTimestamp": "2026-03-18T13:08:01.053Z",
+        "AgentTimestamp": "2026-03-18T13:08:02.053Z",
+        "Provenance": "numbered-original"
+      }
+    ],
+    "want": [
+      {
+        "humanText": "recovered turn",
+        "agentText": "recovered answer"
+      },
+      {
+        "number": 6,
+        "agentText": "recovered answer",
+        "model": "numbered-original"
+      }
+    ]
+  },
+  {
+    "name": "textless timestamp peers stay a counted conflict",
+    "wantConflicts": 1,
+    "stored": [
+      {
+        "Number": 1,
+        "HumanTimestamp": "2026-01-10T01:29:10Z"
+      },
+      {
+        "Number": 2,
+        "HumanTimestamp": "2026-01-10T02:29:10+01:00"
+      }
+    ],
+    "replay": [
+      {
+        "Number": 1,
+        "HumanTimestamp": "2026-01-10T01:29:10.000Z",
+        "Provenance": "must-not-land"
+      }
+    ],
+    "want": [
+      {
+        "number": 1
+      },
+      {
+        "number": 2
+      }
+    ]
+  },
+  {
+    "name": "timestamps precede a repeated content anchor",
+    "stored": [
+      {
+        "Number": 1,
+        "HumanText": "same turn",
+        "AgentText": "same answer",
+        "HumanTimestamp": "2026-01-01T00:00:01Z",
+        "AgentTimestamp": "2026-01-01T00:00:02Z"
+      },
+      {
+        "Number": 7,
+        "HumanText": "same turn",
+        "AgentText": "same answer",
+        "HumanTimestamp": "2026-01-01T00:00:03Z",
+        "AgentTimestamp": "2026-01-01T00:00:04Z"
+      }
+    ],
+    "replay": [
+      {
+        "Number": 1,
+        "HumanText": "same turn",
+        "AgentText": "same answer",
+        "HumanTimestamp": "2026-01-01T00:00:03Z",
+        "AgentTimestamp": "2026-01-01T00:00:04Z",
+        "Provenance": "timestamp-match"
+      }
+    ],
+    "want": [
+      {
+        "number": 1,
+        "humanText": "same turn",
+        "agentText": "same answer"
+      },
+      {
+        "number": 7,
+        "humanText": "same turn",
+        "agentText": "same answer",
+        "model": "timestamp-match"
+      }
+    ]
+  },
+  {
+    "name": "unique timestamp conflicts stop matching",
+    "wantConflicts": 1,
+    "stored": [
+      {
+        "Number": 1,
+        "HumanText": "timestamp turn",
+        "AgentText": "timestamp answer",
+        "HumanTimestamp": "2026-01-01T00:00:05Z",
+        "AgentTimestamp": "2026-01-01T00:00:06Z"
+      },
+      {
+        "Number": 2,
+        "HumanText": "content turn",
+        "AgentText": "content answer",
+        "HumanTimestamp": "2026-01-01T00:00:07Z",
+        "AgentTimestamp": "2026-01-01T00:00:08Z"
+      }
+    ],
+    "replay": [
+      {
+        "Number": 3,
+        "HumanText": "content turn",
+        "AgentText": "content answer",
+        "HumanTimestamp": "2026-01-01T00:00:05Z",
+        "AgentTimestamp": "2026-01-01T00:00:06Z",
+        "Provenance": "must-not-land"
+      }
+    ],
+    "want": [
+      {
+        "number": 1,
+        "humanText": "timestamp turn",
+        "agentText": "timestamp answer"
+      },
+      {
+        "number": 2,
+        "humanText": "content turn",
+        "agentText": "content answer"
+      }
+    ]
+  },
+  {
+    "name": "historical rows are claimed once per replay",
+    "wantInserted": 1,
+    "stored": [
+      {
+        "Number": 1,
+        "HumanText": "repeated turn",
+        "AgentText": "repeated answer",
+        "HumanTimestamp": "2026-01-01T00:00:09Z",
+        "AgentTimestamp": "2026-01-01T00:00:10Z"
+      }
+    ],
+    "replay": [
+      {
+        "Number": 1,
+        "HumanText": "repeated turn",
+        "AgentText": "repeated answer",
+        "HumanTimestamp": "2026-01-01T00:00:09Z",
+        "AgentTimestamp": "2026-01-01T00:00:10Z",
+        "Provenance": "historical-match"
+      },
+      {
+        "Number": 2,
+        "HumanText": "repeated turn",
+        "AgentText": "repeated answer",
+        "HumanTimestamp": "2026-01-01T00:00:11Z",
+        "AgentTimestamp": "2026-01-01T00:00:12Z",
+        "Provenance": "new-exchange"
+      }
+    ],
+    "want": [
+      {
+        "number": 1,
+        "humanText": "repeated turn",
+        "agentText": "repeated answer",
+        "model": "historical-match"
+      },
+      {
+        "number": 2,
+        "humanText": "repeated turn",
+        "agentText": "repeated answer",
+        "model": "new-exchange"
+      }
+    ]
+  },
+  {
+    "name": "one unclaimed timestamp candidate remains matchable",
+    "stored": [
+      {
+        "Number": 1,
+        "HumanText": "first timestamp turn",
+        "AgentText": "first timestamp answer",
+        "HumanTimestamp": "2026-01-01T00:00:13Z",
+        "AgentTimestamp": "2026-01-01T00:00:14Z"
+      },
+      {
+        "Number": 2,
+        "HumanText": "second timestamp turn",
+        "AgentText": "second timestamp answer",
+        "HumanTimestamp": "2026-01-01T00:00:13Z",
+        "AgentTimestamp": "2026-01-01T00:00:14Z"
+      }
+    ],
+    "replay": [
+      {
+        "Number": 1,
+        "HumanText": "first timestamp turn",
+        "AgentText": "first timestamp answer",
+        "HumanTimestamp": "2026-01-01T00:00:13Z",
+        "AgentTimestamp": "2026-01-01T00:00:14Z",
+        "Provenance": "first-match"
+      },
+      {
+        "Number": 2,
+        "HumanText": "second timestamp turn",
+        "AgentText": "second timestamp answer",
+        "HumanTimestamp": "2026-01-01T00:00:13Z",
+        "AgentTimestamp": "2026-01-01T00:00:14Z",
+        "Provenance": "second-match"
+      }
+    ],
+    "want": [
+      {
+        "number": 1,
+        "humanText": "first timestamp turn",
+        "agentText": "first timestamp answer",
+        "model": "first-match"
+      },
+      {
+        "number": 2,
+        "humanText": "second timestamp turn",
+        "agentText": "second timestamp answer",
+        "model": "second-match"
+      }
+    ]
+  },
+  {
+    "name": "incompatible remaining timestamp candidate reports conflict",
+    "wantConflicts": 1,
+    "stored": [
+      {
+        "Number": 1,
+        "HumanText": "claimed timestamp turn",
+        "AgentText": "claimed timestamp answer",
+        "HumanTimestamp": "2026-01-01T00:00:15Z",
+        "AgentTimestamp": "2026-01-01T00:00:16Z"
+      },
+      {
+        "Number": 2,
+        "HumanText": "remaining timestamp turn",
+        "AgentText": "remaining timestamp answer",
+        "HumanTimestamp": "2026-01-01T00:00:15Z",
+        "AgentTimestamp": "2026-01-01T00:00:16Z"
+      }
+    ],
+    "replay": [
+      {
+        "Number": 1,
+        "HumanText": "claimed timestamp turn",
+        "AgentText": "claimed timestamp answer",
+        "HumanTimestamp": "2026-01-01T00:00:15Z",
+        "AgentTimestamp": "2026-01-01T00:00:16Z",
+        "Provenance": "claimed-match"
+      },
+      {
+        "Number": 2,
+        "HumanText": "different timestamp turn",
+        "AgentText": "different timestamp answer",
+        "HumanTimestamp": "2026-01-01T00:00:15Z",
+        "AgentTimestamp": "2026-01-01T00:00:16Z",
+        "Provenance": "must-not-land"
+      }
+    ],
+    "want": [
+      {
+        "number": 1,
+        "humanText": "claimed timestamp turn",
+        "agentText": "claimed timestamp answer",
+        "model": "claimed-match"
+      },
+      {
+        "number": 2,
+        "humanText": "remaining timestamp turn",
+        "agentText": "remaining timestamp answer"
+      }
+    ]
+  },
+  {
+    "name": "component boundaries cannot collide",
+    "wantInserted": 1,
+    "stored": [
+      {
+        "Number": 1,
+        "HumanText": "a",
+        "AgentText": "\u0000b"
+      }
+    ],
+    "replay": [
+      {
+        "Number": 1,
+        "HumanText": "a\u0000",
+        "AgentText": "b",
+        "Provenance": "new-turn"
+      }
+    ],
+    "want": [
+      {
+        "number": 1,
+        "humanText": "a",
+        "agentText": "\u0000b"
+      },
+      {
+        "number": 2,
+        "humanText": "a\u0000",
+        "agentText": "b",
+        "model": "new-turn"
+      }
+    ]
+  },
+  {
+    "name": "occupied numbers preserve new exchanges",
+    "wantInserted": 1,
+    "stored": [
+      {
+        "Number": 1,
+        "HumanText": "historical turn",
+        "AgentText": "historical answer"
+      }
+    ],
+    "replay": [
+      {
+        "Number": 1,
+        "HumanText": "new preceding turn",
+        "AgentText": "new preceding answer",
+        "Provenance": "new-exchange"
+      },
+      {
+        "Number": 2,
+        "HumanText": "historical turn",
+        "AgentText": "historical answer",
+        "Provenance": "historical-match"
+      }
+    ],
+    "want": [
+      {
+        "number": 1,
+        "humanText": "historical turn",
+        "agentText": "historical answer",
+        "model": "historical-match"
+      },
+      {
+        "number": 2,
+        "humanText": "new preceding turn",
+        "agentText": "new preceding answer",
+        "model": "new-exchange"
+      }
+    ]
+  },
+  {
+    "name": "ambiguous anchors remain untouched",
+    "wantConflicts": 1,
+    "stored": [
+      {
+        "Number": 7,
+        "HumanText": "repeated turn",
+        "AgentText": "repeated answer"
+      },
+      {
+        "Number": 8,
+        "HumanText": "repeated turn",
+        "AgentText": "repeated answer"
+      }
+    ],
+    "replay": [
+      {
+        "Number": 2,
+        "HumanText": "repeated turn",
+        "AgentText": "repeated answer",
+        "Provenance": "must-not-land"
+      }
+    ],
+    "want": [
+      {
+        "number": 7,
+        "humanText": "repeated turn",
+        "agentText": "repeated answer"
+      },
+      {
+        "number": 8,
+        "humanText": "repeated turn",
+        "agentText": "repeated answer"
+      }
+    ]
+  }
+]
