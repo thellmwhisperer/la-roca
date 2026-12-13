@@ -230,16 +230,36 @@ pub(super) fn persist(
     Ok(counts)
 }
 fn save_memory(db: &Connection, m: &Memory, counts: &mut Value) -> rusqlite::Result<()> {
+    save_memory_with_origin(
+        db,
+        m,
+        counts,
+        if m.agent == "hermes" { "agent" } else { "cron" },
+    )
+}
+fn save_memory_with_origin(
+    db: &Connection,
+    m: &Memory,
+    counts: &mut Value,
+    origin: &str,
+) -> rusqlite::Result<()> {
     if m.content.is_empty() {
         return Ok(());
     }
     let source = s(&m.metadata["_cron_source"]);
     let path = s(&m.metadata["file_path"]);
-    let old=db.query_row("SELECT id,content FROM memories WHERE json_extract(metadata,'$._cron_source')=? AND json_extract(metadata,'$.file_path')=? ORDER BY id LIMIT 1",
-        params![source,path],|r|Ok((r.get::<_,i64>(0)?,r.get::<_,String>(1)?))).optional()?;
+    let old=db.query_row("SELECT id,content,coalesce(json_extract(metadata,'$.updated_at'),''),coalesce(project,'') FROM memories WHERE json_extract(metadata,'$._cron_source')=? AND json_extract(metadata,'$.file_path')=? ORDER BY id LIMIT 1",
+        params![source,path],|r|Ok((r.get::<_,i64>(0)?,r.get::<_,String>(1)?,r.get::<_,String>(2)?,r.get::<_,String>(3)?))).optional()?;
     let metadata = sorted_json(&m.metadata);
-    let status = if let Some((id, content)) = old {
-        if content == m.content {
+    let status = if let Some((id, content, updated, project)) = old {
+        let incoming = s(&m.metadata["updated_at"]);
+        let latest = source == "claude-web" && incoming.as_bytes() > updated.as_bytes();
+        let stale = source == "claude-web"
+            && !incoming.is_empty()
+            && incoming.as_bytes() < updated.as_bytes();
+        if stale
+            || (content == m.content && !latest && !(project.is_empty() && !m.project.is_empty()))
+        {
             "memories_unchanged"
         } else {
             db.execute("UPDATE memories SET content=?, metadata=?, project=coalesce(?,project), created_at=coalesce(?,created_at) WHERE id=?",
@@ -264,9 +284,9 @@ fn save_memory(db: &Connection, m: &Memory, counts: &mut Value) -> rusqlite::Res
         } else {
             "pattern"
         };
-        let changed=db.execute("INSERT OR IGNORE INTO memories(layer,content,metadata,origin,source_agent,source_surface,project,status,created_at)
-            VALUES(?,?,?,?,?,?,?,'active',coalesce(?,datetime('now')))",
-            params![layer,m.content,metadata,if m.agent=="hermes"{"agent"}else{"cron"},m.agent,surface(&m.agent),nullable(&m.project),nullable(&m.created)])?;
+        let changed=db.execute("INSERT INTO memories(layer,content,metadata,origin,source_agent,source_surface,project,status,created_at)
+            VALUES(?,?,?,?,?,?,?,'active',coalesce(?,datetime('now'))) ON CONFLICT DO NOTHING",
+            params![layer,m.content,metadata,origin,m.agent,surface(&m.agent),nullable(&m.project),nullable(&m.created)])?;
         if changed > 0 {
             "memories_inserted"
         } else {
@@ -290,10 +310,20 @@ fn save_session(
     let mut next = 1;
     let patch = old.is_some() && (t.kind == "session_metadata" || t.agent == "codex");
     if let Some((start, end, old_meta)) = old {
-        let snapshot = matches!(
-            t.kind,
-            "session_metadata" | "grok_session_metadata" | "cowork_audit"
-        ) || t.is_database();
+        let older_web_snapshot = ses.agent == "claude-web" && !end.is_empty() && ses.ended < end;
+        if older_web_snapshot {
+            if let Some(obj) = ses.meta.as_object_mut() {
+                for key in ["updated_at", "summary", "name"] {
+                    obj.shift_remove(key);
+                }
+            }
+        }
+        let snapshot = (ses.agent == "claude-web" && !older_web_snapshot)
+            || matches!(
+                t.kind,
+                "session_metadata" | "grok_session_metadata" | "cowork_audit"
+            )
+            || t.is_database();
         if !snapshot {
             let continued = ses.started == start || prior > 0;
             if !start.is_empty() && (!continued || ses.started.is_empty() || start < ses.started) {
@@ -321,7 +351,7 @@ fn save_session(
             source_surface=CASE WHEN ?1 THEN ?3 ELSE coalesce(source_surface,?3) END,
             project=CASE WHEN ?1 THEN coalesce(?4,project) ELSE coalesce(project,?4) END,
             started_at=coalesce(?5,started_at),ended_at=coalesce(?6,ended_at),duration_minutes=coalesce(?7,duration_minutes),
-            machine=coalesce(machine,?8),title=CASE WHEN trim(coalesce(title,''))='' THEN coalesce(?9,title) ELSE title END
+            machine=coalesce(machine,?8),title=CASE WHEN (?1 AND ?2='claude-web') OR trim(coalesce(title,''))='' THEN coalesce(?9,title) ELSE title END
             WHERE session_id=?10",
             params![snapshot,ses.agent,surface(&ses.agent),nullable(&ses.project),nullable(&ses.started),nullable(&ses.ended),
                 millis(&ses.started,&ses.ended).filter(|_|t.kind!="session_metadata").map(|x|x/60000),t.machine,nullable(&ses.title),id])?;
@@ -394,6 +424,11 @@ fn save_session(
         } else {
             i as i64 + 1
         };
+        if number == next && ses.agent == "codex-cloud" && next > 1 {
+            if let Some(held)=db.query_row("SELECT exchange_number FROM exchanges WHERE session_id=? AND human_text=? AND agent_text=? ORDER BY exchange_number LIMIT 1",params![id,e.human,e.agent],|row|row.get::<_,i64>(0)).optional()?{
+                number=held;
+            }
+        }
         let latency = if e.no_latency {
             None
         } else {
@@ -418,12 +453,38 @@ fn save_session(
                     inc(&mut c["exchanges_unchanged"], 1);
                 }
                 if reconcile_tools(db, id, number, &e.tools)? {
-                    db.execute("UPDATE exchanges SET agent_text=coalesce(agent_text,?),human_timestamp=coalesce(human_timestamp,?),
+                    let (start,end)=db.query_row("SELECT coalesce(human_timestamp,?1),coalesce(agent_timestamp,?2) FROM exchanges WHERE id=?3",params![e.start,e.end,row],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?)))?;
+                    let effective = millis(&start, &end).filter(|v| *v >= 0);
+                    if ses.owners {
+                        for (field, value) in
+                            [("human_timestamp", &e.start), ("agent_timestamp", &e.end)]
+                        {
+                            let owner = &mut meta["timestamp_owners"][number.to_string()][field];
+                            if !value.is_empty() && owner["status"] == "unknown" {
+                                *owner = json!({"source":ses.agent,"status":"observed"});
+                            }
+                        }
+                    }
+                    let data = if ses.scope.is_empty() {
+                        &mut meta
+                    } else {
+                        &mut meta[&ses.scope]
+                    };
+                    let known = data["source_exchange_signal"][&e.source_id].as_u64();
+                    let richer = matches!((e.signal,known),(Some(current),Some(held)) if current as u64>held);
+                    if richer {
+                        data["source_exchange_signal"][&e.source_id] = json!(e.signal);
+                        data["source_exchange_fingerprints"][&e.source_id] = json!(e.fingerprint);
+                    }
+                    let provenance = if richer {
+                        "model=coalesce(?,model),provider=coalesce(?,provider),tokens_in=coalesce(?,tokens_in),tokens_out=coalesce(?,tokens_out),tokens_reasoning=coalesce(?,tokens_reasoning),cost_usd=coalesce(?,cost_usd)"
+                    } else {
+                        "model=coalesce(model,?),provider=coalesce(provider,?),tokens_in=coalesce(tokens_in,?),tokens_out=coalesce(tokens_out,?),tokens_reasoning=coalesce(tokens_reasoning,?),cost_usd=coalesce(cost_usd,?)"
+                    };
+                    db.execute(&format!("UPDATE exchanges SET agent_text=coalesce(agent_text,?),human_timestamp=coalesce(human_timestamp,?),
                         agent_timestamp=coalesce(agent_timestamp,?),response_latency_ms=coalesce(response_latency_ms,?),
-                        is_after_compaction=max(coalesce(is_after_compaction,0),?),model=coalesce(model,?),provider=coalesce(provider,?),
-                        tokens_in=coalesce(tokens_in,?),tokens_out=coalesce(tokens_out,?),tokens_reasoning=coalesce(tokens_reasoning,?),
-                        cost_usd=coalesce(cost_usd,?) WHERE id=?",
-                        params![nullable(&e.agent),nullable(&e.start),nullable(&e.end),latency,e.compacted,nullable(&e.model),nullable(&e.provider),e.tokens_in,e.tokens_out,e.reasoning,e.cost,row])?;
+                        is_after_compaction=max(coalesce(is_after_compaction,0),?),{provenance} WHERE id=?"),
+                        params![nullable(&e.agent),nullable(&e.start),nullable(&e.end),effective,e.compacted,nullable(&e.model),nullable(&e.provider),e.tokens_in,e.tokens_out,e.reasoning,e.cost,row])?;
                     continue;
                 }
             } else if !matches!(t.kind, "claude_session" | "cowork_audit" | "subagent") {
@@ -511,7 +572,9 @@ fn save_session(
         db.execute("UPDATE thinking_blocks SET position_in_session=CAST(exchange_number AS REAL)/?1 WHERE session_id=?2
             AND exchange_number IS NOT NULL AND position_in_session IS NOT CAST(exchange_number AS REAL)/?1",params![stored,id])?;
     }
-    if t.kind != "codex_session" || append_only || replace_orphans(db, id, &ses.orphans, &mut meta)?
+    if (t.kind != "codex_session" && ses.orphans.is_empty())
+        || append_only
+        || replace_orphans(db, id, &ses.orphans, &mut meta)?
     {
         tools(db, t, id, None, &ses.orphans, &mut meta, c)?;
     }
@@ -706,3 +769,8 @@ mod opencode_tests {
         Ok(())
     }
 }
+
+#[cfg(test)]
+#[allow(non_snake_case)]
+#[path = "../../tests/ingesta/writer.rs"]
+mod tests;

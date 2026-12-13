@@ -14,6 +14,8 @@ use std::{
 mod adoption;
 mod bootstrap;
 mod bundles;
+#[cfg(test)]
+pub(crate) use bundles::hash_indexes;
 mod migration;
 mod stage;
 pub use adoption::schema_status;

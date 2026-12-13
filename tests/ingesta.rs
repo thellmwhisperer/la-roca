@@ -1,5 +1,7 @@
 //! Exercise the public scanner API as a consumer and the CLI in private homes.
 #![allow(non_snake_case)]
+#[path = "ingesta/account.rs"]
+mod account;
 #[path = "ingesta/cli.rs"]
 mod cli;
 #[path = "ingesta/fingerprint.rs"]

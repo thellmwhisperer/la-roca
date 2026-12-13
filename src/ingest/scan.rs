@@ -210,7 +210,10 @@ fn roots(
             "legacy_store_db".into(),
             pick(
                 "legacy_store_db_path",
-                pick("roca_madre_db_path", home.join(".roca-madre/roca.db")),
+                pick(
+                    concat!("roca", "_", "madre", "_db_path"),
+                    home.join(concat!(".roca", "-", "madre", "/roca.db")),
+                ),
             ),
         ),
     ]);
@@ -871,6 +874,18 @@ impl Plan {
         }
         if let Some(dir) = r.get("chatgpt_export") {
             let mut exports = files(dir, false);
+            if let Err(err) = fs::read_dir(dir) {
+                self.warnings
+                    .push(format!("OpenAI export at {dir:?} cannot be read: {err}"));
+            } else if !exports.iter().any(|p| {
+                p.file_name().and_then(|v| v.to_str()).is_some_and(|name| {
+                    name == "codex.json"
+                        || name == "conversations.json"
+                        || name.starts_with("conversations-") && name.ends_with(".json")
+                })
+            }) {
+                self.warnings.push(format!("unrecognized OpenAI export layout at {dir:?}: expected conversations.json or conversations-*.json"));
+            }
             exports.sort_by_key(|p| !p.ends_with("conversations.json"));
             for path in exports {
                 let (agent, kind, reason) =

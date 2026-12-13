@@ -97,7 +97,7 @@ pub fn orphan_warning(p: &Paths) -> Option<String> {
         orphans.join(", ")))
 }
 
-fn hash_indexes(db: &Connection) -> rusqlite::Result<()> {
+pub(crate) fn hash_indexes(db: &Connection) -> rusqlite::Result<()> {
     for table in ["sessions", "exchanges", "thinking_blocks", "memories"] {
         let mut stmt =
             db.prepare("SELECT name FROM pragma_table_info(?) WHERE pk=0 ORDER BY cid")?;
@@ -658,3 +658,8 @@ pub(super) fn registry(paths: &Paths, cfg: &toml::Table) -> Res<()> {
         format!("{registry:#}\n"),
     )
 }
+
+#[cfg(test)]
+#[allow(non_snake_case)]
+#[path = "../../tests/ingesta/exact.rs"]
+mod exact_tests;

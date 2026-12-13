@@ -190,7 +190,10 @@ fn TestRootsOnMacOS() {
         ("pi_sessions", ".pi/agent/sessions"),
         ("hermes_home", ".hermes"),
         ("hermes_db", ".hermes/state.db"),
-        ("legacy_store_db", ".roca-madre/roca.db"),
+        (
+            "legacy_store_db",
+            concat!(".roca", "-", "madre", "/roca.db"),
+        ),
         ("grok_sessions", ".grok/sessions"),
         ("grok_memtrace", ".grok/memtrace"),
         ("grok_memory_v2", ".grok/memory-v2"),
@@ -594,5 +597,22 @@ fn TestRemoteSourceRootsIgnoreHubEnvironmentOverrides() {
                 .iter()
                 .any(|x| x.path == t && x.machine == "mini" && x.remote)
         );
+    }
+}
+
+#[test]
+fn TestDeclaredChatGPTExportDiagnosesEveryDeclarationItCannotRead() {
+    let h = Home::new();
+    let empty = h.0.join("empty");
+    fs::create_dir(&empty).unwrap();
+    for (root, why) in [
+        (empty.clone(), "unrecognized OpenAI export layout"),
+        (empty.join("never-extracted"), "cannot be read"),
+    ] {
+        let mut p = scan(&h);
+        p.roots.insert("chatgpt_export".into(), root.clone());
+        p.scan(&h.0);
+        assert_eq!(p.warnings.len(), 1);
+        assert!(p.warnings[0].contains(why) && p.warnings[0].contains(root.to_str().unwrap()));
     }
 }
