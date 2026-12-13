@@ -2,15 +2,15 @@
 use super::*;
 use crate::{port_home::paths, port_lab::Lab};
 use std::os::unix::fs::symlink;
-fn data(names: &[&str]) -> Value {
+pub(super) fn data(names: &[&str]) -> Value {
     let databases:Vec<_>=names.iter().map(|n|json!({"name":n,"path":format!("{n}.db"),"alias":format!("plugin_{n}"),"attachment":"on-demand","custody":true,"retention":"manual"})).collect();
     let semantics:Vec<_>=names.iter().map(|n|json!({"database":n,"description":"sample","questions":["How many?"],"tables":[{"name":"entries","description":"stored","columns":["id"]}]})).collect();
     json!({"schema":1,"name":"sample","binary":"roca","version":"v1","databases":databases,"semantic":{"databases":semantics}})
 }
-fn tool() -> Value {
+pub(super) fn tool() -> Value {
     json!({"schema":1,"name":"sample","version":"v1","kind":"executable","state_directory":"state"})
 }
-fn build(d: &Lab, m: &Value, files: &[(&str, &str)]) -> Result<Package> {
+pub(super) fn build(d: &Lab, m: &Value, files: &[(&str, &str)]) -> Result<Package> {
     let path = d.join("pkg");
     db::mkdir(&path)?;
     let mut sums = String::new();
@@ -26,13 +26,13 @@ fn build(d: &Lab, m: &Value, files: &[(&str, &str)]) -> Result<Package> {
     fs::write(path.join(SUMS), sums).unwrap();
     Package::inspect(path.to_str().unwrap(), &paths(d))
 }
-fn install(d: &Lab, pkg: &Package, previous: Option<&Value>) -> PathBuf {
+pub(super) fn install(d: &Lab, pkg: &Package, previous: Option<&Value>) -> PathBuf {
     let p = paths(d);
     let dir = p.plugins.join("sample");
     pkg.apply(&p, &dir, previous).unwrap();
     dir
 }
-fn packaged(d: &Lab) -> Package {
+pub(super) fn packaged(d: &Lab) -> Package {
     build(d, &data(&["records"]), &[("records.db", "seed")]).unwrap()
 }
 fn uninstall(d: &Lab) -> PathBuf {

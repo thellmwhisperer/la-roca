@@ -192,33 +192,6 @@ fn unpack(input: &mut impl Read, target: &Path) -> Result<()> {
 
 fn latest(api: &str, reference: &str) -> Result<Option<Value>> {
     let url = format!("{api}/repos/{reference}/releases/latest");
-    // The Go tests inject a loopback HTTP transport for a 404 or a tag
-    // without archives. This path is not compiled into the distributed CLI.
-    #[cfg(test)]
-    if api.starts_with("http://127.0.0.1:") {
-        let out = Command::new("/usr/bin/curl")
-            .args([
-                "-q",
-                "-sS",
-                "--max-time",
-                "10",
-                "-w",
-                "%{http_code}",
-                "--url",
-                &url,
-            ])
-            .output()
-            .map_err(err)?;
-        if !out.status.success() {
-            return Err(err(String::from_utf8_lossy(&out.stderr)));
-        }
-        if out.stdout.ends_with(b"404") {
-            return Ok(None);
-        }
-        return serde_json::from_slice(&out.stdout[..out.stdout.len() - 3])
-            .map(Some)
-            .map_err(err);
-    }
     match update::get(&url, reference, "latest release", false) {
         Ok(raw) => serde_json::from_slice(&raw).map(Some).map_err(err),
         Err(e) if e.contains("answered 404") => Ok(None),
@@ -226,8 +199,14 @@ fn latest(api: &str, reference: &str) -> Result<Option<Value>> {
     }
 }
 
-fn published(api: &str, reference: &str, dir: &Path) -> Result<bool> {
-    let Some(found) = latest(api, reference)? else {
+fn published(
+    api: &str,
+    reference: &str,
+    dir: &Path,
+    release: Option<Value>,
+    download: impl Fn(&Value) -> Result<Vec<u8>>,
+) -> Result<bool> {
+    let Some(found) = release else {
         return Ok(false);
     };
     let tag = text(&found, "tag_name");
@@ -277,8 +256,8 @@ fn published(api: &str, reference: &str, dir: &Path) -> Result<bool> {
             return Err("the release asset URL must use the selected HTTPS release origin".into());
         }
     }
-    let payload = update::download(api, reference, archive)?;
-    let checksums = update::download(api, reference, sums)?;
+    let payload = download(archive)?;
+    let checksums = download(sums)?;
     let name = text(archive, "name");
     update::verify(&payload, &checksums, name)?;
     extract(&payload, dir).map_err(|e| format!("extract plugin release archive {name}: {e}"))?;
@@ -290,21 +269,50 @@ pub(super) fn resolve(reference: &str, api: &str, remote: &str, paths: &Paths) -
         return Err("the release repository must have the shape owner/name".into());
     }
     let scratch = Scratch::create(&env::temp_dir())?;
-    if !published(api.trim_end_matches('/'), reference, &scratch.0)? {
-        let out = Command::new("git")
-            .args(["clone", "--depth", "1", "--", remote])
-            .arg(&scratch.0)
-            .env_remove("GITHUB_TOKEN")
-            .output()
-            .map_err(err)?;
-        if !out.status.success() {
-            return Err(format!(
-                "clone plugin source {reference}: exit status {}: {}",
-                out.status.code().unwrap_or(1),
-                String::from_utf8_lossy(&out.stderr).trim()
-            ));
-        }
-        let candidate = Package::inspect(scratch.0.to_str().ok_or("invalid source path")?, paths)?;
+    let api = api.trim_end_matches('/');
+    populate(
+        &scratch.0,
+        paths,
+        reference,
+        || {
+            published(
+                api,
+                reference,
+                &scratch.0,
+                latest(api, reference)?,
+                |asset| update::download(api, reference, asset),
+            )
+        },
+        || {
+            let out = Command::new("git")
+                .args(["clone", "--depth", "1", "--", remote])
+                .arg(&scratch.0)
+                .env_remove("GITHUB_TOKEN")
+                .output()
+                .map_err(err)?;
+            if !out.status.success() {
+                return Err(format!(
+                    "clone plugin source {reference}: exit status {}: {}",
+                    out.status.code().unwrap_or(1),
+                    String::from_utf8_lossy(&out.stderr).trim()
+                ));
+            }
+            Ok(())
+        },
+    )?;
+    Ok(scratch)
+}
+
+fn populate(
+    dir: &Path,
+    paths: &Paths,
+    reference: &str,
+    fetch: impl FnOnce() -> Result<bool>,
+    checkout: impl FnOnce() -> Result<()>,
+) -> Result<()> {
+    if !fetch()? {
+        checkout()?;
+        let candidate = Package::inspect(dir.to_str().ok_or("invalid source path")?, paths)?;
         if candidate.receipt["risk"] != "data-only" {
             let mut message = format!(
                 "{reference} published no plugin release archive; the repository tree is only a fallback for a release-less data-only plugin"
@@ -319,7 +327,7 @@ pub(super) fn resolve(reference: &str, api: &str, remote: &str, paths: &Paths) -
             return Err(message);
         }
     }
-    Ok(scratch)
+    Ok(())
 }
 // A direct archive may follow HTTP(S) redirects. It has no relationship
 // to the release API and must never receive its credentials.
@@ -373,6 +381,19 @@ fn download(url: &str) -> Result<Vec<u8>> {
     Ok(bytes)
 }
 
+fn remote_url(reference: &str, api: &str) -> Result<String> {
+    if !repository(reference) {
+        return Err("the release repository must have the shape owner/name".into());
+    }
+    if update::origin(api).is_none()
+        || api.contains('%')
+        || api.contains("/./")
+        || api.trim_start_matches("https://").contains("//")
+    {
+        return Err("the release API mirror must be an https base URL without credentials, query, or fragment".into());
+    }
+    Ok(format!("https://github.com/{reference}.git"))
+}
 pub(super) fn inspect(reference: &str, paths: &Paths) -> Result<Package> {
     let reference = reference.trim();
     let path = Path::new(reference);
@@ -403,14 +424,7 @@ pub(super) fn inspect(reference: &str, paths: &Paths) -> Result<Package> {
         if api.is_empty() {
             api = "https://api.github.com".to_string()
         }
-        if update::origin(&api).is_none()
-            || api.contains('%')
-            || api.contains("/./")
-            || api.trim_start_matches("https://").contains("//")
-        {
-            return Err("the release API mirror must be an https base URL without credentials, query, or fragment".into());
-        }
-        let remote = format!("https://github.com/{reference}.git");
+        let remote = remote_url(reference, &api)?;
         (
             reference.to_string(),
             resolve(reference, &api, &remote, paths)?,
@@ -423,3 +437,7 @@ pub(super) fn inspect(reference: &str, paths: &Paths) -> Result<Package> {
     package.receipt["source"] = json!(label);
     Ok(package)
 }
+
+#[cfg(all(test, unix))]
+#[path = "../../tests/port/sources.rs"]
+mod contract;
