@@ -18,6 +18,7 @@ use std::{
 mod companion;
 mod manifest;
 pub(crate) mod playground;
+pub(crate) mod recovery;
 mod source;
 #[cfg(test)]
 #[path = "../tests/native/package_source.rs"]

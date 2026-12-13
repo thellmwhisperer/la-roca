@@ -475,6 +475,9 @@ fn place_with(paths: &Paths, bin_dir: &Path, payload: impl FnOnce() -> Res<Vec<u
         .map_err(|e| format!("stage bundled plugin: {}", cause("mkdir", &probe, &e)))?;
     fs::remove_dir(&probe).map_err(err)?;
     let data = [bundles::OPS, bundles::CORPUS, bundles::CRON];
+    for bundle in data {
+        crate::packages::recovery::recover(root, bundle.name)?;
+    }
     bundles::preflight(paths, &data)?;
     sweep(root, VECTOR, true);
     let _relocation = lock_file(

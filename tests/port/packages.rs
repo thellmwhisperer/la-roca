@@ -244,3 +244,72 @@ fn TestInstallOverAnExistingPluginNamesTheExactUpdateInvocation() {
     let e = pkg.apply(&paths(&d), &dir, None).unwrap_err();
     assert!(e.contains("roca plugin update sample owner/project"));
 }
+
+#[test]
+fn TestRecoverUpdateRestoresTransferredVectorSidecars() {
+    let d = Lab::new();
+    let p = paths(&d);
+    let first = packaged(&d);
+    let dir = install(&d, &first, None);
+    fs::write(dir.join("records.db"), "retained").unwrap();
+    let previous = p.plugins.join(".sample.previous");
+    fs::rename(&dir, &previous).unwrap();
+    let mut m = data(&["records"]);
+    m["version"] = json!("v2");
+    let new = build(&d, &m, &[("records.db", "fresh")]).unwrap();
+    install(&d, &new, None);
+    for n in ["records.vector.db", "records.vector.db-wal"] {
+        fs::write(dir.join(n), n).unwrap()
+    }
+    recovery::recover(&p.plugins, "sample").unwrap();
+    assert_eq!(fs::read(dir.join("records.db")).unwrap(), b"retained");
+    for n in ["records.vector.db", "records.vector.db-wal"] {
+        assert_eq!(fs::read_to_string(dir.join(n)).unwrap(), n)
+    }
+}
+
+#[test]
+fn TestInterruptedUpdateRecoveryTombstoneConverges() {
+    for (pending, linked, empty) in [
+        (true, true, false),
+        (false, true, false),
+        (false, false, true),
+        (false, false, false),
+    ] {
+        let d = Lab::new();
+        let p = paths(&d);
+        let pkg = build(&d, &tool(), &[("roca-sample", "old")]).unwrap();
+        let dir = install(&d, &pkg, None);
+        fs::write(dir.join("state/index.db"), "remain").unwrap();
+        if pending {
+            fs::rename(&dir, p.plugins.join(".sample.previous")).unwrap();
+        }
+        let t = p.plugins.join(".sample.recovery");
+        fs::create_dir(&t).unwrap();
+        let j = t.with_added_extension("journal");
+        let proof = format!(
+            "roca-plugin-update-recovery-v1\nsample\n{}\n",
+            text(&pkg.receipt, "checksum")
+        );
+        fs::write(&j, &proof).unwrap();
+        if !empty {
+            fs::write(t.join("partial"), "bytes").unwrap();
+            let marker = t.join(".roca-update-recovery");
+            if linked {
+                fs::hard_link(&j, marker).unwrap()
+            } else {
+                fs::write(marker, proof).unwrap()
+            }
+        }
+        let result = recovery::recover(&p.plugins, "sample");
+        if linked || empty {
+            result.unwrap();
+            recovery::recover(&p.plugins, "sample").unwrap();
+            assert!(!t.exists() && !j.exists())
+        } else {
+            assert!(result.is_err());
+            assert!(t.join("partial").exists());
+        }
+        assert_eq!(fs::read(dir.join("state/index.db")).unwrap(), b"remain");
+    }
+}
