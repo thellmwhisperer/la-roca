@@ -29,7 +29,7 @@ fn resolve(
 ) -> BTreeMap<String, PathBuf> {
     roots(
         Path::new(home),
-        &toml::Value::Table(cfg.parse().unwrap()),
+        &toml::Value::Table(format!("[defaults]\n{cfg}").parse().unwrap()),
         platform,
         |k| {
             vars.iter()
@@ -448,7 +448,12 @@ fn TestWorkspaceRootsResolveSessionIdentityWithoutBecomingContent() {
         ),
         "{}",
     );
-    let p = build(&h, &format!("workspace_roots=['{}']", w.display()), None).unwrap();
+    let p = build(
+        &h,
+        &format!("[defaults]\nworkspace_roots=['{}']", w.display()),
+        None,
+    )
+    .unwrap();
     assert!(!p.scanned.contains_key("config_files"));
     assert_eq!(p.targets.len(), 1);
     assert_eq!(p.targets[0].path, path);

@@ -364,8 +364,21 @@ fn save_session(
             harness.push('/');
             harness.push_str(channel);
         }
-        let inserted=db.execute("INSERT OR IGNORE INTO sessions(session_id,source_agent,source_surface,project,started_at,ended_at,duration_minutes,title,metadata,machine) VALUES(?,?,?,?,?,?,?,?,'{}',?)",
-            params![id,ses.agent,harness,nullable(&ses.project),nullable(&ses.started),nullable(&ses.ended),millis(&ses.started,&ses.ended).filter(|_|t.kind!="session_metadata").map(|x|x/60000),nullable(&ses.title),t.machine])?;
+        let inserted=db.execute("INSERT INTO sessions(session_id,source_agent,source_surface,project,started_at,ended_at,duration_minutes,title,metadata,machine) VALUES(?,?,?,?,?,?,?,?,'{}',?) ON CONFLICT(session_id) DO NOTHING",
+            params![id,ses.agent,harness,nullable(&ses.project),nullable(&ses.started),nullable(&ses.ended),millis(&ses.started,&ses.ended).filter(|_|t.kind!="session_metadata").map(|x|x/60000),nullable(&ses.title),t.machine]);
+        let inserted = match inserted {
+            Ok(n) => n,
+            Err(err)
+                if ses.agent == "claude"
+                    && ses.exchanges.is_empty()
+                    && ses.context.is_empty()
+                    && ses.orphans.is_empty()
+                    && err.to_string().contains("idx_sessions_exact_payload") =>
+            {
+                return Ok(());
+            }
+            Err(err) => return Err(format!("register the session {id}: {err}").into()),
+        };
         if inserted == 0 {
             return Ok(());
         }

@@ -113,10 +113,7 @@ pub(crate) fn hostname() -> String {
     String::from_utf8_lossy(&buf[..end]).into_owned()
 }
 fn config<'a>(config: &'a toml::Value, key: &str) -> Option<&'a toml::Value> {
-    config
-        .get("defaults")
-        .and_then(|d| d.get(key))
-        .or_else(|| config.get(key))
+    config.get("defaults").and_then(|d| d.get(key))
 }
 fn roots(
     home: &Path,
@@ -392,9 +389,8 @@ impl Plan {
         for name in COUNTERS.split_whitespace() {
             plan.scanned.insert(name.into(), 0);
         }
-        if let Some(items) = config(&cfg, "workspace_roots").and_then(|v| v.as_array()) {
-            plan.workspace = workspace_roots(items.iter().filter_map(|v| v.as_str()), home);
-        }
+        let declared = db::config::default_list(&cfg, "workspace_roots");
+        plan.workspace = workspace_roots(declared.iter().map(String::as_str), home);
         if let Some(path) = export {
             let dir = Path::new(path);
             let first = fs::read(dir.join("conversations.json"))

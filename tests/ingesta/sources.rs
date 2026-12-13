@@ -57,7 +57,7 @@ fn TestRemoteSourceRootsIngestByMachine() {
     h.file(
         ".roca/config.toml",
         format!(
-            "workspace_roots=['/w']\n[[sources.remote]]\nmachine='mini'\nroot='{}'",
+            "[defaults]\nworkspace_roots=['/w']\n[[sources.remote]]\nmachine='mini'\nroot='{}'",
             remote.0.display()
         ),
     );
@@ -90,7 +90,7 @@ fn TestRemoteSourceRootsIngestByMachine() {
     verify();
     let later = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee";
     session(&remote, later, "/w/demo");
-    h.file(".roca/config.toml", "workspace_roots=['/w']");
+    h.file(".roca/config.toml", "[defaults]\nworkspace_roots=['/w']");
     assert_eq!(h.ingest()["errors"], 0);
     verify();
     assert_eq!(

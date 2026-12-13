@@ -4,6 +4,8 @@
 mod account;
 #[path = "ingesta/cli.rs"]
 mod cli;
+#[path = "ingesta/collisions.rs"]
+mod collisions;
 #[path = "ingesta/fingerprint.rs"]
 mod fingerprint;
 #[path = "ingesta/lab.rs"]
