@@ -319,12 +319,12 @@ fn TestResidentDropsFailedVectorClient() {
 
 // A pipe client owns a real stdio process. The synthetic companion returns
 // its PID with each answer so this assertion never scans unrelated processes.
-struct StdioSession {
+pub(crate) struct StdioSession {
     child: Child,
     replies: std::sync::mpsc::Receiver<V>,
 }
 impl StdioSession {
-    fn open(h: &Home) -> Self {
+    pub(crate) fn open(h: &Home) -> Self {
         let mut child = h
             .cmd(&["mcp", "serve"])
             .stdin(Stdio::piped())
@@ -347,10 +347,10 @@ impl StdioSession {
         s.send(&json!({"jsonrpc":"2.0","method":"notifications/initialized"}));
         s
     }
-    fn send(&mut self, v: &V) {
+    pub(crate) fn send(&mut self, v: &V) {
         writeln!(self.child.stdin.as_mut().unwrap(), "{v}").unwrap()
     }
-    fn reply(&self) -> V {
+    pub(crate) fn reply(&self) -> V {
         self.replies.recv_timeout(Duration::from_secs(15)).unwrap()
     }
     fn query(&mut self) -> i32 {
@@ -362,7 +362,7 @@ impl StdioSession {
         assert_eq!(info["count"], 3);
         info["pid"].as_i64().unwrap() as i32
     }
-    fn close(mut self) {
+    pub(crate) fn close(mut self) {
         drop(self.child.stdin.take());
         until("stdio exit", || {
             self.child

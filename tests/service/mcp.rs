@@ -6,7 +6,7 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
-fn until(why: &str, mut test: impl FnMut() -> bool) {
+pub(super) fn until(why: &str, mut test: impl FnMut() -> bool) {
     let start = Instant::now();
     while !test() {
         assert!(
@@ -122,7 +122,7 @@ impl Server<'_> {
 fn init(agent: &str) -> V {
     json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":agent,"version":"2.1.0"}}})
 }
-fn rpc(id: i64, name: &str, args: V) -> V {
+pub(super) fn rpc(id: i64, name: &str, args: V) -> V {
     json!({"jsonrpc":"2.0","id":id,"method":"tools/call","params":{"name":name,"arguments":args}})
 }
 impl Session {
@@ -168,7 +168,7 @@ impl Session {
         self.call("roca_exec", json!({"sql":sql}))
     }
 }
-fn render(v: &V) -> &str {
+pub(super) fn render(v: &V) -> &str {
     v["content"][0]["text"].as_str().unwrap()
 }
 fn no_structured(v: &V) {
@@ -686,3 +686,7 @@ mod playground;
 mod resident;
 #[path = "vectors.rs"]
 mod vectors;
+pub(super) use vectors::StdioSession;
+pub(super) fn owned_resident(h: &Home) -> impl Drop + '_ {
+    server(h)
+}

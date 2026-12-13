@@ -331,8 +331,12 @@ fn initialize(p: &Paths, ro: bool, cancelled: &AtomicBool) -> Result<Vec<rusqlit
         }
     };
     check()?;
-    let mut handles = vec![db::open(p, ro, false)?];
+    let mut handles = Vec::new();
     if !ro {
+        // A replacement may start while the old resident still owns live
+        // WAL files. SQLite shares its first mapping of each -shm file in
+        // this process. Establish writable mappings before read-only ATTACH.
+        db::prepare_service(p, false, false)?;
         for file in [&p.ops, &p.corpus] {
             check()?;
             if file.is_file() {
@@ -340,6 +344,8 @@ fn initialize(p: &Paths, ro: bool, cancelled: &AtomicBool) -> Result<Vec<rusqlit
             }
         }
     }
+    check()?;
+    handles.push(db::open(p, ro, false)?);
     check()?;
     Ok(handles)
 }

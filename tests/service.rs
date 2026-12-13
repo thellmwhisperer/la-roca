@@ -169,6 +169,8 @@ fn scalar<T: rusqlite::types::FromSql>(db: &Connection, sql: &str) -> T {
 fn count(db: &Connection, sql: &str) -> i64 {
     scalar(db, sql)
 }
+#[path = "service/domain.rs"]
+mod domain;
 #[path = "service/health.rs"]
 mod health;
 #[path = "service/hybrid.rs"]
