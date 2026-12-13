@@ -27,7 +27,10 @@ pub(super) fn compact(db: &Connection) -> SqlResult<bool> {
         return Ok(false);
     }
     // Park the entire old key space below zero to avoid transient collisions.
+    // Aliases still point to the old keys until the next UPDATE; validate
+    // their foreign keys once the surrounding schema transaction commits.
     db.execute_batch("
+        PRAGMA defer_foreign_keys=ON;
         DROP TRIGGER IF EXISTS memories_ai;
         DROP TRIGGER IF EXISTS memories_ad;
         DROP TRIGGER IF EXISTS memories_au;
@@ -82,31 +85,42 @@ fn locator(raw: &str, old: &str, stable: &str, new: &str) -> Option<String> {
     )
 }
 
-/// The integer IDs have changed but the text and existing embeddings have not.
-/// Work on the ordinary SQLite tables only. No model or extension is needed.
-pub(super) fn remap_sidecar(path: &Path, source: &Connection) -> SqlResult<()> {
-    let file = path.with_extension("vector.db");
-    if !file.exists() {
-        return Ok(());
-    }
-    let mut sidecar = Connection::open_with_flags(file, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
-    if !has_table(&sidecar, "chunks")? {
-        return Ok(());
+fn stale_legacy_ids(sidecar: &Connection, path: &Path) -> SqlResult<bool> {
+    if !path.is_file() || !has_table(sidecar, "chunks")? {
+        return Ok(false);
     }
     sidecar.execute("ATTACH DATABASE ? AS ops", [ro_uri(path)])?;
-    let stale: bool = sidecar.query_row(
-        "SELECT EXISTS (
+    let stale = (|| {
+        let legacy:bool=sidecar.query_row("SELECT EXISTS(SELECT 1 FROM pragma_table_info('memories','ops') WHERE name='legacy_id')",[],|r|r.get(0))?;
+        if !legacy {
+            return Ok(false);
+        }
+        sidecar.query_row(
+            "SELECT EXISTS (
         SELECT 1 FROM ops.memories m WHERE legacy_id IS NOT NULL AND id<>legacy_id
         AND EXISTS (SELECT 1 FROM chunks c WHERE c.source_kind='memories'
             AND c.source_id IN (CAST(m.legacy_id AS TEXT),'memories/'||m.legacy_id)))",
-        [],
-        |r| r.get(0),
-    )?;
+            [],
+            |r| r.get(0),
+        )
+    })();
     sidecar.execute("DETACH DATABASE ops", [])?;
-    if !stale {
-        return Ok(());
+    stale
+}
+
+/// The integer IDs have changed but the text and existing embeddings have not.
+/// Work on the ordinary SQLite tables only. No model or extension is needed.
+pub(super) fn remap_sidecar(path: &Path, source: &Connection) -> SqlResult<usize> {
+    let file = path.with_extension("vector.db");
+    if !file.exists() {
+        return Ok(0);
+    }
+    let mut sidecar = Connection::open_with_flags(file, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
+    if !stale_legacy_ids(&sidecar, path)? {
+        return Ok(0);
     }
     let tx = sidecar.transaction()?;
+    let mut changed = 0;
     let sources = has_table(&tx, "sources")?;
     let mut mappings = source.prepare(
         "SELECT cast(legacy_id AS TEXT),cast(id AS TEXT)
@@ -125,7 +139,7 @@ pub(super) fn remap_sidecar(path: &Path, source: &Connection) -> SqlResult<()> {
         if present {
             continue;
         }
-        tx.execute(
+        changed += tx.execute(
             "UPDATE chunks SET source_id=? WHERE source_kind='memories'
             AND source_id IN (?,?)",
             (&current, &previous, &old),
@@ -151,7 +165,8 @@ pub(super) fn remap_sidecar(path: &Path, source: &Connection) -> SqlResult<()> {
             )?;
         }
     }
-    tx.commit()
+    tx.commit()?;
+    Ok(changed)
 }
 
 pub(super) fn backfill(db: &Connection) -> SqlResult<()> {
@@ -250,3 +265,7 @@ pub(in crate::db) fn provenance(db: &Connection) -> SqlResult<()> {
             AND sessions.source_surface='Grok Build')",
     )
 }
+
+#[cfg(test)]
+#[path = "../../../tests/service/ops.rs"]
+mod ops_tests;
