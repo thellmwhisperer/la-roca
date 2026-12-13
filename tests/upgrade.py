@@ -1,5 +1,6 @@
 """Rehearse a release with the previous binaries serving real requests."""
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import ThreadingHTTPServer
+from release_server import Channel, certificate
 import hashlib
 import json
 import os
@@ -7,7 +8,6 @@ from pathlib import Path
 import platform
 import select
 import shutil
-import ssl
 import subprocess as sp
 import sys
 import tempfile
@@ -19,37 +19,6 @@ REPO = "fixture/roca"
 OLD, NEW = [Path(p).resolve() for p in sys.argv[1:]]
 HELLO = dict(jsonrpc="2.0", id=1, method="initialize", params=dict(
     protocolVersion="2025-06-18", capabilities={}, clientInfo=dict(name="upgrade", version="1")))
-
-
-class Channel(BaseHTTPRequestHandler):
-    def do_GET(self):
-        body = self.server.assets.get(self.path)
-        if body is None:
-            self.send_error(404)
-            return
-        self.send_response(200)
-        self.send_header("Content-Length", str(len(body)))
-        self.end_headers()
-        self.wfile.write(body)
-        self.server.access.append(self.path)
-
-    def log_message(self, *args):
-        pass
-
-
-def certificate(lab):
-    cert = lab / 'tls-ca.pem'
-    key = lab / 'key.pem'
-    config = lab / 'openssl.cnf'
-    config.write_text('[req]\nprompt = no\ndistinguished_name = dn\nx509_extensions = ext\n'
-                      '[dn]\nCN = 127.0.0.1\n[ext]\nsubjectAltName = IP:127.0.0.1\n'
-                      'basicConstraints = critical,CA:TRUE\n')
-    sp.run(['/usr/bin/openssl', 'req', '-x509', '-nodes', '-newkey', 'rsa:2048',
-            '-keyout', key, '-out', cert, '-days', '1', '-config', config],
-           env=dict(HOME=str(lab), TMPDIR=str(lab)), cwd=lab, capture_output=True, check=True)
-    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-    context.load_cert_chain(cert, key)
-    return context
 
 
 def wait_for(condition):
