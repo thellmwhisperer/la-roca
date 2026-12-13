@@ -8,3 +8,5 @@ mod fingerprint;
 mod lab;
 #[path = "ingesta/memories.rs"]
 mod memories;
+#[path = "ingesta/sources.rs"]
+mod sources;

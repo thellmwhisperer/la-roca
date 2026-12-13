@@ -118,24 +118,25 @@ fn config<'a>(config: &'a toml::Value, key: &str) -> Option<&'a toml::Value> {
         .and_then(|d| d.get(key))
         .or_else(|| config.get(key))
 }
-fn roots(home: &Path, cfg: &toml::Value, remote: bool) -> BTreeMap<String, PathBuf> {
+fn roots(
+    home: &Path,
+    cfg: &toml::Value,
+    platform: &str,
+    getenv: impl Fn(&str) -> Option<String>,
+) -> BTreeMap<String, PathBuf> {
     let pick = |key: &str, fallback: PathBuf| {
         let val = config(cfg, key)
             .and_then(|x| x.as_str())
             .filter(|x| !x.is_empty())
             .map(String::from)
-            .or_else(|| {
-                if remote {
-                    None
-                } else {
-                    env::var(key.to_uppercase()).ok().filter(|x| !x.is_empty())
-                }
-            });
+            .or_else(|| getenv(&key.to_uppercase()).filter(|v| !v.is_empty()));
         val.map(|x| expand(&x, home)).unwrap_or(fallback)
     };
-    let darwin = cfg!(target_os = "macos");
+    let darwin = platform == "macos";
     let support = if darwin {
         home.join("Library/Application Support")
+    } else if platform == "windows" {
+        pick("appdata", home.join("AppData/Roaming"))
     } else {
         pick("xdg_config_home", home.join(".config"))
     };
@@ -143,8 +144,12 @@ fn roots(home: &Path, cfg: &toml::Value, remote: bool) -> BTreeMap<String, PathB
     let pi = pick("pi_root", home.join(".pi"));
     let hermes = pick("hermes_home", home.join(".hermes"));
     let zcode = pick("zcode_storage_dir", home.join(".zcode/")).join("cli");
-    let data = pick("xdg_data_home", home.join(".local/share"));
-    BTreeMap::from([
+    let data = if platform == "windows" {
+        pick("localappdata", home.join("AppData/Local"))
+    } else {
+        pick("xdg_data_home", home.join(".local/share"))
+    };
+    let mut result = BTreeMap::from([
         (
             "claude_projects".into(),
             pick("claude_projects_root", home.join(".claude/projects")),
@@ -208,49 +213,120 @@ fn roots(home: &Path, cfg: &toml::Value, remote: bool) -> BTreeMap<String, PathB
                 pick("roca_madre_db_path", home.join(".roca-madre/roca.db")),
             ),
         ),
-    ])
+    ]);
+    if platform == "windows" {
+        for path in result.values_mut() {
+            *path = PathBuf::from(path.to_string_lossy().replace('/', "\\"));
+        }
+    }
+    result
+}
+
+fn workspace_roots<'a>(declared: impl Iterator<Item = &'a str>, home: &Path) -> Vec<String> {
+    let mut values = vec![];
+    for item in declared {
+        let path = expand(item.trim(), home);
+        let raw = path.to_string_lossy();
+        let trimmed = raw.trim_end_matches(['/', '\\']);
+        let root = if trimmed.is_empty() {
+            raw.get(..1).unwrap_or("")
+        } else {
+            trimmed
+        }
+        .to_owned();
+        if !root.is_empty() && !values.contains(&root) {
+            values.push(root)
+        }
+    }
+    values
+}
+
+fn encode(path: &str) -> String {
+    path.chars()
+        .map(|x| if x.is_ascii_alphanumeric() { x } else { '-' })
+        .collect()
+}
+
+fn encoded_absolute(name: &str) -> bool {
+    name.starts_with('-')
+        || (name.as_bytes().first().is_some_and(u8::is_ascii_alphabetic)
+            && name.get(1..3) == Some("--"))
+}
+
+fn spellings(root: &str) -> Vec<(String, bool)> {
+    let drive = root.as_bytes().first().is_some_and(u8::is_ascii_alphabetic)
+        && root.as_bytes().get(1) == Some(&b':');
+    let mut roots = vec![(encode(root), drive || root.contains('\\'))];
+    if drive {
+        let rest = root[2..].trim_start_matches(['\\', '/']);
+        roots.push((
+            encode(&format!("/mnt/{}/{rest}", root[..1].to_ascii_lowercase())),
+            false,
+        ));
+    } else if let Some((drive, path)) = root.strip_prefix("/mnt/").and_then(|s| s.split_once('/'))
+        && drive.len() == 1
+        && drive.as_bytes()[0].is_ascii_alphabetic()
+    {
+        roots.push((encode(&format!("{drive}:\\{path}")), true));
+    }
+    roots
+}
+fn project_from_dir(name: &str, workspace: &[String]) -> Option<String> {
+    if !encoded_absolute(name) {
+        return Some(name.into());
+    }
+    workspace
+        .iter()
+        .filter(|root| !base(root).is_empty())
+        .flat_map(|root| spellings(root))
+        .filter_map(|(root, windows)| {
+            let prefix = format!("{root}-");
+            let part = name.get(..prefix.len())?;
+            let candidate = &name[prefix.len()..];
+            ((part == prefix || (windows && part.eq_ignore_ascii_case(&prefix)))
+                && !candidate.is_empty()
+                && !encoded_absolute(candidate))
+            .then_some(candidate)
+        })
+        .min_by_key(|v| v.len())
+        .map(String::from)
+}
+
+fn metadata_project(cwd: &str) -> String {
+    if cwd.starts_with("/sessions/") {
+        String::new()
+    } else {
+        base(cwd)
+    }
+}
+fn first_claude_cwd(reader: impl std::io::BufRead) -> Option<String> {
+    reader.lines().map_while(Result::ok).find_map(|line| {
+        let v = serde_json::from_str::<Value>(&line).ok()?;
+        let cwd = s(&v["cwd"]);
+        (!metadata_project(cwd).is_empty()).then(|| cwd.into())
+    })
 }
 fn claude_project(dir: &Path, names: &[PathBuf], workspace: &[String], projects: &Value) -> String {
     for file in names {
-        if let Ok(fd) = fs::File::open(file) {
-            use std::io::BufRead;
-            for line in std::io::BufReader::new(fd)
-                .lines()
-                .map_while(Result::ok)
-                .take(128)
-            {
-                if let Ok(v) = serde_json::from_str::<Value>(&line) {
-                    let cwd = s(&v["cwd"]);
-                    if !cwd.is_empty() && !cwd.starts_with("/sessions/") {
-                        return base(cwd);
-                    }
-                }
-            }
+        if let Ok(fd) = fs::File::open(file)
+            && let Some(cwd) = first_claude_cwd(std::io::BufReader::new(fd))
+        {
+            return metadata_project(&cwd);
         }
     }
     let name = dir.file_name().unwrap_or_default().to_string_lossy();
-    if !name.starts_with('-') && !name.get(1..3).is_some_and(|x| x == "--") {
-        return name.into_owned();
-    }
-    let encode = |raw: &str| {
-        raw.chars()
-            .map(|x| if x.is_ascii_alphanumeric() { x } else { '-' })
-            .collect::<String>()
-    };
-    if let Some(known) = projects.as_object() {
+    if encoded_absolute(&name)
+        && let Some(known) = projects.as_object()
+    {
         for path in known.keys() {
             if encode(path) == name {
                 return base(path);
             }
         }
     }
-    workspace
-        .iter()
-        .filter_map(|root| name.strip_prefix(&format!("{}-", encode(root))))
-        .min_by_key(|v| v.len())
-        .unwrap_or("")
-        .to_owned()
+    project_from_dir(&name, workspace).unwrap_or_default()
 }
+const RUNNER: &str = "La Roca local-binary runner session is excluded";
 impl Plan {
     pub fn missing(&self) -> Vec<&'static str> {
         AGENTS
@@ -296,24 +372,25 @@ impl Plan {
             .parse::<toml::Table>()
             .unwrap_or_default()
             .into();
+        Self::build(home, cfg, export, env::consts::OS, |key| env::var(key).ok())
+    }
+    fn build(
+        home: &Path,
+        cfg: toml::Value,
+        export: Option<&str>,
+        platform: &str,
+        getenv: impl Fn(&str) -> Option<String>,
+    ) -> Result<Self, String> {
         let mut plan = Self {
             machine: hostname(),
-            roots: roots(home, &cfg, false),
+            roots: roots(home, &cfg, platform, getenv),
             ..Self::default()
         };
         for name in COUNTERS.split_whitespace() {
             plan.scanned.insert(name.into(), 0);
         }
         if let Some(items) = config(&cfg, "workspace_roots").and_then(|v| v.as_array()) {
-            for item in items.iter().filter_map(|v| v.as_str()) {
-                let root = expand(item, home)
-                    .to_string_lossy()
-                    .trim_end_matches('/')
-                    .to_string();
-                if !root.is_empty() && !plan.workspace.contains(&root) {
-                    plan.workspace.push(root);
-                }
-            }
+            plan.workspace = workspace_roots(items.iter().filter_map(|v| v.as_str()), home);
         }
         if let Some(path) = export {
             let dir = Path::new(path);
@@ -351,7 +428,7 @@ impl Plan {
             .and_then(|v| v.as_array())
         {
             let mut seen = HashMap::from([(
-                home.canonicalize().unwrap_or_else(|_| home.clone()),
+                home.canonicalize().unwrap_or_else(|_| home.to_path_buf()),
                 "the local HOME".to_owned(),
             )]);
             for src in remotes {
@@ -372,7 +449,12 @@ impl Plan {
                     plan.roots.insert(format!("remote.{machine}"), root.clone());
                     let old = std::mem::replace(
                         &mut plan.roots,
-                        roots(&root, &toml::Value::Table(Default::default()), true),
+                        roots(
+                            &root,
+                            &toml::Value::Table(Default::default()),
+                            platform,
+                            |_| None,
+                        ),
                     );
                     plan.machine = machine.into();
                     plan.remote = true;
@@ -385,6 +467,9 @@ impl Plan {
     }
     fn scan(&mut self, home: &Path) {
         let r = self.roots.clone();
+        let local = home.join(".roca/runner");
+        let runners = [local.clone(), local.canonicalize().unwrap_or(local)];
+
         self.detect("claude", r["claude_projects"].exists());
         self.detect("claude-desktop", r["claude_desktop_sessions"].exists());
         self.detect("claude-web", r.contains_key("claude_export"));
@@ -427,6 +512,22 @@ impl Plan {
                 .filter(|p| uuid.is_match(&p.file_name().unwrap().to_string_lossy()))
                 .cloned()
                 .collect::<Vec<_>>();
+            if runners.iter().any(|p| {
+                dir.file_name().unwrap_or_default().to_string_lossy()
+                    == encode(&p.to_string_lossy())
+            }) {
+                for path in names {
+                    self.add(
+                        "session_files",
+                        "claude",
+                        "claude_session",
+                        path,
+                        "",
+                        RUNNER,
+                    );
+                }
+                continue;
+            }
             let project = claude_project(&dir, &names, &self.workspace, &projects["projects"]);
             if project.is_empty() && !all.is_empty() {
                 ambiguous += 1;
@@ -646,6 +747,14 @@ impl Plan {
         for (path, project) in children {
             self.add("subagent_files", "claude", "subagent", path, &project, "");
         }
+        if let Err(e) = fs::read_dir(&r["pi_root"])
+            && e.kind() != std::io::ErrorKind::NotFound
+        {
+            self.warnings.push(format!(
+                "Pi root cannot be read at {:?} ({e})",
+                r["pi_root"]
+            ));
+        }
         let mut seen = HashSet::new();
         for path in files(&r["pi_root"], true).into_iter().chain(
             files(&r["pi_sessions"], true)
@@ -657,7 +766,7 @@ impl Plan {
             }
             let reason = path
                 .strip_prefix(&r["pi_root"])
-                .map(|relative| pi_exclusion(&relative.to_string_lossy()))
+                .map(|relative| pi_exclusion(&relative.to_string_lossy().replace('\\', "/")))
                 .unwrap_or("");
             if reason.is_empty() {
                 self.add("pi_session_files", "pi", "pi_session", path, "", "");
@@ -692,9 +801,21 @@ impl Plan {
             let project = dir
                 .parent()
                 .and_then(Path::file_name)
-                .map(|v| base(&local::path_decode(&v.to_string_lossy())))
+                .map(|v| local::path_decode(&v.to_string_lossy()))
                 .unwrap_or_default();
-            self.add("grok_session_files", "grok", kind, path, &project, "");
+            let reason = if runners.iter().any(|p| p == Path::new(&project)) {
+                RUNNER
+            } else {
+                ""
+            };
+            self.add(
+                "grok_session_files",
+                "grok",
+                kind,
+                path,
+                &base(&project),
+                reason,
+            );
         }
         for (agent, kind) in [
             ("opencode", "opencode_database"),
@@ -842,3 +963,8 @@ impl Plan {
         }
     }
 }
+
+#[cfg(test)]
+#[allow(non_snake_case)]
+#[path = "../../tests/ingesta/scan.rs"]
+mod tests;
