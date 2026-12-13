@@ -227,8 +227,17 @@ fn save_sessions(
 ) -> rusqlite::Result<()> {
     let mut keep = HashSet::new();
     for row in &items.sessions {
-        if insert(db, "sessions", SESSION, row, machine)? {
-            keep.insert(s(&row["session_id"]));
+        // Claim the original identity before adding the local exchange map.
+        // A collision at this step skips all children of the imported alias.
+        let mut claim = row.clone();
+        claim["metadata"] = json!({});
+        if insert(db, "sessions", SESSION, &claim, machine)? {
+            let id = s(&row["session_id"]);
+            keep.insert(id);
+            db.execute(
+                "UPDATE sessions SET metadata=? WHERE session_id=?",
+                (go_json(&row["metadata"]), id),
+            )?;
         }
     }
     counts["sessions"] = json!(keep.len());
@@ -248,7 +257,7 @@ fn save_sessions(
 }
 pub(super) fn ingest(
     db: &Connection,
-    ops: Option<&Path>,
+    ops: Option<&Connection>,
     t: &Target,
     fp: &str,
     out: &mut Value,
@@ -266,9 +275,8 @@ pub(super) fn ingest(
     };
     let mut counts = source_counts();
     let write = (|| -> Result<(), String> {
-        if let Some(path) = ops {
-            save_memories(&db::connect(path, false)?, &items.memories, &mut counts)
-                .map_err(str_err)?;
+        if let Some(store) = ops {
+            save_memories(store, &items.memories, &mut counts).map_err(str_err)?;
         }
         let tx = db.unchecked_transaction().map_err(str_err)?;
         let mut landed = counts.clone();

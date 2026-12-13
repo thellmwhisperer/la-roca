@@ -1,7 +1,5 @@
 use super::*;
-#[path = "lab.rs"]
-mod lab;
-use lab::Home;
+use crate::ingest::test_home::Home;
 const ZCODE: &str = include_str!("../../internal/ingest/testdata/zcode-content.sql");
 const OPENCODE: &str = include_str!("../../internal/ingest/testdata/opencode-content.sql");
 fn source(h: &Home, agent: &'static str, statements: &[&str]) -> Target {

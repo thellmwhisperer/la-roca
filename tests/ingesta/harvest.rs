@@ -1,7 +1,5 @@
 use super::*;
-#[path = "lab.rs"]
-mod lab;
-use lab::Home;
+use crate::ingest::test_home::Home;
 const SESSION: &str = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee";
 fn transcript(i: usize) -> String {
     let at = format!("2026-08-01T10:00:{:02}Z", i * 10);
@@ -78,6 +76,7 @@ impl Source {
             bytes.len(),
             prior.as_deref(),
             &HashSet::new(),
+            None,
         )
         .unwrap();
         records

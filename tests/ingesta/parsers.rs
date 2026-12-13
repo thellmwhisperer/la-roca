@@ -1,7 +1,5 @@
 use super::*;
-#[path = "lab.rs"]
-mod lab;
-use lab::Home;
+use crate::ingest::test_home::Home;
 
 const CLAUDE: &str = r##"
 {"type":"user","timestamp":"2026-08-01T10:00:00.000Z","cwd":"/w/demo","message":{"content":"how many memories are there"}}

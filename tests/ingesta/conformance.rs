@@ -1,8 +1,6 @@
 use super::*;
+use crate::ingest::test_home::Home;
 use roca::parser_registry::{Registration, lookup, registered};
-#[path = "lab.rs"]
-mod lab;
-use lab::Home;
 fn catalogue() -> Vec<(Value, Vec<u8>)> {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("pkg/parsers/testdata/conformance");
     let mut data = vec![];

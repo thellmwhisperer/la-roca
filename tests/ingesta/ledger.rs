@@ -1,7 +1,5 @@
 use super::*;
-#[path = "lab.rs"]
-mod lab;
-use lab::Home;
+use crate::ingest::test_home::Home;
 const ROWS: &str = "synthetic-rows";
 const DEST: &str = "synthetic-destination";
 fn ledger(h: &Home) -> Connection {

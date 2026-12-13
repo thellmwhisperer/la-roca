@@ -23,6 +23,9 @@ mod local;
 mod progress;
 mod reconcile;
 mod scan;
+#[cfg(test)]
+#[path = "../tests/ingesta/lab.rs"]
+pub(crate) mod test_home;
 mod write;
 pub(crate) use reconcile::record_remaps;
 mod export;
@@ -315,7 +318,13 @@ fn harvest(paths: &Paths, plan: Plan, run: Run<'_>, started: Instant) -> Result<
     };
     let mut db = db::connect(corpus, read_only).map_err(str_err)?;
     let ops = if paths.ops.is_file() && db::ops_enabled(paths) {
-        Some(db::connect(&paths.ops, true).map_err(str_err)?)
+        Some(
+            db::connect(
+                &paths.ops,
+                read_only || dry || !plan.targets.iter().any(|t| t.agent == "legacy-store"),
+            )
+            .map_err(str_err)?,
+        )
     } else {
         None
     };
@@ -514,14 +523,7 @@ fn harvest(paths: &Paths, plan: Plan, run: Run<'_>, started: Instant) -> Result<
             continue;
         }
         if t.agent == "legacy-store" {
-            legacy::ingest(
-                &db,
-                ops.as_ref().map(|_| paths.ops.as_path()),
-                t,
-                &fingerprint,
-                &mut out,
-                st,
-            )?;
+            legacy::ingest(&db, ops.as_ref(), t, &fingerprint, &mut out, st)?;
             st.ms += start.elapsed().as_millis();
             continue;
         }

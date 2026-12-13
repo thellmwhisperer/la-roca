@@ -1,7 +1,5 @@
 use super::*;
-#[path = "lab.rs"]
-mod lab;
-use lab::Home;
+use crate::ingest::test_home::Home;
 
 fn decode(root: &str, name: &str) -> Option<String> {
     project_from_dir(

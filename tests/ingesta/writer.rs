@@ -435,6 +435,7 @@ fn ingest_source(
         content.len(),
         None,
         &HashSet::new(),
+        None,
     )?;
     Ok((counts, records))
 }

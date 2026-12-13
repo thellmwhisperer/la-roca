@@ -1,7 +1,5 @@
 use super::*;
-#[path = "lab.rs"]
-mod lab;
-use lab::Home;
+use crate::ingest::test_home::Home;
 const STORE: &[u8] = include_bytes!("../../pkg/parsers/testdata/conformance/cursor-store/store.db");
 const SIDE: &[u8] = include_bytes!("../../pkg/parsers/testdata/conformance/cursor-store/meta.json");
 const STATE: &[u8] =
