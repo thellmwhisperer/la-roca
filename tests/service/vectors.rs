@@ -316,3 +316,96 @@ fn TestResidentDropsFailedVectorClient() {
         }
     }
 }
+
+// A pipe client owns a real stdio process. The synthetic companion returns
+// its PID with each answer so this assertion never scans unrelated processes.
+struct StdioSession {
+    child: Child,
+    replies: std::sync::mpsc::Receiver<V>,
+}
+impl StdioSession {
+    fn open(h: &Home) -> Self {
+        let mut child = h
+            .cmd(&["mcp", "serve"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        let pipe = child.stdout.take().unwrap();
+        let (tx, replies) = std::sync::mpsc::channel();
+        thread::spawn(move || {
+            for line in BufReader::new(pipe).lines().map_while(Result::ok) {
+                if tx.send(serde_json::from_str(&line).unwrap()).is_err() {
+                    break;
+                }
+            }
+        });
+        let mut s = Self { child, replies };
+        s.send(&init("codex"));
+        assert_eq!(s.reply()["result"]["serverInfo"]["name"], "roca");
+        s.send(&json!({"jsonrpc":"2.0","method":"notifications/initialized"}));
+        s
+    }
+    fn send(&mut self, v: &V) {
+        writeln!(self.child.stdin.as_mut().unwrap(), "{v}").unwrap()
+    }
+    fn reply(&self) -> V {
+        self.replies.recv_timeout(Duration::from_secs(15)).unwrap()
+    }
+    fn query(&mut self) -> i32 {
+        self.send(&rpc(2, QUERY, json!({"query":"harbor lantern","k":3})));
+        let v = self.reply();
+        assert_eq!(v["id"], 2);
+        let info: V = serde_json::from_str(render(&v["result"])).unwrap();
+        assert_eq!(info["prompt"], "harbor lantern");
+        assert_eq!(info["count"], 3);
+        info["pid"].as_i64().unwrap() as i32
+    }
+    fn close(mut self) {
+        drop(self.child.stdin.take());
+        until("stdio exit", || {
+            self.child
+                .try_wait()
+                .unwrap()
+                .is_some_and(|status| status.success())
+        })
+    }
+}
+impl Drop for StdioSession {
+    fn drop(&mut self) {
+        if self.child.try_wait().ok().flatten().is_none() {
+            let _ = self.child.kill();
+        }
+        let _ = self.child.wait();
+    }
+}
+#[test]
+fn TestVectorResidentProcessCountEvidence() {
+    let h = shared();
+    let host = server_with(&h, &[("ROCA_VECTOR_RESIDENT_IDLE", "1s")]);
+    let mut clients = (0..3).map(|_| StdioSession::open(&h)).collect::<Vec<_>>();
+    let ids = clients
+        .iter()
+        .map(|s| s.child.id())
+        .collect::<std::collections::BTreeSet<_>>();
+    assert_eq!(ids.len(), 3);
+    assert!(!ids.contains(&host.child.id()));
+    let pid = clients[0].query();
+    assert!(pid > 1 && !ids.contains(&(pid as u32)));
+    for client in clients.iter_mut().skip(1) {
+        assert_eq!(client.query(), pid)
+    }
+    clients.remove(0).close();
+    assert_eq!(clients[0].query(), pid);
+    assert_eq!(
+        fs::read_to_string(h.path("launched")).unwrap().trim(),
+        pid.to_string()
+    );
+    for client in clients {
+        client.close()
+    }
+    check_exit(&h);
+    // SAFETY: signal zero checks only the PID returned by this test's child.
+    until("vector worker reaped",||unsafe{libc::kill(pid,0)!=0}&&std::io::Error::last_os_error().raw_os_error()==Some(libc::ESRCH))
+}
