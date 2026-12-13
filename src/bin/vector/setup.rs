@@ -54,9 +54,24 @@ pub struct Request {
     pub root: PathBuf,
 }
 pub fn spawn(r: Request) -> Result<bool, String> {
-    spawn_worker(r, false)
+    spawn_worker(r, false, &[])
 }
-pub fn spawn_worker(r: Request, progress: bool) -> Result<bool, String> {
+fn worker_command(exe: PathBuf, args: &[String]) -> Command {
+    let mut cmd = Command::new(exe);
+    for arg in args {
+        match arg.as_str() {
+            "--accelerate" | "--accelerate=true" => {
+                cmd.env("ROCA_VECTOR_WRITER_GPU", "1");
+            }
+            "--accelerate=false" => {
+                cmd.env("ROCA_VECTOR_WRITER_GPU", "0");
+            }
+            _ => (),
+        }
+    }
+    cmd
+}
+pub fn spawn_worker(r: Request, progress: bool, args: &[String]) -> Result<bool, String> {
     use roca::platform::process::CommandExt;
     if check_claim(&r.state).is_err() {
         return Ok(true);
@@ -67,7 +82,7 @@ pub fn spawn_worker(r: Request, progress: bool) -> Result<bool, String> {
         .mode(0o600)
         .open(r.state.join("worker.log"))
         .map_err(|e| e.to_string())?;
-    let mut command = Command::new(r.exe);
+    let mut command = worker_command(r.exe, args);
     #[cfg(unix)]
     if progress {
         // Keep the launcher's progress pipe open until the worker exits.
@@ -333,3 +348,7 @@ pub fn host() -> std::ffi::OsString {
         .filter(|v| !v.is_empty())
         .unwrap_or_else(|| "roca".into())
 }
+
+#[cfg(all(test, unix))]
+#[path = "../../../tests/port/worker.rs"]
+mod contract;

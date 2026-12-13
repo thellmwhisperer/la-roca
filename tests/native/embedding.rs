@@ -1,10 +1,11 @@
+#![allow(non_snake_case)]
 use super::*;
 use serde_json::Value;
 
 use std::sync::atomic::AtomicUsize;
 
 #[test]
-fn actual_backend() {
+fn TestSelectedBackendReflectsActualAcceleration() {
     for (layers, gpu, expected) in [
         (99, true, ("metal", "")),
         (99, false, ("cpu", "accelerator unavailable")),
@@ -84,7 +85,7 @@ fn fake(timeout: u64, run: impl Fn(&str) + Send + 'static) -> Native {
     })
 }
 #[test]
-fn watchdog_per_item_and_deadline() {
+fn TestNativeEmbedBatchWatchdog() {
     for (stall, deadline) in [(false, false), (true, false), (false, true)] {
         let calls = Arc::new(AtomicUsize::new(0));
         let copy = calls.clone();
@@ -120,7 +121,7 @@ fn watchdog_per_item_and_deadline() {
     }
 }
 #[test]
-fn fails_instead_of_hanging() {
+fn TestNativeEmbedFailsInsteadOfHanging() {
     let e = fake(50, |_| thread::sleep(Duration::from_secs(2)));
     let start = Instant::now();
     assert_eq!(
@@ -130,7 +131,7 @@ fn fails_instead_of_hanging() {
     assert!(start.elapsed() < Duration::from_secs(1));
 }
 #[test]
-fn late_open_retains_ownership() {
+fn TestOpenPreferredRetainsOwnershipUntilLateOpenCompletes() {
     let (tx, rx) = mpsc::channel();
     let (signal, done) = mpsc::channel();
     struct Token(mpsc::Sender<()>);
@@ -163,7 +164,7 @@ fn late_open_retains_ownership() {
     done.recv_timeout(Duration::from_secs(1)).unwrap();
 }
 #[test]
-fn waiting_deadline_active_cancellation_and_serialization() {
+fn TestNativeEmbedPreservesWaitingCallerDeadline() {
     let (tx, rx) = mpsc::channel();
     let live = AtomicBool::new(false);
     let e = fake(1000, move |_| {
@@ -192,4 +193,170 @@ fn waiting_deadline_active_cancellation_and_serialization() {
         let b = s.spawn(|| e.embed(setup::MODEL, &["b".into()], "").unwrap());
         assert_eq!(a.join().unwrap(), b.join().unwrap());
     })
+}
+#[test]
+fn TestWriterPolicyForCommandPicksTheOccasion() {
+    for (bulk, layers) in [(true, 99), (false, 0)] {
+        let p = Policy::resolve(true, bulk, &[], "");
+        assert_eq!(p.layers, layers);
+        assert!(!p.reason.is_empty());
+    }
+}
+
+#[test]
+fn TestWorkerDefaultsToABulkBuild() {
+    assert_eq!(
+        Policy::resolve(true, true, &[], "").reason,
+        "bulk build default"
+    );
+}
+
+#[test]
+fn TestPolicyDecidesByOccasionAndLever() {
+    for bulk in [false, true] {
+        for (lever, layers) in [("on", 99), ("off", 0)] {
+            assert_eq!(Policy::resolve(true, bulk, &[], lever).layers, layers);
+        }
+    }
+}
+
+#[test]
+fn TestPolicyWithoutAcceleratorStaysSilentOnTheCPU() {
+    for bulk in [true, false] {
+        let p = Policy::resolve(false, bulk, &["--accelerate".into()], "on");
+        assert_eq!((p.layers, p.reason), (0, ""))
+    }
+}
+
+#[test]
+fn TestGPULayersFollowsThePlatform() {
+    assert_eq!(
+        Policy::reader().layers,
+        if cfg!(target_os = "macos") { 99 } else { 0 }
+    );
+}
+
+#[test]
+fn TestLeverFromReadsOperatorIntent() {
+    for (lever, layers) in [
+        ("True", 99),
+        (" yes ", 99),
+        ("1", 99),
+        ("false", 0),
+        ("no", 0),
+        ("0", 0),
+    ] {
+        assert_eq!(Policy::resolve(true, false, &[], lever).layers, layers)
+    }
+}
+
+#[test]
+fn TestLeverForTranslatesAFlag() {
+    for (flag, env, want) in [
+        ("--accelerate", "off", 99),
+        ("--accelerate=false", "on", 0),
+        ("--accelerate=true", "0", 99),
+    ] {
+        assert_eq!(
+            Policy::resolve(true, false, &[flag.into()], env).layers,
+            want
+        )
+    }
+}
+
+#[test]
+fn TestWriterOccasionSeparatesDeltaFromBulk() {
+    assert_ne!(
+        Policy::resolve(true, true, &[], "").layers,
+        Policy::resolve(true, false, &[], "").layers
+    );
+}
+
+#[test]
+fn TestNativeEmbedPreservesActiveCallerCancellation() {
+    let (tx, rx) = mpsc::channel();
+    let e = fake(1000, move |_| {
+        tx.send(()).unwrap();
+        thread::sleep(Duration::from_millis(150))
+    });
+    let stop = AtomicBool::new(false);
+    thread::scope(|s| {
+        let r = s.spawn(|| e.batch(&["hello".into()], "", None, &stop));
+        rx.recv_timeout(Duration::from_secs(2)).unwrap();
+        stop.store(true, Ordering::Release);
+        assert_eq!(r.join().unwrap().unwrap_err(), "context canceled")
+    });
+}
+
+#[test]
+fn TestNativeEmbedDoesNotOverlapEngineCalls() {
+    let n = Arc::new(AtomicUsize::new(0));
+    let c = n.clone();
+    let e = fake(1500, move |_| {
+        assert_eq!(c.fetch_add(1, Ordering::SeqCst), 0);
+        thread::sleep(Duration::from_millis(10));
+        c.fetch_sub(1, Ordering::SeqCst);
+    });
+    thread::scope(|s| {
+        for _ in 0..8 {
+            s.spawn(|| e.embed(setup::MODEL, &["input".into()], "").unwrap());
+        }
+    });
+    assert_eq!(n.load(Ordering::SeqCst), 0);
+}
+
+#[test]
+fn TestTrappedNativeRejectsNewCallersWithoutRestartingOneShotProcess() {
+    let e = fake(50, |_| thread::sleep(Duration::from_millis(250)));
+    let call = || e.embed(setup::MODEL, &["item".into()], "").unwrap_err();
+    assert_eq!(call(), STALLED);
+    assert!(e.trapped.lock().unwrap().is_some());
+    assert_eq!(call(), STALLED);
+}
+
+#[test]
+fn TestNativeEmbedderRejectsUnsupportedModelBeforeLoading() {
+    let e = fake(500, |_| panic!("unsupported model executed"));
+    assert!(
+        e.embed("unsupported", &["text".into()], "")
+            .unwrap_err()
+            .contains("not supported")
+    );
+}
+
+#[test]
+fn TestWriterFallbackReasonReportsThePolicyUnlessTheEngineKnowsBetter() {
+    assert_eq!(
+        Policy::resolve(true, false, &[], "off").reason,
+        "operator requested cpu"
+    );
+    assert_eq!(selected(99, false).1, "accelerator unavailable");
+}
+
+#[test]
+fn TestNativeOwnershipDropsExpiredWaiters() {
+    let e = fake(1000, |_| {});
+    let guard = e.owner.lock().unwrap();
+    assert_eq!(
+        e.batch(
+            &[],
+            "",
+            Some(Instant::now() + Duration::from_millis(5)),
+            &AtomicBool::new(false)
+        )
+        .unwrap_err(),
+        "context deadline exceeded"
+    );
+    drop(guard);
+    assert!(e.embed(setup::MODEL, &["next".into()], "").is_ok());
+}
+
+#[test]
+fn TestNativeContextErrorPreservesCallerCancellation() {
+    let e = fake(500, |_| panic!());
+    assert_eq!(
+        e.batch(&["a".into()], "", None, &AtomicBool::new(true))
+            .unwrap_err(),
+        "context canceled"
+    );
 }

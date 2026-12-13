@@ -163,3 +163,7 @@ fn detect_replacement() {
     assert!(verify(&path, &digest, 3, true, false).is_err());
     std::fs::remove_dir_all(root).unwrap();
 }
+
+#[cfg(test)]
+#[path = "../../../tests/port/verification.rs"]
+mod contract;

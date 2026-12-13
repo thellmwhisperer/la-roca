@@ -140,7 +140,7 @@ fn run(mut args: Vec<String>) -> Result<(), String> {
             &db,
             &option(&mut args, "--model")?.unwrap_or_else(|| setup::MODEL.into()),
             json,
-            |r| setup::spawn_worker(r, progress),
+            |r| setup::spawn_worker(r, progress, &args),
         ),
         "query" => {
             let mut templates = vec![];
@@ -190,3 +190,7 @@ fn main() {
         std::process::exit(1)
     }
 }
+
+#[cfg(test)]
+#[path = "../../tests/port/lab.rs"]
+mod port_lab;

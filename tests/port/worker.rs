@@ -1,0 +1,154 @@
+#![allow(non_snake_case)]
+use super::*;
+use crate::port_lab::Lab;
+fn dirs(lab: &Lab) -> Directories {
+    Directories {
+        root: lab.join("plugins"),
+        state: lab.join("state"),
+    }
+}
+#[test]
+fn TestInstallForwardsTheAcceleratorLeverToTheWorker() {
+    for (args, want) in [
+        (vec![], None),
+        (vec!["--accelerate".into()], Some("1")),
+        (vec!["--accelerate=false".into()], Some("0")),
+    ] {
+        let cmd = worker_command("worker".into(), &args);
+        assert_eq!(
+            cmd.get_envs()
+                .find(|v| v.0 == "ROCA_VECTOR_WRITER_GPU")
+                .and_then(|v| v.1)
+                .and_then(|v| v.to_str()),
+            want
+        )
+    }
+}
+
+#[test]
+fn TestInstallLaunchesThePluginBinaryIntoManifestOwnedState() {
+    let d = Lab::new();
+    let dir = dirs(&d);
+    install(&dir, "selected.db", MODEL, true, |req| {
+        assert_eq!(req.exe, env::current_exe().unwrap());
+        assert_eq!(req.state, dir.state);
+        assert_eq!(req.root, dir.root);
+        assert!(req.args.contains(&"_worker".to_string()));
+        Ok(false)
+    })
+    .unwrap();
+}
+
+#[test]
+fn TestQueryStartsBackgroundModelDownloadWithoutWaiting() {
+    let d = Lab::new();
+    let dir = dirs(&d);
+    let db = d.join("core.db");
+    let mut launched = false;
+    background(&dir, db.to_str().unwrap(), |req| {
+        launched = true;
+        assert!(req.args.contains(&MODEL.to_string()));
+        Ok(false)
+    })
+    .unwrap();
+    assert!(launched && !db.exists());
+}
+
+#[test]
+fn TestDeltaIngestRefusesALiveWorkerClaim() {
+    let d = Lab::new();
+    let p = d.put(".worker", std::process::id().to_string());
+    let file = fs::File::open(p).unwrap();
+    file.lock().unwrap();
+    assert!(check_claim(&d).unwrap_err().contains("already running"));
+}
+
+#[test]
+fn TestIngestProgressFormatsCountsRateAndETA() {
+    assert_eq!(
+        progress(11, 20, 40, 3.25, 125000, "latest"),
+        "vector ingest: 11/20 sources · 40 chunks · 3.2/s · ETA 2m5s · latest"
+    );
+    assert_eq!(
+        progress(0, 0, 0, 0., 0, ""),
+        "vector ingest: 0 sources · 0 chunks"
+    );
+}
+
+#[test]
+fn TestDefaultStateDirUsesThePluginIdentity() {
+    let d = Directories::resolve("test.db", "").unwrap();
+    assert_eq!(
+        d.state,
+        roca::home().join(".roca/plugins/roca-vector/state")
+    );
+}
+
+#[test]
+fn TestVectorRegistryRemainsHomeScopedForACustomCoreDatabase() {
+    let lab = Lab::new();
+    let d = Directories::resolve(lab.join("other.db").to_str().unwrap(), "").unwrap();
+    assert_eq!(d.root, roca::home().join(".roca/plugins"));
+}
+
+#[test]
+fn TestWorkerCarriesExplicitCoreAndStatePaths() {
+    let d = Lab::new();
+    let state = d.join("custom");
+    let db = d.join("alt.db");
+    let db = db.to_str().unwrap();
+    let req = Directories::resolve(db, state.to_str().unwrap())
+        .unwrap()
+        .request(db, "test")
+        .unwrap();
+    assert_eq!(
+        req.args,
+        [
+            "--state-dir",
+            state.to_str().unwrap(),
+            "--db-path",
+            db,
+            "_worker",
+            "--model",
+            "test"
+        ]
+    );
+}
+
+#[test]
+fn TestPathIsRelativeToSelectedDataDirectory() {
+    let d = Lab::new();
+    assert_eq!(
+        model_path(&d.join("core.db")),
+        d.join("models").join(MODEL).join(format!("{SHA}.gguf"))
+    );
+}
+
+#[test]
+fn TestAcquireIngestClaimRefusesALiveWorker() {
+    let d = Lab::new();
+    d.put(".worker", format!("{} run", std::process::id()));
+    assert!(check_claim(&d).is_err());
+    fs::remove_file(d.join(".worker")).unwrap();
+    check_claim(&d).unwrap();
+}
+
+#[test]
+fn TestManagedStateUsageLocksTheStablePluginRoot() {
+    let d = Lab::new();
+    check_claim(&d).unwrap();
+    let file = fs::File::open(d.join(".relocation.lock")).unwrap();
+    file.try_lock().unwrap();
+    assert!(
+        fs::File::open(d.join(".relocation.lock"))
+            .unwrap()
+            .try_lock_shared()
+            .is_err()
+    );
+}
+
+#[test]
+fn TestIngestProgressReportsRemainingETA() {
+    assert!(progress(12, 24, 16, 1.5, 3661000, "").ends_with("ETA 1h1m1s"));
+    assert!(!progress(24, 24, 32, 0., 0, "").contains("ETA"));
+}

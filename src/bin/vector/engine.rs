@@ -57,8 +57,15 @@ impl Policy {
         }
     }
     pub fn writer(bulk: bool, args: &[String]) -> Self {
-        if !cfg!(target_os = "macos") {
-            return Self::reader();
+        let env = std::env::var("ROCA_VECTOR_WRITER_GPU").unwrap_or_default();
+        Self::resolve(cfg!(target_os = "macos"), bulk, args, &env)
+    }
+    fn resolve(available: bool, bulk: bool, args: &[String], env: &str) -> Self {
+        if !available {
+            return Self {
+                layers: 0,
+                reason: "",
+            };
         }
         let flag = args.iter().rev().find_map(|a| {
             if a == "--accelerate" {
@@ -67,8 +74,7 @@ impl Policy {
                 a.strip_prefix("--accelerate=")
             }
         });
-        let env = std::env::var("ROCA_VECTOR_WRITER_GPU").unwrap_or_default();
-        let (layers, reason) = match flag.unwrap_or(&env).trim().to_ascii_lowercase().as_str() {
+        let (layers, reason) = match flag.unwrap_or(env).trim().to_ascii_lowercase().as_str() {
             "1" | "true" | "on" | "yes" => (99, "operator requested accelerator"),
             "0" | "false" | "off" | "no" => (0, "operator requested cpu"),
             _ if bulk => (99, "bulk build default"),
