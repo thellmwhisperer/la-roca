@@ -353,6 +353,13 @@ pub(crate) fn backup(path: &Path, old: &str) -> Result<String> {
     }
     unreachable!()
 }
+#[cfg(unix)]
+mod publication;
+#[cfg(unix)]
+pub(crate) fn replace_checked(path: &Path, old: Option<&[u8]>, new: &[u8]) -> Result<()> {
+    publication::replace(path, old, new)
+}
+#[cfg(windows)]
 /// Publish an edit only if the operator has not changed the inspected bytes.
 pub(crate) fn replace_checked(path: &Path, old: Option<&[u8]>, new: &[u8]) -> Result<()> {
     let seen = match fs::read(path) {

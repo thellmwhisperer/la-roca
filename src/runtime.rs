@@ -47,22 +47,8 @@ pub fn write(path: &Path, old: Option<&str>, new: &str) -> Result<Option<String>
             path.display()
         ));
     }
-    #[cfg(unix)]
-    let original = old
-        .map(|_| fs::symlink_metadata(path).map(|m| m.permissions()))
-        .transpose()
-        .map_err(|e| e.to_string())?;
     let bak = old.map(|old| skills::backup(path, old)).transpose()?;
     skills::replace_checked(path, old.map(str::as_bytes), new.as_bytes())?;
-    #[cfg(unix)]
-    if let Some(permissions) = original {
-        fs::OpenOptions::new()
-            .read(true)
-            .custom_flags(roca::NOFOLLOW | roca::NONBLOCK)
-            .open(path)
-            .and_then(|file| file.set_permissions(permissions))
-            .map_err(|e| format!("restore permissions on {}: {e}", path.display()))?;
-    }
     Ok(bak)
 }
 pub fn report(runtime: &str, path: &Path, changed: bool, backup: Option<String>) -> Value {
