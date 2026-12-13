@@ -170,7 +170,9 @@ impl Home {
     fn db(&self, path: &str) -> rusqlite::Connection {
         let p = self.path(path);
         fs::create_dir_all(p.parent().unwrap()).unwrap();
-        rusqlite::Connection::open(p).unwrap()
+        let conn = rusqlite::Connection::open(p).unwrap();
+        roca::payload::sqlite_functions(&conn).unwrap();
+        conn
     }
     fn sql(&self, path: &str, sql: &str) {
         self.db(path).execute_batch(sql).unwrap()
@@ -268,3 +270,5 @@ const VERSION: &str = match option_env!("ROCA_BUILD_VERSION") {
     Some(v) => v,
     None => env!("CARGO_PKG_VERSION"),
 };
+#[path = "cli/doctor.rs"]
+mod doctor;

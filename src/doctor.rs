@@ -1,6 +1,7 @@
 pub(crate) mod capabilities;
 #[cfg(unix)]
 pub(crate) mod ownership;
+mod snapshots;
 use crate::{
     COMMIT, Invocation, VERSION,
     db::{self, Paths},
@@ -422,37 +423,8 @@ fn describe(c: &Invocation, p: &Paths, ro: bool, owners: &[Value]) -> Result<(),
     if let Some(report) = vector_report(c, p) {
         v["vector"] = report;
     }
-    let leftovers = fs::read_dir(&temp)
-        .into_iter()
-        .flatten()
-        .flatten()
-        .filter(|entry| {
-            entry.file_type().is_ok_and(|t| t.is_dir())
-                && entry
-                    .file_name()
-                    .to_string_lossy()
-                    .starts_with("roca-read-only-snapshot-")
-        })
-        .collect::<Vec<_>>();
-    fn disk_size(path: &std::path::Path) -> u64 {
-        fs::read_dir(path)
-            .into_iter()
-            .flatten()
-            .flatten()
-            .map(|file| {
-                if file.file_type().is_ok_and(|t| t.is_dir()) {
-                    disk_size(&file.path())
-                } else {
-                    file.metadata().map_or(0, |s| s.len())
-                }
-            })
-            .sum()
-    }
-    let bytes = leftovers
-        .iter()
-        .map(|entry| disk_size(&entry.path()))
-        .sum::<u64>();
-    v["read_only_snapshots"] = json!({"root":temp,"count":leftovers.len(),"bytes":bytes});
+    let snapshots = snapshots::Snapshots::inspect(temp);
+    v["read_only_snapshots"] = snapshots.json();
     let staging = db::plugin_staging(p, ro);
     v["plugin_staging"] = json!(staging);
     if c.has("json") {
@@ -569,18 +541,7 @@ fn describe(c: &Invocation, p: &Paths, ro: bool, owners: &[Value]) -> Result<(),
         }
     }
     show_vector(&v["vector"]);
-    if leftovers.is_empty() {
-        println!(
-            "read-only snapshots: none leftover under {}",
-            temp.display()
-        )
-    } else {
-        println!(
-            "read-only snapshots: {} leftover directories · {bytes} bytes under {}\n      remedy: an interactive `roca doctor` offers to delete abandoned copies",
-            leftovers.len(),
-            temp.display()
-        )
-    }
+    println!("{}", snapshots.text());
     if staging.is_empty() {
         println!("plugin staging: none leftover")
     }
@@ -618,6 +579,7 @@ fn describe(c: &Invocation, p: &Paths, ro: bool, owners: &[Value]) -> Result<(),
         }
     }
     if !ro {
+        snapshots.offer()?;
         capabilities::offer(p, &proposals)?;
     }
     Ok(())
@@ -638,6 +600,9 @@ fn text(v: &Value) {
     );
     if v["plugin_inventory"] == "unreadable" {
         println!("inventory: unreadable");
+    }
+    if v["plugins"].as_array().is_some_and(Vec::is_empty) && v["plugin_inventory"] != "unreadable" {
+        println!("none");
     }
     for x in v["plugins"].as_array().unwrap() {
         println!(
@@ -694,7 +659,23 @@ fn text(v: &Value) {
             println!("absent")
         }
     }
-    println!("migrations: none\n\nHEALTH");
+    if let Some(migrations) = f["migrations"].as_array().filter(|v| !v.is_empty()) {
+        println!("migrations:");
+        for m in migrations {
+            println!(
+                "  {} {}: {} eligible={}",
+                t(&m["plugin"]),
+                t(&m["name"]),
+                t(&m["state"]),
+                m["cutover_eligible"]
+            );
+        }
+    } else if f["migrations_status"] == "unreadable" {
+        println!("migrations: unreadable");
+    } else {
+        println!("migrations: none");
+    }
+    println!("\nHEALTH");
     let mut totals = BTreeMap::new();
     for x in v["health"].as_array().unwrap() {
         let s = t(&x["status"]);
@@ -711,8 +692,44 @@ fn text(v: &Value) {
         .map(t)
         .collect::<Vec<_>>()
         .join(", ");
+    println!("summary: {counts}\n\nVECTOR");
+    let vector = &v["vector"];
+    if vector.is_null() {
+        println!("absent");
+    } else {
+        let chunks = vector["chunks"]
+            .as_object()
+            .into_iter()
+            .flatten()
+            .map(|(name, n)| format!("{}={n}", t(&json!(name))))
+            .collect::<Vec<_>>()
+            .join(" ");
+        println!(
+            "status: {}\nmodel: {}\ndimensions: {}\nstore_bytes: {}\nchunks: {chunks}",
+            t(&vector["status"]),
+            t(&vector["model"]),
+            vector["dimensions"],
+            vector["store_bytes"]
+        );
+        let d = &vector["last_delta"];
+        if d.is_object() {
+            print!(
+                "last_delta: exit={} added={} updated={} removed={} unchanged={} chunks={}",
+                d["exit_status"],
+                d["added"],
+                d["updated"],
+                d["removed"],
+                d["unchanged"],
+                d["chunks"]
+            );
+            if d["finished_at"].is_string() {
+                print!(" finished={}", t(&d["finished_at"]));
+            }
+            println!();
+        }
+    }
     println!(
-        "summary: {counts}\n\nVECTOR\nabsent\n\nINGEST\ndetected_agents: {}\nlast_ingest_at: {}\n```",
+        "\nINGEST\ndetected_agents: {}\nlast_ingest_at: {}\n```",
         if agents.is_empty() { "none" } else { &agents },
         if v["ingest"]["last_ingest_at"].is_string() {
             t(&v["ingest"]["last_ingest_at"])

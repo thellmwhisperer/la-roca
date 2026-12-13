@@ -221,12 +221,40 @@ fn collect(p: &Paths, deadline: Instant) -> Result<Value, String> {
         .and_then(|t| t.get("serving"))
         .and_then(|s| s.as_str())
         .unwrap_or("legacy-serving");
-    let data = stores[1]["families"]["sessions"].as_i64().unwrap_or(0) > 0;
+    let cron = reader(&p.cron, deadline);
+    let mut migrations = Vec::new();
+    for (name, conn) in [
+        ("roca-corpus", corpus.as_ref()),
+        ("roca-cron", cron.as_ref()),
+        ("roca-ops", ops.as_ref()),
+    ] {
+        if let Some(conn) = conn {
+            match ledger(conn, name) {
+                Ok(entries) => migrations.extend(entries),
+                Err(_) => complete = false,
+            }
+        }
+    }
+    let locked = Instant::now() >= deadline
+        || (!complete
+            && core.as_ref().is_some_and(|db| {
+                db.query_row("PRAGMA schema_version", [], |r| r.get::<_, i64>(0))
+                    .is_err_and(|e| {
+                        matches!(
+                            e.sqlite_error_code(),
+                            Some(
+                                rusqlite::ErrorCode::DatabaseBusy
+                                    | rusqlite::ErrorCode::DatabaseLocked
+                            )
+                        )
+                    })
+            }));
+    let federation = federation(stores, serving, migrations, complete, locked);
     let (agents, _) = ingest::agents(p)?;
     let mut doc = json!({"kind":"roca-support-report","generated_at":Utc::now().format("%Y-%m-%dT%H:%M:%SZ").to_string(),
     "identity":{"version":VERSION,"commit":COMMIT,"os":if cfg!(target_os="macos"){"darwin"}else{std::env::consts::OS},"arch":if cfg!(target_arch="aarch64"){"arm64"}else{"amd64"},"install_layout":if p.data==p.home.join(".roca"){"default-home"}else{"custom"},"binary_shape":"other"},
     "plugins":plugins,"plugin_inventory":inventory_status,"features":flags,
-    "federation":{"mode":if !complete{"unknown"}else if !p.db.is_file()&&!p.ops.is_file(){"uninitialized"}else if serving=="cutover"{"cutover"}else{"fresh"},"serving":serving,"corpus_custody":if data{"unverified"}else{"empty"},"cutover_eligible":false,"stores":stores,"migrations":[],"migrations_status":if complete{"complete"}else{"unreadable"}},
+    "federation":federation,
     "health":health,"ingest":{"detected_agents":agents}});
     if !complete || !latest.is_empty() {
         doc["ingest"]["last_ingest_at"] = json!(if complete {
@@ -235,8 +263,155 @@ fn collect(p: &Paths, deadline: Instant) -> Result<Value, String> {
             "unreadable"
         });
     }
-    if !complete && p.plugins.join("roca-vector/state/vector.db").exists() {
-        doc["vector"] = json!({"status":"unreadable"});
+    if let Some(summary) = vector_summary(&p.plugins, deadline) {
+        doc["vector"] = summary;
     }
     Ok(doc)
+}
+
+fn ledger(db: &Connection, plugin: &str) -> rusqlite::Result<Vec<Value>> {
+    let mut q=db.prepare("SELECT migration,migration_state,coalesce(verification_digest,'')<>'' FROM plugin_migrations ORDER BY migration")?;
+    q.query_map([], |r| {
+        let name = r.get::<_, String>(0)?;
+        let state = r.get::<_, String>(1)?;
+        let ok = matches!(state.as_str(), "verified" | "verified-empty") && r.get::<_, bool>(2)?;
+        Ok(json!({"plugin":plugin,"name":name,"state":state,"cutover_eligible":ok}))
+    })?
+    .collect()
+}
+
+fn federation(
+    stores: Vec<Value>,
+    serving: &str,
+    migrations: Vec<Value>,
+    complete: bool,
+    locked: bool,
+) -> Value {
+    let checked = |plugin: &str, name: &str| {
+        migrations
+            .iter()
+            .any(|m| m["plugin"] == plugin && m["name"] == name && m["cutover_eligible"] == true)
+    };
+    let eligible = complete
+        && [
+            ("roca-ops", "data2-memory-custody"),
+            ("roca-ops", "data4-legacy-records"),
+            ("roca-corpus", "corpus-archive-sessions"),
+            ("roca-corpus", "corpus-archive-exchanges"),
+            ("roca-corpus", "corpus-archive-tool-uses"),
+            ("roca-corpus", "corpus-archive-thinking-blocks"),
+            ("roca-corpus", "corpus-archive-ingest-file-state"),
+            ("roca-corpus", "corpus-archive-reconciliation-v1"),
+            ("roca-corpus", "data4-legacy-flow-patterns"),
+            ("roca-cron", "data4-legacy-runs"),
+            ("roca-cron", "data4-legacy-run-logs"),
+        ]
+        .iter()
+        .all(|(p, m)| checked(p, m));
+    let active = serving == "cutover" && eligible;
+    let has_text = |store: &Value| {
+        [
+            "sessions",
+            "exchanges",
+            "thinking_blocks",
+            "session_versions",
+            "exchange_versions",
+            "thinking_block_versions",
+        ]
+        .iter()
+        .any(|name| store["families"][*name].as_u64().unwrap_or(0) > 0)
+    };
+    let custody = if stores[..2]
+        .iter()
+        .any(|s| s["present"] == true && s["readable"] == false)
+    {
+        "unknown"
+    } else {
+        match (!active && has_text(&stores[0]), has_text(&stores[1])) {
+            (true, true) => "split",
+            (true, false) => "legacy-core",
+            (false, true) => "plugin-corpus",
+            _ => "empty",
+        }
+    };
+    let mode = if locked {
+        "unknown"
+    } else if !stores[1..].iter().any(|s| s["present"] == true) {
+        if stores[0]["present"] == true {
+            "legacy-only"
+        } else {
+            "uninitialized"
+        }
+    } else if !complete {
+        "unknown"
+    } else if active {
+        "federated"
+    } else if matches!(serving, "cutover" | "shadow-equal")
+        || (!migrations.is_empty() && !eligible)
+        || migrations
+            .iter()
+            .any(|m| m["state"] == "prepared" || m["state"] == "batch-in-progress")
+    {
+        "migrating"
+    } else if custody == "empty" {
+        "fresh"
+    } else {
+        "legacy-serving"
+    };
+    json!({"mode":mode,"serving":serving,"corpus_custody":custody,"cutover_eligible":eligible,"stores":stores,"migrations":migrations,"migrations_status":if complete{"complete"}else{"unreadable"}})
+}
+
+fn vector_summary(root: &Path, deadline: Instant) -> Option<Value> {
+    let dir = root.join("roca-vector/state");
+    let path = dir.join("vector.db");
+    let meta = path.symlink_metadata().ok()?;
+    let mut out = json!({"store_bytes":meta.len(),"model":"","dimensions":0,"chunks":{},"status":"unreadable"});
+    if !meta.is_file() || Instant::now() >= deadline {
+        return Some(out);
+    }
+    let completion = dir.join("completion.json");
+    if completion
+        .symlink_metadata()
+        .is_ok_and(|m| m.is_file() && m.len() <= 1024 * 1024)
+        && let Ok(bytes) = fs::read(completion)
+        && let Ok(doc) = serde_json::from_slice::<Value>(&bytes)
+        && let Some(status) = doc["exit_status"].as_i64()
+    {
+        let mut delta = json!({"exit_status":status});
+        for key in ["added", "updated", "removed", "unchanged", "chunks"] {
+            delta[key] = json!(doc["counts"][key].as_i64().unwrap_or_default());
+        }
+        if let Some(dt) = doc["finished_at"]
+            .as_str()
+            .and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok())
+        {
+            delta["finished_at"] = json!(
+                dt.to_utc()
+                    .to_rfc3339_opts(chrono::SecondsFormat::Secs, true)
+            );
+        }
+        out["last_delta"] = delta;
+    }
+    if let Some(db) = reader(&path, deadline) {
+        let meta = |key: &str| {
+            db.query_row("SELECT value FROM meta WHERE key=?", [key], |row| {
+                row.get::<_, String>(0)
+            })
+            .ok()
+        };
+        if let Some(model) = meta("model")
+            && let Some(dims) = meta("dimensions").and_then(|v| v.parse::<i64>().ok())
+            && let Ok(mut stmt) =
+                db.prepare("SELECT source_kind,count(*) FROM chunks GROUP BY source_kind")
+            && let Ok(iter) =
+                stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)))
+            && let Ok(chunks) = iter.collect::<rusqlite::Result<BTreeMap<_, _>>>()
+        {
+            out["status"] = "complete".into();
+            out["model"] = model.into();
+            out["dimensions"] = dims.into();
+            out["chunks"] = json!(chunks);
+        }
+    }
+    Some(out)
 }
