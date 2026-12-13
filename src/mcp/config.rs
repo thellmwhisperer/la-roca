@@ -191,13 +191,12 @@ fn change(
             }
             if exe.is_none() {
                 for n in (1..keys.len()).rev() {
-                    if let Some(o) = owner.as_ref() {
-                        if !o.doc["mcp"]
+                    if let Some(o) = owner.as_ref()
+                        && !o.doc["mcp"]
                             .as_array()
                             .is_some_and(|v| v.iter().any(|k| k == &keys[..n].join(".")))
-                        {
-                            continue;
-                        }
+                    {
+                        continue;
                     }
                     let doc: Value = serde_json::from_str(&super::status::uncomment(&new))
                         .map_err(|e| e.to_string())?;

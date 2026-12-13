@@ -171,23 +171,17 @@ fn TestAcrossAJoinAColumnThatExistsNowhereIsStillRejected() {
 #[test]
 fn TestAColumnOfAnotherTableWithoutTheJoinIsRejected() {
     let db = core();
-    for q in [
-        "SELECT tool_name, COUNT(*) AS usage_count FROM tool_uses WHERE source_agent = 'pi' GROUP BY tool_name ORDER BY usage_count DESC LIMIT 10",
-    ] {
-        let e = check(&db, q).unwrap_err();
-        assert!(e.contains("no such column"), "{q}: {e}");
-    }
+    let q = "SELECT tool_name, COUNT(*) AS usage_count FROM tool_uses WHERE source_agent = 'pi' GROUP BY tool_name ORDER BY usage_count DESC LIMIT 10";
+    let e = check(&db, q).unwrap_err();
+    assert!(e.contains("no such column"), "{q}: {e}");
 }
 
 #[test]
 fn TestAJoinCannotReachAHiddenTable() {
     let db = core();
-    for q in [
-        "SELECT s.project, i.path FROM sessions s JOIN ingest_file_state i ON i.path = s.session_id LIMIT 5",
-    ] {
-        let e = check(&db, q).unwrap_err();
-        assert!(e.contains("no such table"), "{q}: {e}");
-    }
+    let q = "SELECT s.project, i.path FROM sessions s JOIN ingest_file_state i ON i.path = s.session_id LIMIT 5";
+    let e = check(&db, q).unwrap_err();
+    assert!(e.contains("no such table"), "{q}: {e}");
 }
 
 #[test]

@@ -131,7 +131,7 @@ fn TestDiscoverOperatorRidesRejectsAnUnreadableDirectory() {
         use std::os::unix::fs::PermissionsExt;
         fs::remove_file(&dir).unwrap();
         fs::create_dir(&dir).unwrap();
-        fs::set_permissions(&dir, fs::Permissions::from_mode(0)).unwrap();
+        fs::set_permissions(&dir, fs::Permissions::from_mode(0o000)).unwrap();
         let denied = fs::read_dir(&dir).is_err();
         let result = operator(&p);
         fs::set_permissions(&dir, fs::Permissions::from_mode(0o700)).unwrap();

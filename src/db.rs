@@ -362,19 +362,20 @@ fn open_prepared(
             attach(&path, &name, false)?;
         }
     }
-    if layout(cfg) == "cutover" && !store_only {
-        if let Err(reason) = hub::install(&db) {
-            drop(db);
-            if read_only || !paths.db.is_file() {
-                return Err(reason);
-            }
-            hub::rollback(paths, &reason)?;
-            let restored = config_toml(paths)?;
-            if layout(&restored) != "legacy-serving" {
-                return Err(reason);
-            }
-            return open_prepared(paths, read_only, store_only, statement, &restored, progress);
+    if layout(cfg) == "cutover"
+        && !store_only
+        && let Err(reason) = hub::install(&db)
+    {
+        drop(db);
+        if read_only || !paths.db.is_file() {
+            return Err(reason);
         }
+        hub::rollback(paths, &reason)?;
+        let restored = config_toml(paths)?;
+        if layout(&restored) != "legacy-serving" {
+            return Err(reason);
+        }
+        return open_prepared(paths, read_only, store_only, statement, &restored, progress);
     }
     Ok((db, index))
 }

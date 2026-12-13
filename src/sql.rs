@@ -332,14 +332,14 @@ fn limit(statement: &str) -> Result<String, String> {
     let mut count_index = i + 1;
     number(count_index)?;
     let mut end = i + 2;
-    if let Some(next) = terms.get(end) {
-        if *next == "," || next.eq_ignore_ascii_case("offset") {
-            if *next == "," {
-                count_index = end + 1;
-            }
-            number(end + 1)?;
-            end += 2;
+    if let Some(next) = terms.get(end)
+        && (*next == "," || next.eq_ignore_ascii_case("offset"))
+    {
+        if *next == "," {
+            count_index = end + 1;
         }
+        number(end + 1)?;
+        end += 2;
     }
     if terms[end..].iter().any(|s| *s != ";") {
         return Err(bad.into());
@@ -633,14 +633,13 @@ fn wildcard_hint(sql: &str, tables: &[Table]) -> Option<String> {
             if right.is_some() && left.is_some_and(|s| !s.eq_ignore_ascii_case(schema)) {
                 continue;
             }
-            if let Some(name) = right.or(left) {
-                if !name.eq_ignore_ascii_case(table)
-                    && !owner
-                        .get(3)
-                        .is_some_and(|a| a.as_str().eq_ignore_ascii_case(name))
-                {
-                    continue;
-                }
+            if let Some(name) = right.or(left)
+                && !name.eq_ignore_ascii_case(table)
+                && !owner
+                    .get(3)
+                    .is_some_and(|a| a.as_str().eq_ignore_ascii_case(name))
+            {
+                continue;
             }
             let index = if table.eq_ignore_ascii_case("thinking_blocks") {
                 "thinking_fts".into()

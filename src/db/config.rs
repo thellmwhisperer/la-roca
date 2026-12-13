@@ -61,18 +61,17 @@ pub(crate) fn load_path(file: &Path) -> Res<(toml::Table, Vec<String>)> {
                 ));
             }
         }
-        if let Some(templates) = query.get("templates") {
-            if templates.as_bool() != Some(false)
-                && !templates.as_array().is_some_and(|a| {
-                    !a.is_empty()
-                        && a.iter()
-                            .all(|x| x.as_str().is_some_and(|s| s.contains("%s")))
-                })
-            {
-                return Err(format!(
-                    "the key query.templates of {path} must be false or a non-empty list of question wrappers that each contain %s"
-                ));
-            }
+        if let Some(templates) = query.get("templates")
+            && templates.as_bool() != Some(false)
+            && !templates.as_array().is_some_and(|a| {
+                !a.is_empty()
+                    && a.iter()
+                        .all(|x| x.as_str().is_some_and(|s| s.contains("%s")))
+            })
+        {
+            return Err(format!(
+                "the key query.templates of {path} must be false or a non-empty list of question wrappers that each contain %s"
+            ));
         }
     }
     let warnings = normalize(&mut cfg, &path.to_string())?;

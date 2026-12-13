@@ -120,10 +120,10 @@ pub(super) fn connect(
         .map_err(err)?;
     let mut cmd = Command::new(binary);
     cmd.arg("--db-path")
-        .arg(&p.db)
+        .arg(p.db)
         .args(["_resident", "--listen"])
         .arg(&path)
-        .env("ROCA_VECTOR_PLUGIN_ROOT", &p.plugins)
+        .env("ROCA_VECTOR_PLUGIN_ROOT", p.plugins)
         .env("ROCA_VECTOR_STATE_DIR", &p.state);
     let current = env::current_exe().map_err(err)?;
     let host = if binary == current {

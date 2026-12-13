@@ -83,39 +83,32 @@ pub(crate) fn try_resident(c: &mut Invocation, p: &Paths, ro: bool) -> Option<Re
     audit::RESIDENT_CALL.with(|slot| slot.set(true));
     c.flags.clear();
     c.args = c.local_args.iter().skip(1).cloned().collect();
-    Some(
-        result
-            .map(|v| {
-                if as_json {
-                    crate::print_json(&v);
-                    return;
-                }
-                match c.name.as_str() {
-                    "exec" => {
-                        crate::capture(&v);
-                        println!("{}", sql::text(&v, false));
-                    }
-                    "query" => {
-                        crate::capture(&v);
-                        println!("{}", search::text(&v, false));
-                    }
-                    "health" => println!("{}", health::text(&v)),
-                    "store" => println!(
-                        "{}stored: memory {} in layer {}",
-                        if v["skipped_duplicate"] == true {
-                            "already "
-                        } else {
-                            ""
-                        },
-                        v["id"],
-                        string(&v["layer"])
-                    ),
-                    _ => unreachable!(),
-                }
-            })
-            .map_err(|e| {
-                // The socket carries plain text, losing typed local SQL errors.
-                e
-            }),
-    )
+    Some(result.map(|v| {
+        if as_json {
+            crate::print_json(&v);
+            return;
+        }
+        match c.name.as_str() {
+            "exec" => {
+                crate::capture(&v);
+                println!("{}", sql::text(&v, false));
+            }
+            "query" => {
+                crate::capture(&v);
+                println!("{}", search::text(&v, false));
+            }
+            "health" => println!("{}", health::text(&v)),
+            "store" => println!(
+                "{}stored: memory {} in layer {}",
+                if v["skipped_duplicate"] == true {
+                    "already "
+                } else {
+                    ""
+                },
+                v["id"],
+                string(&v["layer"])
+            ),
+            _ => unreachable!(),
+        }
+    }))
 }

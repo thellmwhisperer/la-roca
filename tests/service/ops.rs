@@ -56,7 +56,7 @@ fn TestRemapLegacyIDsRewritesSidecarSourceAndLocator() {
     assert_eq!(locator["source_id"], "4");
     assert_eq!(
         locator["identity"],
-        roca::incrementality::content_fingerprint(&["memories\04"])
+        roca::incrementality::content_fingerprint(&["memories\x004"])
     );
     assert_eq!(text(&c, "SELECT raw_source_id FROM sources"), "4")
 }
