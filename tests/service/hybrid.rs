@@ -407,3 +407,67 @@ fn TestQueryHybridKnobsResolveFlagOverConfigOverDefault() {
     query(&h);
     has(&args(&h), &["--expand-templates\n--template\nabout %s\n"])
 }
+
+fn cobalt() -> Home {
+    let h = Home::new();
+    h.corpus().execute_batch("INSERT INTO sessions(session_id,source_agent) VALUES('fixture-session','fixture');
+ INSERT INTO exchanges(id,session_id,human_text,agent_text,human_timestamp,agent_timestamp) VALUES(1234567,'fixture-session','where is the cobalt atlas','in the perennial corpus','2026-08-14T08:00:00Z','2026-08-14T08:00:01Z')").unwrap();
+    h
+}
+#[test]
+fn TestKeywordSearchReadsExchangesFromTheResidentCorpus() {
+    let h = cobalt();
+    let result = h.json(&[
+        "query",
+        "cobalt atlas",
+        "--databases",
+        "roca-corpus",
+        "--top",
+        "10",
+    ]);
+    assert_eq!(result["row_count"], 1);
+    assert_eq!(result["hits"][0]["database"], "corpus");
+    has(
+        result["hits"][0]["snippet"].as_str().unwrap(),
+        &["cobalt atlas"],
+    );
+    let v=h.json(&["exec","SELECT 'human' AS source,human_text AS text FROM plugin_roca_corpus.exchanges WHERE id IN (SELECT rowid FROM plugin_roca_corpus.exchanges_fts WHERE exchanges_fts MATCH 'cobalt+atlas')"]);
+    assert_eq!(v["row_count"], 1);
+    assert_eq!(v["rows"][0]["database"], "plugin:roca-corpus");
+    assert_eq!(v["rows"][0]["source"], "human");
+    assert_eq!(v["rows"][0]["text"], "where is the cobalt atlas");
+}
+#[cfg(unix)]
+#[test]
+fn TestSearchSnippetBudgetPreservesCorpusIdentity() {
+    let h = cobalt();
+    for (semantic, require) in [(false, false), (true, false), (true, true)] {
+        if semantic {
+            vector(
+                &h,
+                json!({"results":[{"rank":1,"score":0.9,"database":"corpus","table":"exchanges","id":"1234567","text":"where is the cobalt atlas"}]}),
+            );
+        }
+        let mut args = vec![
+            "query",
+            "cobalt atlas",
+            "--databases",
+            "corpus",
+            "--max-chars",
+            "5",
+        ];
+        if require {
+            args.push("--require-both");
+        }
+        let result = h.json(&args);
+        assert_eq!(result["row_count"], 1, "{result}");
+        let hit = &result["hits"][0];
+        assert_eq!(hit["database"], "corpus");
+        assert_eq!(hit["table"], "exchanges");
+        assert_eq!(hit["id"], "1234567");
+        assert_eq!(hit["source"], "corpus.exchanges.1234567");
+        assert_eq!(hit["fts_rank"], 1);
+        assert_eq!(hit["consensus"].as_bool().unwrap_or(false), semantic);
+        assert_eq!(hit["snippet"].as_str().unwrap().chars().count(), 5);
+    }
+}

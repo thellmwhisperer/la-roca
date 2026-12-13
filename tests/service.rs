@@ -178,3 +178,5 @@ mod launch;
 #[cfg(unix)]
 #[path = "service/mcp.rs"]
 mod mcp;
+#[path = "service/serving.rs"]
+mod serving;
