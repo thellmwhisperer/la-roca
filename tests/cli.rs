@@ -182,7 +182,7 @@ impl Home {
         for f in files {
             sums.push_str(&format!(
                 "{}  {f}\n",
-                digest(&fs::read(self.path(dir).join(f)).unwrap())
+                digest(fs::read(self.path(dir).join(f)).unwrap())
             ));
         }
         self.file(&format!("{dir}/checksums.txt"), sums);
@@ -272,28 +272,31 @@ const VERSION: &str = match option_env!("ROCA_BUILD_VERSION") {
 };
 #[path = "cli/core.rs"]
 mod core;
+#[cfg(unix)]
+#[path = "cli/distribution_acceptance.rs"]
+mod distribution_acceptance;
 #[path = "cli/doctor.rs"]
 mod doctor;
 #[path = "cli/execution.rs"]
 mod execution;
-#[path = "cli/init.rs"]
-mod init;
 #[path = "cli/hybrid.rs"]
 mod hybrid;
 #[path = "cli/ingest.rs"]
 mod ingest;
+#[path = "cli/init.rs"]
+mod init;
+#[path = "cli/plugins.rs"]
+mod plugins;
+#[path = "cli/reader.rs"]
+mod reader;
 #[path = "cli/reconcile.rs"]
 mod reconcile;
 #[cfg(unix)]
 #[path = "cli/remote.rs"]
 mod remote;
-#[path = "cli/plugins.rs"]
-mod plugins;
-#[path = "cli/reader.rs"]
-mod reader;
-#[cfg(unix)]
-#[path = "cli/vector.rs"]
-mod vector;
 #[cfg(unix)]
 #[path = "cli/resident.rs"]
 mod resident;
+#[cfg(unix)]
+#[path = "cli/vector.rs"]
+mod vector;

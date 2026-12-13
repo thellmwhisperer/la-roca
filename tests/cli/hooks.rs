@@ -1,9 +1,9 @@
 use super::*;
-const CODEX: &str = ".codex/hooks.json";
-const CURSOR: &str = ".cursor/hooks.json";
-const PI: &str = ".pi/agent/extensions/roca-session.ts";
-const OPEN: &str = ".config/opencode/plugins/roca-session.js";
-const CLAUDE: &str = ".claude/settings.json";
+pub(super) const CODEX: &str = ".codex/hooks.json";
+pub(super) const CURSOR: &str = ".cursor/hooks.json";
+pub(super) const PI: &str = ".pi/agent/extensions/roca-session.ts";
+pub(super) const OPEN: &str = ".config/opencode/plugins/roca-session.js";
+pub(super) const CLAUDE: &str = ".claude/settings.json";
 const REG: &str = ".roca/artifacts.json";
 const ADD: &[&str] = &["hooks", "install", "claude"];
 const REMOVE: &[&str] = &["hooks", "uninstall", "claude"];

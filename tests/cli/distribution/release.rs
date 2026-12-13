@@ -1,0 +1,207 @@
+//! Local HTTPS release channel. The core under test performs the download,
+//! checksum validation, atomic replacement, and artifact refresh.
+use super::resident::Process;
+use super::*;
+use std::{
+    io::{BufRead, BufReader},
+    os::unix::fs::symlink,
+    process::Stdio,
+};
+
+struct Mirror {
+    _server: Process,
+    address: String,
+    ca: PathBuf,
+}
+impl Mirror {
+    fn new(h: &Home, tag: &str, asset: Option<&Path>) -> Self {
+        let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/release_server.py");
+        let mut c = Command::new("/usr/bin/python3");
+        c.env_clear()
+            .env("HOME", &h.0)
+            .env("TMPDIR", h.path("tmp"))
+            .current_dir(&h.0)
+            .args(["-I", "-B"])
+            .arg(script)
+            .arg(tag)
+            .stdout(Stdio::piped());
+        if let Some(file) = asset {
+            c.arg(file);
+        }
+        let mut server = Process(c.spawn().unwrap());
+        let mut address = String::new();
+        BufReader::new(server.0.stdout.take().unwrap())
+            .read_line(&mut address)
+            .unwrap();
+        assert!(address.starts_with("https://127.0.0.1:"), "{address}");
+        Self {
+            _server: server,
+            address: address.trim().to_owned(),
+            ca: h.path("tls-ca.pem"),
+        }
+    }
+    fn update(&self, h: &Home, args: &[&str]) -> Output {
+        h.cmd(&["update", "--api", &self.address, "--repo", "example/roca"])
+            .args(args)
+            .env("SSL_CERT_FILE", &self.ca)
+            .env("no_proxy", "127.0.0.1")
+            .env("https_proxy", "http://127.0.0.1:1")
+            .output()
+            .unwrap()
+    }
+}
+
+pub(super) fn update_examples() {
+    let server = Home::new();
+    let mirror = Mirror::new(&server, "v99.0.0", None);
+    let (human, value) = paired(
+        mirror.update(&prepared(), &["--check"]),
+        mirror.update(&prepared(), &["--check", "--json"]),
+    );
+    has(&human, &["v99.0.0"]);
+    assert_eq!(value["latest"], "v99.0.0");
+
+    // skill.feature: register a removed prompt, an absent authorship hook
+    // and an independently edited skill. Only the edit survives two updates.
+    let h = prepared();
+    for _ in 0..2 {
+        h.ok(&["hooks", "install", "claude"]);
+    }
+    h.ok(&["skill", "install", "codex"]);
+    let skill = h.file(
+        ".codex/skills/roca/SKILL.md",
+        skills::zoned("operator SYSTEM edit\n", ""),
+    );
+    h.file(CONFIG, h.read(CONFIG) + "artifact_refresh = true\n");
+    let refresh = h.ok(&["_artifacts", "--executable", h.exe().to_str().unwrap()]);
+    lacks(&refresh, &["\"missing\""]);
+    let prompt = h.path(".roca/prompt.md");
+    fs::remove_file(&prompt).unwrap();
+    let other =
+        r#"{"hooks":{"PreToolUse":[{"hooks":[{"type":"command","command":"other-tool"}]}]}}"#;
+    let settings = h.file(".claude/settings.json", other);
+    let current = Mirror::new(&h, VERSION, None);
+    let first = current.update(&h, &[]);
+    let second = current.update(&h, &[]);
+    let all1 = success(&first) + &stderr(&first);
+    let all2 = success(&second) + &stderr(&second);
+    for path in [&prompt, &settings] {
+        let s = path.to_str().unwrap();
+        assert_eq!(all1.matches(s).count(), 1, "{all1}");
+        has(
+            &stderr(&first),
+            &[&format!(
+                "{s} was removed after La Roca registered it and is no longer tracked"
+            )],
+        );
+        lacks(&all2, &[s]);
+    }
+    lacks(&all2, &["roca hooks install claude"]);
+    for out in [&first, &second] {
+        has(
+            &stderr(out),
+            &[&format!("{} has edits in its SYSTEM zone", skill.display())],
+        );
+    }
+    assert!(!prompt.exists());
+    assert_eq!(fs::read_to_string(settings).unwrap(), other);
+}
+
+// Build the same CLI with an earlier version stamp. A private manifest
+// selects only the core sources to avoid compiling the native vector stack
+// a second time. Keep the project's lockfile and use only cached crates.
+fn earlier(h: &Home) {
+    let repo = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let mut manifest = include_str!("../../../Cargo.toml")
+        .parse::<toml::Table>()
+        .unwrap();
+    let package = manifest.get_mut("package").unwrap().as_table_mut().unwrap();
+    package.insert("build".into(), false.into());
+    package.insert("autobins".into(), false.into());
+    let target = |f: &str| {
+        toml::Table::from_iter([
+            ("name".into(), "roca".into()),
+            ("path".into(), repo.join(f).to_str().unwrap().into()),
+        ])
+    };
+    manifest.insert("lib".into(), target("src/lib.rs").into());
+    manifest.insert(
+        "bin".into(),
+        toml::Value::Array(vec![target("src/main.rs").into()]),
+    );
+    let file = h.file("previous/Cargo.toml", toml::to_string(&manifest).unwrap());
+    h.file("previous/Cargo.lock", include_bytes!("../../../Cargo.lock"));
+    let target = h.path("previous/target");
+    let r = Command::new(env!("CARGO"))
+        .current_dir(&h.0)
+        .args([
+            "build",
+            "--locked",
+            "--offline",
+            "--bin",
+            "roca",
+            "--manifest-path",
+        ])
+        .arg(file)
+        .arg("--target-dir")
+        .arg(&target)
+        .env("ROCA_BUILD_VERSION", "v0.9.0")
+        .env("ROCA_BUILD_DATE", "unknown")
+        .env("ROCA_BUILD_COMMIT", "previous")
+        .env("CARGO_PROFILE_DEV_DEBUG", "0")
+        .env("TMPDIR", h.path("tmp"))
+        .env_remove("CARGO_MAKEFLAGS")
+        .env_remove("MAKEFLAGS")
+        .env_remove("CARGO_ENCODED_RUSTFLAGS")
+        .env_remove("RUSTFLAGS")
+        .output()
+        .unwrap();
+    success(&r);
+    fs::rename(target.join("debug/roca"), h.exe()).unwrap();
+    has(&h.ok(&["--version"]), &["roca v0.9.0 "]);
+}
+
+pub(super) fn shared_skill() {
+    let h = prepared();
+    let published = h.path("release");
+    fs::copy(h.exe(), &published).unwrap();
+    bundle(&h, &published);
+    earlier(&h);
+    let old = "Skill text from before either runtime was refreshed.\n";
+    let shared = h.mkdir("shared-skill");
+    h.file("shared-skill/SKILL.md", skills::zoned(old, ""));
+    let mut registry = parse(&h.read(skills::REG));
+    for runtime in ["claude", "codex"] {
+        let parent = h.mkdir(&format!(".{runtime}/skills"));
+        let link = parent.join("roca");
+        symlink(&shared, &link).unwrap();
+        registry["artifacts"].as_array_mut().unwrap().push(json!({"kind":"skill","runtime":runtime,"path":link.join("SKILL.md"),"installed_version":"v0.9.0","system_sha256":digest(old),"format":"zoned-v1"}));
+    }
+    h.file(skills::REG, registry.to_string());
+    h.ok(&["skill", "install", "codex"]);
+    h.file(CONFIG, h.read(CONFIG) + "artifact_refresh = true\n");
+    let mirror = Mirror::new(&h, VERSION, Some(&published));
+    let out = mirror.update(&h, &[]);
+    let all = success(&out) + &stderr(&out);
+    has(&all, &[&format!("roca {VERSION} installed at ")]);
+    lacks(&all, &["has edits in its SYSTEM zone"]);
+    assert_eq!(
+        h.ok(&["--version"]).split_whitespace().nth(1),
+        Some(VERSION)
+    );
+    let registry = parse(&h.read(skills::REG));
+    for runtime in ["claude", "codex"] {
+        let path = format!(".{runtime}/skills/roca/SKILL.md");
+        let entry = registry["artifacts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| {
+                r["kind"] == "skill" && r["runtime"] == runtime && r["path"] == json!(h.path(&path))
+            })
+            .unwrap();
+        assert_eq!(h.read(&path), skills::zoned(skills::PAYLOAD, ""));
+        assert_eq!(entry["installed_version"], VERSION);
+        assert_eq!(entry["system_sha256"], digest(skills::PAYLOAD));
+    }
+}

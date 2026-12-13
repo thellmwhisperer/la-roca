@@ -1,5 +1,6 @@
 use super::*;
-const DEFAULTS: &str = "[features]\nplugins = true\nroca_ops = true\ncron = true\nvector = false\n";
+pub(super) const DEFAULTS: &str =
+    "[features]\nplugins = true\nroca_ops = true\ncron = true\nvector = false\n";
 
 // Exercise the real terminal check without inheriting the test runner's stdin.
 #[cfg(unix)]

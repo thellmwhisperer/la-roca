@@ -1,15 +1,15 @@
 use super::*;
-const SKILL: &str = ".claude/skills/roca/SKILL.md";
+pub(super) const SKILL: &str = ".claude/skills/roca/SKILL.md";
 const CATALOG: &str = ".claude/skills/roca-semantica/SKILL.md";
 const INSTALL: &[&str] = &["skill", "install", "claude"];
 const FORCE: &[&str] = &["skill", "install", "claude", "--force"];
-const REG: &str = ".roca/artifacts.json";
+pub(super) const REG: &str = ".roca/artifacts.json";
 const REFRESH: &[&str] = &["_artifacts", "--executable", "roca"];
-const PAYLOAD: &str = include_str!("../../src/ingest/skills/agents.md");
+pub(super) const PAYLOAD: &str = include_str!("../../src/ingest/skills/agents.md");
 const OPERATIONS: &str = include_str!("../../src/ingest/skills/OPERATIONS.md");
 const VECTOR: &str = include_str!("../../src/ingest/skills/VECTOR.md");
 const LEGACY: &str = "---\nname: roca\ndescription: what v1 shipped\n---\n\nolder body\n";
-const SEATS: [(&str, &str, &str); 10] = [
+pub(super) const SEATS: [(&str, &str, &str); 10] = [
     ("antigravity", ".gemini/config", ""),
     ("claude", ".claude", "CLAUDE_CONFIG_DIR"),
     ("codex", ".codex", "CODEX_HOME"),
@@ -22,7 +22,7 @@ const SEATS: [(&str, &str, &str); 10] = [
     ("zcode", ".zcode", "ZCODE_HOME"),
 ];
 const NAMES: [&str; 4] = ["roca", "roca-operations", "roca-vector", "roca-semantica"];
-fn zoned(system: &str, user: &str) -> String {
+pub(super) fn zoned(system: &str, user: &str) -> String {
     let header = if system.starts_with("---\n") {
         system.replacen("---\n", "---\n# ROCA SYSTEM BEGIN\n", 1)
     } else {
@@ -257,7 +257,7 @@ fn paths(overrides: bool) {
     let mut cmd = h.cmd(&["skill", "--json"]);
     if overrides {
         for (_, _, key) in SEATS {
-            if key != "" {
+            if !key.is_empty() {
                 cmd.env(
                     key,
                     h.path(if key == "OPENCODE_CONFIG" {

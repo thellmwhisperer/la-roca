@@ -68,19 +68,14 @@ fn stub(h: &Home, args: &[&str], answer: Value) -> (Output, Vec<Value>) {
     (out, worker.join().unwrap())
 }
 
-struct Process(Child);
+pub(super) struct Process(pub(super) Child);
 impl Drop for Process {
     fn drop(&mut self) {
         let _ = self.0.kill();
         let _ = self.0.wait();
     }
 }
-#[test]
-fn TestResidentStartsAfterCutoverRollback() {
-    let h = Home::legacy("resident rollback marker");
-    h.ok(&["migrate"]);
-    h.file(CONFIG, "[layout]\nserving=\"cutover\"\n");
-    h.sql(OPS, "DROP VIEW memory_compatibility");
+pub(super) fn start(h: &Home) -> (Process, UnixStream) {
     let mut server = Process(
         h.cmd(&["mcp", "serve", "--resident"])
             .env("ROCA_RESIDENT_SOCKET", "./r")
@@ -103,6 +98,16 @@ fn TestResidentStartsAfterCutoverRollback() {
         );
         thread::sleep(Duration::from_millis(10));
     };
+    (server, stream)
+}
+#[test]
+fn TestResidentStartsAfterCutoverRollback() {
+    let h = Home::legacy("resident rollback marker");
+    h.ok(&["migrate"]);
+    h.file(CONFIG, "[layout]\nserving=\"cutover\"\n");
+    h.sql(OPS, "DROP VIEW memory_compatibility");
+    let (mut server, stream) = start(&h);
+    let socket = h.path("r");
     stream
         .set_read_timeout(Some(Duration::from_secs(3)))
         .unwrap();
