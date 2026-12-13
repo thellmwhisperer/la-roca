@@ -44,99 +44,142 @@ pub(crate) fn origin(url: &str) -> Option<&str> {
     .then_some(host)
 }
 pub(crate) fn get(url: &str, repo: &str, what: &str, asset: bool) -> Result<Vec<u8>> {
-    let accept = if asset {
-        "application/octet-stream"
-    } else {
-        "application/vnd.github+json"
-    };
-    let mut curl = Command::new("/usr/bin/curl");
-    curl.args([
-        "-q",
-        "-sS",
-        "--globoff",
-        "--proto",
-        "=https",
-        "--max-time",
-        "60",
-        "--max-filesize",
-        "268435456",
-        "--write-out",
-        "%{http_code}",
-        "-H",
-        &format!("Accept: {accept}"),
-    ]);
-    if let Some(path) = env::var_os("SSL_CERT_FILE") {
-        curl.arg("--cacert").arg(path);
-    }
-    let token = env::var("GITHUB_TOKEN").unwrap_or_default();
-    if token.contains(['\r', '\n']) {
-        return Err("invalid release credential".into());
-    }
-    if !token.is_empty() {
-        curl.args(["-H", "@-"]);
-    }
-    let mut child = curl
-        .arg("--url")
-        .arg(url)
-        .env_remove("GITHUB_TOKEN")
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(err)?;
-    if !token.is_empty() {
-        writeln!(child.stdin.take().unwrap(), "Authorization: Bearer {token}").map_err(err)?
-    }
-    let out = child.wait_with_output().map_err(err)?;
-    if !out.status.success() || out.stdout.len() < 3 {
-        return Err(format!(
-            "ask the release channel: Get {url:?}: {}",
-            String::from_utf8_lossy(&out.stderr).trim()
-        ));
-    }
-    let mut bytes = out.stdout;
-    let status = bytes.split_off(bytes.len() - 3);
-    match status.as_slice() {
-        b"200" => (),
-        b"404" if token.is_empty() => {
-            return Err(format!(
-                "the release channel answered 404 for {what}: if the repository is private, export GITHUB_TOKEN with a token that can read it"
-            ));
-        }
-        b"404" => {
-            return Err(format!(
-                "the release channel answered 404 for {what}: the credential travelled with the request, so either {repo} does not publish that or the token cannot read it"
-            ));
-        }
-        _ => {
-            return Err(format!(
-                "the release channel answered {} for {what}",
-                String::from_utf8_lossy(&status)
-            ));
+    Channel::new(false).get(url, repo, what, asset)
+}
+struct Channel {
+    curl: PathBuf,
+    token: String,
+    bounded: bool,
+}
+impl Channel {
+    fn new(bounded: bool) -> Self {
+        Self {
+            curl: "/usr/bin/curl".into(),
+            token: env::var("GITHUB_TOKEN").unwrap_or_default(),
+            bounded,
         }
     }
-    if bytes.len() > MAX {
-        return Err(format!(
-            "{what} is larger than the {MAX} bytes this version will download. Nothing was replaced"
-        ));
+    fn get(&self, url: &str, repo: &str, what: &str, asset: bool) -> Result<Vec<u8>> {
+        if repo.trim().is_empty() {
+            return Err("name a release repository with --repo owner/name".into());
+        }
+        let accept = if asset {
+            "application/octet-stream"
+        } else {
+            "application/vnd.github+json"
+        };
+        let mut curl = Command::new(&self.curl);
+        curl.args([
+            "-q",
+            "-sS",
+            "--globoff",
+            "--proto",
+            "=https",
+            "--max-time",
+            "60",
+            "--max-filesize",
+            "268435456",
+            "--write-out",
+            "%{http_code}",
+            "-H",
+            &format!("Accept: {accept}"),
+        ]);
+        if let Some(path) = env::var_os("SSL_CERT_FILE") {
+            curl.arg("--cacert").arg(path);
+        }
+        if asset {
+            curl.args([
+                "--location",
+                "--proto-redir",
+                "=https",
+                "--max-redirs",
+                if self.bounded { "3" } else { "9" },
+            ]);
+        }
+        let token = &self.token;
+        if token.contains(['\r', '\n']) {
+            return Err("invalid release credential".into());
+        }
+        if !token.is_empty() {
+            curl.args(["-H", "@-"]);
+        }
+        let mut child = curl
+            .arg("--url")
+            .arg(url)
+            .env_remove("GITHUB_TOKEN")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .map_err(err)?;
+        if !token.is_empty() {
+            writeln!(child.stdin.take().unwrap(), "Authorization: Bearer {token}").map_err(err)?
+        }
+        let out = child.wait_with_output().map_err(err)?;
+        if asset && self.bounded && out.status.code() == Some(47) {
+            return Err(
+                "release channel refused more than 3 redirects. Nothing was replaced".into(),
+            );
+        }
+        if !out.status.success() || out.stdout.len() < 3 {
+            if asset {
+                return Err(format!(
+                    "download {what}: the transfer was cut. Nothing was replaced: {}",
+                    String::from_utf8_lossy(&out.stderr).trim()
+                ));
+            }
+            return Err(format!(
+                "ask the release channel: Get {url:?}: {}",
+                String::from_utf8_lossy(&out.stderr).trim()
+            ));
+        }
+        let mut bytes = out.stdout;
+        let status = bytes.split_off(bytes.len() - 3);
+        match status.as_slice() {
+            b"200" => (),
+            b"404" if token.is_empty() => {
+                return Err(format!(
+                    "the release channel answered 404 for {what}: if the repository is private, export GITHUB_TOKEN with a token that can read it"
+                ));
+            }
+            b"404" => {
+                return Err(format!(
+                    "the release channel answered 404 for {what}: the credential travelled with the request, so either {repo} does not publish that or the token cannot read it"
+                ));
+            }
+            _ => {
+                return Err(format!(
+                    "the release channel answered {} for {what}",
+                    String::from_utf8_lossy(&status)
+                ));
+            }
+        }
+        if bytes.len() > MAX {
+            return Err(format!(
+                "{what} is larger than the {MAX} bytes this version will download. Nothing was replaced"
+            ));
+        }
+        Ok(bytes)
     }
-    Ok(bytes)
+    fn download(&self, base: &str, repo: &str, file: &Value) -> Result<Vec<u8>> {
+        let url = file["url"].as_str().unwrap_or("");
+        if origin(url) != origin(base) {
+            return Err("the release asset URL must use the selected HTTPS release origin".into());
+        }
+        let name = file["name"].as_str().unwrap_or("");
+        let data = self.get(url, repo, name, true)?;
+        let size = file["size"].as_u64().unwrap_or_default();
+        if size > 0 && size != data.len() as u64 {
+            return Err(format!(
+                "{name} came down {} bytes and the channel declared {size}: the transfer was cut. Nothing was replaced",
+                data.len()
+            ));
+        }
+        Ok(data)
+    }
 }
 pub(crate) fn download(base: &str, repo: &str, file: &Value) -> Result<Vec<u8>> {
-    let url = file["url"].as_str().unwrap_or("");
-    if origin(url) != origin(base) {
-        return Err("the release asset URL must use the selected HTTPS release origin".into());
-    }
-    let name = file["name"].as_str().unwrap_or("");
-    let data = get(url, repo, name, true)?;
-    let size = file["size"].as_u64().unwrap_or_default();
-    if size > 0 && size != data.len() as u64 {
-        return Err(format!(
-            "{name} came down {} bytes and the channel declared {size}: the transfer was cut. Nothing was replaced",
-            data.len()
-        ));
-    }
-    Ok(data)
+    Channel::new(false).download(base, repo, file)
 }
 pub(crate) fn verify(data: &[u8], sums: &[u8], file: &str) -> Result<()> {
     for line in String::from_utf8_lossy(sums).lines() {
@@ -370,9 +413,10 @@ pub fn run(cli: &Invocation, p: &Paths) -> Result<()> {
                     );
                 }
             }
-            let payload = download(&api, &repo, asset)?;
+            let channel = Channel::new(distribution::feature(p, "release_redirects"));
+            let payload = channel.download(&api, &repo, asset)?;
             let found = asset["name"].as_str().unwrap();
-            verify(&payload, &download(&api, &repo, sums)?, found)?;
+            verify(&payload, &channel.download(&api, &repo, sums)?, found)?;
             replace(&installed, &payload, found, tag)?;
             report = json!({"updated":true,"version":tag,"previous":VERSION,"binary":installed});
             line = format!(
@@ -533,3 +577,7 @@ fn published_names() {
 #[cfg(all(test, unix))]
 #[path = "../tests/port/swap.rs"]
 mod swap_contract;
+
+#[cfg(all(test, unix))]
+#[path = "../tests/port/channel.rs"]
+mod channel_contract;
