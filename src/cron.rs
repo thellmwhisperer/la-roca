@@ -326,3 +326,7 @@ pub fn run(c: &Invocation, p: &Paths, ro: bool) -> Result<()> {
     }
     Ok(())
 }
+
+#[cfg(all(test, unix))]
+#[path = "../tests/port/cron.rs"]
+mod contract;
