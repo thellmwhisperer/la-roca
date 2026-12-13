@@ -21,6 +21,7 @@ pub(super) struct Session {
     pub scope: String,
     pub exchanges: Vec<Exchange>,
     pub orphans: Vec<Tool>,
+    pub context: Vec<(&'static str, String)>,
     pub owners: bool,
 }
 #[derive(Default)]
@@ -82,6 +83,9 @@ fn surface(agent: &str) -> &str {
         _ => agent,
     }
 }
+pub(super) fn thinking_position(number: i64, total: usize) -> f64 {
+    number as f64 / total as f64
+}
 impl Session {
     pub fn new(id: &str, agent: &str) -> Self {
         Self {
@@ -127,6 +131,13 @@ fn opencode_identity(ses: &mut Session, remote: Option<&str>) -> WriteResult<()>
     Ok(())
 }
 
+pub(super) fn qualify_id(machine: &str, id: &str) -> String {
+    if machine.is_empty() {
+        id.into()
+    } else {
+        format!("{machine}/{id}")
+    }
+}
 pub(super) fn persist(
     db: &mut Connection,
     t: &Target,
@@ -157,7 +168,7 @@ pub(super) fn persist(
             cursors.insert(ses.id.clone(), ses.exchanges.len());
         }
         if t.remote {
-            ses.id = format!("{}/{}", t.machine, ses.id);
+            ses.id = qualify_id(&t.machine, &ses.id);
         }
         if ses.project.is_empty()
             && !t.kind.starts_with("chatgpt_")
@@ -444,7 +455,7 @@ fn save_session(
         next = next.max(number + 1);
         for text in &e.thinking {
             let inserted=db.execute("INSERT OR IGNORE INTO thinking_blocks(session_id,exchange_number,position_in_session,word_count,is_after_compaction,full_text,machine) VALUES(?,?,?,?,?,?,?)",
-                params![id,number,if t.agent=="opencode"{number as f64}else{number as f64/total as f64},text.split_whitespace().count() as i64,e.compacted,text,t.machine])?;
+                params![id,number,if t.agent=="opencode"{number as f64}else{thinking_position(number,total as usize)},text.split_whitespace().count() as i64,e.compacted,text,t.machine])?;
             inc(&mut c["thinking_blocks"], inserted as i64);
         }
         tools(db, t, id, Some(number), &e.tools, &mut meta, c)?;
@@ -479,6 +490,12 @@ fn save_session(
                 data["exchange_metadata"][&e.source_id] = e.metadata.clone();
             }
         }
+    }
+    for (depth, text) in &ses.context {
+        let inserted=db.execute("INSERT OR IGNORE INTO thinking_blocks(session_id,depth,word_count,full_text,machine)
+            SELECT ?1,?2,?3,?4,?5 WHERE NOT EXISTS (SELECT 1 FROM thinking_blocks WHERE session_id=?1 AND depth=?2 AND full_text=?4 AND exchange_number IS NULL)",
+            params![id,depth,text.split_whitespace().count() as i64,text,t.machine])?;
+        inc(&mut c["thinking_blocks"], inserted as i64);
     }
     if prior > 0 && ses.exchanges.len() > prior {
         let stored: i64 = db.query_row(

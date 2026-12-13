@@ -71,7 +71,10 @@ pub(super) fn parse(t: &Target, bytes: &[u8]) -> Result<Records, String> {
         return Ok(r);
     }
     if t.kind == "session_metadata" {
-        let m = serde_json::from_slice::<Value>(bytes).map_err(str_err)?;
+        let Ok(m) = serde_json::from_slice::<Value>(bytes) else {
+            r.discards.push(Discard::new(1, "invalid JSON", false));
+            return Ok(r);
+        };
         let id = first(s(&m["cliSessionId"]), s(&m["sessionId"]));
         if id.is_empty() {
             r.discards.push(Discard::new(
@@ -81,9 +84,16 @@ pub(super) fn parse(t: &Target, bytes: &[u8]) -> Result<Records, String> {
             ));
             return Ok(r);
         }
-        let mut session = Session::new(&id, t.agent);
+        let mut session = Session::new(
+            &id,
+            if t.agent == "claude-cowork" {
+                "cowork"
+            } else {
+                t.agent
+            },
+        );
         session.title = s(&m["title"]).trim().into();
-        session.meta["entrypoint"] = json!(if t.agent == "cowork" {
+        session.meta["entrypoint"] = json!(if session.agent == "cowork" {
             "claude-cowork"
         } else {
             "claude-desktop"
@@ -145,6 +155,18 @@ pub(super) fn parse(t: &Target, bytes: &[u8]) -> Result<Records, String> {
         r.sessions.push(session);
         return Ok(r);
     }
+    let data = if t.kind == "pi_session" {
+        if data.trim().is_empty() {
+            return Err("empty Pi session".into());
+        }
+        let complete = data.rfind('\n').map_or(0, |n| n + 1);
+        if !data[complete..].trim().is_empty() {
+            r.deferred += 1
+        }
+        &data[..complete]
+    } else {
+        &data
+    };
     let mut lines = Vec::new();
     for (i, line) in data
         .lines()
@@ -153,6 +175,16 @@ pub(super) fn parse(t: &Target, bytes: &[u8]) -> Result<Records, String> {
         .enumerate()
     {
         match serde_json::from_str::<Value>(line) {
+            Ok(row)
+                if t.kind == "claude_session"
+                    && !row["type"].is_null()
+                    && !row["type"].is_string() =>
+            {
+                r.discards.push(
+                    Discard::new(i + 1, "invalid JSON: expected a string record type", false)
+                        .category("invalid JSON"),
+                )
+            }
             Ok(row) => lines.push((i + 1, row)),
             Err(e) => {
                 let reason = if e.is_eof() {
@@ -187,7 +219,7 @@ pub(super) fn parse(t: &Target, bytes: &[u8]) -> Result<Records, String> {
         "antigravity_session" => antigravity(t, &lines, &mut r),
         "codex_session" => codex(t, &lines, &mut r),
         "codex_history" => history(&lines, &mut r),
-        "pi_session" => pi_messages(t, &lines, &mut r),
+        "pi_session" => pi::messages(t, &lines, &mut r)?,
         "qwen_code" => qwen_messages(t, &lines, &mut r)?,
         _ => return Err(format!("unsupported source {}", t.kind)),
     }
@@ -203,7 +235,7 @@ fn markdown(t: &Target, data: &str, r: &mut Records) {
             if t.kind == "claude_memory" {
                 agent = "claude-code";
             }
-            layer = "pattern".to_owned();
+            layer.clear();
             let normalized = data.replace("\r\n", "\n");
             if let Some((header, text)) = normalized
                 .strip_prefix("---\n")
@@ -275,6 +307,7 @@ pub(super) fn can_append_claude(tail: &[u8]) -> bool {
 }
 fn claude(t: &Target, lines: &[(usize, Value)], r: &mut Records) {
     let mut ses = Session::new(t.filename().trim_end_matches(".jsonl"), t.agent);
+    ses.project = t.project.clone();
     if t.kind == "cowork_audit" {
         let meta = t
             .path
@@ -590,7 +623,12 @@ fn codex(t: &Target, lines: &[(usize, Value)], r: &mut Records) {
                 }
             }
             ("response_item", "reasoning") | ("event_msg", "agent_reasoning") => {
-                let thought = first(s(&p["text"]), &content(&p["summary"]));
+                let summary = list(&p["summary"])
+                    .iter()
+                    .filter_map(|part| part.as_str().or_else(|| part["text"].as_str()))
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                let thought = first(s(&p["text"]), &summary);
                 if thought.trim().is_empty() && kind == "response_item" {
                     r.discards.push(Discard::new(
                         *record,
@@ -714,74 +752,8 @@ fn codex(t: &Target, lines: &[(usize, Value)], r: &mut Records) {
     }
     r.sessions.push(ses);
 }
-fn pi_messages(t: &Target, lines: &[(usize, Value)], r: &mut Records) {
-    let mut ses = Session::new("", t.agent);
-    ses.meta["source_path"] = json!(t.path);
-    let mut open = None;
-    for (_, v) in lines {
-        let typ = s(&v["type"]);
-        let m = &v["message"];
-        let stamp = timestamp(&v["timestamp"]);
-        if typ == "session" {
-            ses.id = format!("pi:{}", s(&v["id"]));
-            ses.meta["source"] = json!("pi");
-            ses.meta["native_session_id"] = v["id"].clone();
-            ses.meta["format_version"] = v["version"].clone();
-            set(&mut ses.meta, "cwd", &v["cwd"]);
-            continue;
-        }
-        ses.meta["source_high_water_at"] = json!(stamp);
-        ses.meta["source_high_water_id"] = v["id"].clone();
-        let role = s(&m["role"]);
-        let blocks = &m["content"];
-        if role == "user" {
-            open = Some(Exchange {
-                human: content(blocks),
-                start: stamp,
-                source_id: s(&v["id"]).to_owned(),
-                ..Exchange::default()
-            });
-        } else if role == "assistant"
-            && let Some(mut e) = open.take()
-        {
-            let mut text = vec![];
-            for block in list(blocks) {
-                if block["type"] == "thinking" {
-                    e.thinking.push(s(&block["thinking"]).into());
-                }
-                if let Some(x) = block["text"].as_str() {
-                    text.push(x);
-                }
-                if block["type"] == "toolCall" {
-                    e.tools.push(Tool {
-                        name: s(&block["name"]).into(),
-                        params: raw(&block["arguments"]),
-                        ..Tool::default()
-                    });
-                }
-            }
-            e.agent = content(blocks);
-            e.end = stamp;
-            e.model = first(s(&m["model"]), s(&v["model"]));
-            e.provider = s(&m["provider"]).into();
-            let u = &m["usage"];
-            usage(&mut e.tokens_in, &u["input"]);
-            usage(&mut e.tokens_out, &u["output"]);
-            let mut projection = json!({"user":e.source_id,"human":e.human,"agent":text,"thinking":null,"tools":null});
-            if !e.thinking.is_empty() {
-                projection["thinking"] = json!(e.thinking);
-            }
-            e.fingerprint = hash(go_json(&projection));
-            ses.exchanges.push(e);
-        }
-    }
-    if open.is_some() {
-        r.deferred += 1;
-    }
-    ses.set_span();
-    r.sessions.push(ses);
-}
-
+#[path = "pi.rs"]
+mod pi;
 // Qwen may send several model messages and tool responses for one user turn.
 // Only the final assistant reply, after every call has returned, closes it.
 #[derive(Default)]
@@ -1353,3 +1325,8 @@ fn aggregate(t: &Target, data: &str, r: &mut Records) {
         });
     }
 }
+
+#[cfg(test)]
+#[allow(non_snake_case)]
+#[path = "../../tests/ingesta/parsers.rs"]
+mod tests;
