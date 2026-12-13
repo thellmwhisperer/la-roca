@@ -240,3 +240,24 @@ impl Home {
         records
     }
 }
+#[path = "cli/layout.rs"]
+mod layout;
+#[path = "cli/mcp.rs"]
+mod mcp;
+const CORPUS: &str = ".roca/plugins/roca-corpus/roca-corpus.db";
+impl Home {
+    fn legacy(body: &str) -> Self {
+        let h = Self::new();
+        h.sql(CORE, SCHEMA);
+        h.db(CORE)
+            .execute(
+                "INSERT INTO memories(id,layer,content,origin) VALUES(29,'project',?,'agent')",
+                [body],
+            )
+            .unwrap();
+        h
+    }
+    fn query(&self, q: &str) -> Value {
+        self.json(&["exec", q])
+    }
+}

@@ -81,6 +81,34 @@ fn hermes(s: &str, exe: Option<&str>) -> Result<String> {
     Ok(out)
 }
 
+// A digest protects the exact value installed by core. Older installations
+// only tracked the containers, so accept their exact server shape with the
+// original binary name. Never adopt an entry just because it matches ours.
+fn operator_entry(owner: Option<&Ownership>, old: &str) -> Result<bool> {
+    let Some(owner) = owner else { return Ok(false) };
+    if old.trim().is_empty() {
+        return Ok(false);
+    }
+    let doc: Value = serde_json::from_str(old).map_err(|e| e.to_string())?;
+    let Some(entry) = doc["mcp"]["servers"].get("roca") else {
+        return Ok(false);
+    };
+    let mut entry = entry.clone();
+    let Some(server) = entry.as_object_mut() else {
+        return Ok(true);
+    };
+    if let Some(digest) = owner.doc["claims"].get("mcp.servers.roca") {
+        server.sort_keys();
+        return Ok(digest != &hash(&entry.to_string()));
+    }
+    if owner.doc["mcp"].as_array().is_none_or(Vec::is_empty) {
+        return Ok(true);
+    }
+    let command = entry["command"].as_str().unwrap_or_default();
+    entry["command"] = json!(Path::new(command).file_name().and_then(|p| p.to_str()));
+    Ok(entry != json!({"command":"roca","type":"stdio","args":["mcp","serve"]}))
+}
+
 fn change(
     runtime: &str,
     old: &str,
@@ -93,7 +121,7 @@ fn change(
     {
         // The operator may have replaced a configuration we previously owned.
         o.doc.as_object_mut().unwrap().shift_remove("mcp");
-        if let Some(claims) = o.doc["claims"].as_object_mut() {
+        if let Some(claims) = o.doc.get_mut("claims").and_then(Value::as_object_mut) {
             claims.shift_remove("mcp.servers.roca");
         }
     }
@@ -143,15 +171,7 @@ fn change(
             let mut new = edit::member(text, keys, entry.as_deref(), 0)?;
             if let Some(o) = owner.as_mut() {
                 let prev: Value = serde_json::from_str(text).map_err(|e| e.to_string())?;
-                let mut entry = prev["mcp"]["servers"]["roca"].clone();
                 let name = "mcp.servers.roca";
-                let expected = &o.doc["claims"][name];
-                if let Some(map) = entry.as_object_mut() {
-                    map.sort_keys();
-                    if !expected.is_null() && expected != &hash(&entry.to_string()) {
-                        return Err("refuse to change edited zcode server".into());
-                    }
-                }
                 if exe.is_some() {
                     if prev.get("mcp").is_none() {
                         o.claim("mcp", "mcp")?;
@@ -203,7 +223,7 @@ pub(crate) fn withdraw(runtime: &str, file: &Path) -> Result<Option<PathBuf>> {
     let Some(old) = edit::read(file)? else {
         return Ok(None);
     };
-    if !old.contains("roca") {
+    if !old.contains("roca") || operator_entry(owner.as_ref(), &old)? {
         return Ok(None);
     }
     let next = change(runtime, &old, None, owner.as_mut())?;
@@ -215,10 +235,69 @@ pub(crate) fn withdraw(runtime: &str, file: &Path) -> Result<Option<PathBuf>> {
 }
 
 pub(crate) fn run(c: &Invocation, p: &Paths) -> Result<()> {
-    if c.args.len() != 1 {
-        return Err(format!("accepts 1 arg(s), received {}", c.args.len()));
+    let install = c.name == "mcp install";
+    let all = !install && c.has("all");
+    if !install && all == (c.args.len() == 1) {
+        return Err(format!("name one runtime ({RUNTIMES}) or ask for --all"));
     }
-    let runtime = c.args[0].as_str();
+    if all && c.flag("config").is_some_and(|v| !v.is_empty()) {
+        return Err(format!(
+            "--config names one runtime's file: name that one runtime ({RUNTIMES}) instead of all of them"
+        ));
+    }
+    let runtimes = if all {
+        RUNTIMES.split(", ").collect::<Vec<_>>()
+    } else if c.args.len() == 1 {
+        vec![c.args[0].as_str()]
+    } else {
+        return Err(format!("accepts 1 arg(s), received {}", c.args.len()));
+    };
+    let exe = std::path::absolute(edit::executable(c)?)
+        .map_err(|e| e.to_string())?
+        .display()
+        .to_string();
+    let mut rows = vec![];
+    for runtime in runtimes {
+        rows.push(apply(c, p, runtime, &exe, install)?);
+    }
+    if c.has("json") {
+        let mut receipt = json!({"runtimes":rows});
+        if install {
+            receipt["executable"] = exe.into();
+        }
+        print_json(&receipt)
+    } else {
+        for row in rows {
+            let runtime = row["runtime"].as_str().unwrap();
+            let path = row["path"].as_str().unwrap();
+            if row["operator_entry"] == true {
+                if install {
+                    println!(
+                        "{runtime}: MCP server \"roca\" in {path} is the operator's; left it alone"
+                    );
+                } else {
+                    println!("{runtime}: left the operator's roca entry alone in {path}");
+                }
+            } else if install {
+                if row["changed"] == true {
+                    println!("{runtime}: wrote MCP server \"roca\" to {path}")
+                } else {
+                    println!(
+                        "{runtime}: MCP server \"roca\" already declared in {path}; left unchanged"
+                    )
+                }
+                println!("command: {exe} mcp serve");
+                if let Some(b) = row["backup"].as_str() {
+                    println!("backup: {b}")
+                }
+            } else {
+                edit::describe(&row, false)
+            }
+        }
+    }
+    Ok(())
+}
+fn apply(c: &Invocation, p: &Paths, runtime: &str, exe: &str, install: bool) -> Result<Value> {
     if !RUNTIMES.split(", ").any(|r| r == runtime) {
         return Err(format!(
             "I do not know the runtime {runtime:?}. The supported ones are: {RUNTIMES}"
@@ -232,20 +311,18 @@ pub(crate) fn run(c: &Invocation, p: &Paths) -> Result<()> {
         }
         path(runtime, &p.home)
     };
-    let exe = edit::executable(c)?;
-    let install = c.name == "mcp install";
-    let mut owner = (runtime == "zcode")
+    let mut owner = (runtime == "zcode" && (install || file.exists()))
         .then(|| Ownership::open(&file))
         .transpose()?;
     let old = edit::read(&file)?;
     let text = old.as_deref().unwrap_or_default();
-    let new = change(
-        runtime,
-        text,
-        install.then_some(exe.as_str()),
-        owner.as_mut(),
-    )
-    .map_err(|e| format!("edit {}: {e}", file.display()))?;
+    if operator_entry(owner.as_ref(), text).map_err(|e| format!("edit {}: {e}", file.display()))? {
+        let mut row = edit::report(runtime, &file, false, None);
+        row["operator_entry"] = true.into();
+        return Ok(row);
+    }
+    let new = change(runtime, text, install.then_some(exe), owner.as_mut())
+        .map_err(|e| format!("edit {}: {e}", file.display()))?;
     let backup = if new != text {
         edit::write(&file, old.as_deref(), &new)?
     } else {
@@ -254,26 +331,5 @@ pub(crate) fn run(c: &Invocation, p: &Paths) -> Result<()> {
     if let Some(o) = owner {
         o.save()?;
     }
-    let row = edit::report(runtime, &file, new != text, backup);
-    if c.has("json") {
-        if install {
-            print_json(&json!({"executable":exe,"runtimes":[row]}))
-        } else {
-            print_json(&json!({"runtimes":[row]}))
-        }
-    } else if install {
-        let path = file.display();
-        if new != text {
-            println!("{runtime}: wrote MCP server \"roca\" to {path}")
-        } else {
-            println!("{runtime}: MCP server \"roca\" already declared in {path}; left unchanged")
-        }
-        println!("command: {exe} mcp serve");
-        if let Some(b) = row["backup"].as_str() {
-            println!("backup: {b}")
-        }
-    } else {
-        edit::describe(&row, false)
-    }
-    Ok(())
+    Ok(edit::report(runtime, &file, new != text, backup))
 }

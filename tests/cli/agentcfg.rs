@@ -100,7 +100,7 @@ logging: verbose
 fn edit(h: &Home, op: &str, r: &str) -> Value {
     parse(&success(
         &h.cmd(&["mcp", op, r, "--config", "cfg", "--json"])
-            .env("ROCA_BIN", "roca")
+            .env("ROCA_BIN", h.exe())
             .output()
             .unwrap(),
     ))["runtimes"][0]
@@ -127,7 +127,7 @@ fn TestInstallDeclaresTheStdioServerInEveryRuntime() {
         );
         let st = status(h, r);
         assert_eq!(st["state"], "configured");
-        assert_eq!(st["instance"], "roca mcp serve");
+        assert_eq!(st["instance"], format!("{} mcp serve", h.exe().display()));
         lacks(&h.read("cfg"), &["url"]);
     })
 }
@@ -165,7 +165,10 @@ fn TestCodexEditsQuotedRocaTableHeaders() {
         installed.matches("roca]").count() + installed.matches("roca\"]").count(),
         1
     );
-    has(&installed, &["command = \"new-roca\""]);
+    has(
+        &installed,
+        &[&format!("command = {}", json!(h.path("new-roca")))],
+    );
     edit(&h, "uninstall", "codex");
     assert_eq!(
         h.read("cfg"),
@@ -187,7 +190,10 @@ fn TestHermesInstallsIntoEmptyServerMappings() {
         let h = Home::new();
         h.file("cfg", config(empty));
         edit(&h, "install", "hermes");
-        assert_eq!(h.read("cfg"), config(body));
+        assert_eq!(
+            h.read("cfg"),
+            config(&body.replace("command: roca", &format!("command: {}", h.exe().display())))
+        );
         assert_eq!(status(&h, "hermes")["state"], "configured");
         assert_eq!(edit(&h, "install", "hermes")["changed"], false);
         edit(&h, "uninstall", "hermes");
@@ -397,7 +403,7 @@ fn TestZcodeUsesTheNestedMCPServersShape() {
     let doc = parse(&h.read("cfg"));
     let server = &doc["mcp"]["servers"]["roca"];
     assert_eq!(server["type"], "stdio");
-    assert_eq!(server["command"], "roca");
+    assert_eq!(server["command"], json!(h.exe()));
     assert!(doc.get("servers").is_none());
 }
 #[test]

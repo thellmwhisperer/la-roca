@@ -8,8 +8,8 @@ type Result<T> = std::result::Result<T, String>;
 pub fn executable(c: &Invocation) -> Result<String> {
     Ok(c.flag("executable")
         .map(str::to_owned)
-        .or_else(|| env::var("ROCA_BIN").ok())
-        .filter(|v| !v.is_empty())
+        .filter(|v| !v.trim().is_empty())
+        .or_else(|| env::var("ROCA_BIN").ok().filter(|v| !v.trim().is_empty()))
         .unwrap_or(
             env::current_exe()
                 .map_err(|e| e.to_string())?
