@@ -354,12 +354,7 @@ fn index(
     let side = status::sidecar(&path);
     let owner = status::owner(row);
     let lock_path = status::suffixed(&side, ".index.lock");
-    let lock = File::options()
-        .create(true)
-        .append(true)
-        .mode(0o600)
-        .custom_flags(roca::NOFOLLOW)
-        .open(&lock_path)?;
+    let lock = roca::index_lock::open(&lock_path)?;
     lock.try_lock().map_err(|_| {
         format!(
             "vector index is busy; another ingest holds {}",

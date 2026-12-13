@@ -8,13 +8,7 @@ const SLOTS: usize = 1024;
 const EMPTY: &str = "vector search is not initialized; run `roca vector install`";
 
 fn lock(path: &Path, exclusive: bool) -> Result<File> {
-    let file = File::options()
-        .read(true)
-        .write(true)
-        .create(true)
-        .truncate(false)
-        .mode(0o600)
-        .open(path)?;
+    let file = roca::index_lock::open(path)?;
     if let Err(err) = if exclusive {
         file.try_lock().map_err(std::io::Error::from)
     } else {

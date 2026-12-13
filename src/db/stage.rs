@@ -108,8 +108,10 @@ fn inspect(path: &Path, remove: bool) -> Option<Value> {
     )
 }
 pub(super) fn sweep(root: &Path, name: &str, remove: bool) -> Vec<Value> {
-    let Ok(entries) = fs::read_dir(root) else {
-        return vec![];
+    let entries = match fs::read_dir(root) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return vec![],
+        Err(e) => return vec![json!({"path":root,"bytes":0,"cause":cause("read",root,&e)})],
     };
     let prefixes = [
         format!(".{name}-schema-preflight-"),
@@ -158,15 +160,7 @@ fn payload() -> Res<Vec<u8>> {
 }
 
 fn lock_file(path: &Path, busy: &str) -> Res<File> {
-    let file = OpenOptions::new()
-        .read(true)
-        .write(true)
-        .create(true)
-        .truncate(false)
-        .custom_flags(roca::NOFOLLOW)
-        .mode(0o600)
-        .open(path)
-        .map_err(err)?;
+    let file = roca::index_lock::open(path).map_err(err)?;
     match file.try_lock() {
         Ok(()) if same(&file, path) => Ok(file),
         Err(TryLockError::Error(e)) => Err(err(e)),
