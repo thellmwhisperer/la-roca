@@ -376,6 +376,9 @@ fn validation_db(
         db.execute_batch(&format!("DROP TABLE IF EXISTS {table}"))
             .map_err(err)?;
     }
+    // Only the cutover hub opens an in-memory main schema. Before
+    // cutover the custody copy is outside the public SELECT surface.
+    let cutover = source.path().is_none_or(str::is_empty);
     let mut tables = Vec::new();
     for name in names {
         let schema = ident(name);
@@ -409,7 +412,11 @@ fn validation_db(
             .flat_map(|(t, _)| fts_shadows(t))
             .collect::<std::collections::BTreeSet<_>>();
         for (table, fts) in names {
-            if hidden(&table) || shadows.contains(&table) || !db::declared_table(name, &table) {
+            if hidden(&table)
+                || shadows.contains(&table)
+                || !db::declared_table(name, &table)
+                || (!cutover && name == "plugin_roca_ops" && table == "core_memories")
+            {
                 continue;
             }
             let cols = columns

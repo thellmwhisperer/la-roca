@@ -197,6 +197,12 @@ impl Invocation {
         }
         let j = self.has("json");
         let cmd = self.name.as_str();
+        if matches!(cmd, "cron" | "cron run" | "cron list") && !distribution::feature(p, "cron") {
+            return Err(
+                "unknown command \"cron\" for \"roca\"; run \x60roca --help\x60 to list commands"
+                    .into(),
+            );
+        }
         if !self.args.is_empty()
             && matches!(
                 cmd,

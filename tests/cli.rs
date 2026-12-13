@@ -270,5 +270,9 @@ const VERSION: &str = match option_env!("ROCA_BUILD_VERSION") {
     Some(v) => v,
     None => env!("CARGO_PKG_VERSION"),
 };
+#[path = "cli/core.rs"]
+mod core;
 #[path = "cli/doctor.rs"]
 mod doctor;
+#[path = "cli/execution.rs"]
+mod execution;

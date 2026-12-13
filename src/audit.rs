@@ -127,6 +127,10 @@ fn append_in(dir: &std::path::Path, stream: &str, mut v: Value) -> std::io::Resu
     clean(&mut v);
     roca::log_stream::append(dir, stream, &escape(v.to_string()), false)
 }
+fn logged_duration(cmd: &str, elapsed: chrono::TimeDelta) -> i64 {
+    let ms = elapsed.num_milliseconds();
+    if cmd == "hooks run" && ms < 2 { 0 } else { ms }
+}
 pub fn record(
     paths: &Paths,
     cli: &Invocation,
@@ -135,7 +139,7 @@ pub fn record(
 ) -> std::io::Result<()> {
     let cmd = &cli.name;
     let via_resident = RESIDENT_CALL.with(|slot| slot.replace(false));
-    let mut data = json!({"timestamp":started.to_rfc3339_opts(chrono::SecondsFormat::AutoSi,true),"ok":failure.is_none(),"duration_ms":(Utc::now()-started).num_milliseconds()});
+    let mut data = json!({"timestamp":started.to_rfc3339_opts(chrono::SecondsFormat::AutoSi,true),"ok":failure.is_none(),"duration_ms":logged_duration(cmd,Utc::now()-started)});
     if let Some((e, _)) = failure {
         data["error"] = json!(e);
         let category = kind(e);
@@ -207,3 +211,7 @@ pub fn record(
 #[cfg(test)]
 #[path = "../tests/port/logs.rs"]
 mod contract;
+
+#[cfg(test)]
+#[path = "../tests/cli/audit.rs"]
+mod audit_contract;

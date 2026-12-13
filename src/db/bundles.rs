@@ -285,8 +285,8 @@ pub(super) fn verified(dir: &Path, b: Bundle, allow_upgrade: bool) -> Res<bool> 
     }
     let file = dir.join(format!("{name}.db"));
     let db = connect(&file, true)?;
-    let installed = db
-        .query_row(
+    let read = |db: &Connection| {
+        db.query_row(
             "SELECT schema_version,index_version,plugin_name FROM plugin_schema WHERE singleton=1",
             [],
             |r| {
@@ -298,12 +298,24 @@ pub(super) fn verified(dir: &Path, b: Bundle, allow_upgrade: bool) -> Res<bool> 
             },
         )
         .optional()
-        .map_err(|e| {
-            format!(
-                "read bundled {name} schema identity: {}",
-                migration::ledger_error(e)
-            )
-        })?;
+    };
+    let installed = match read(&db) {
+        // A concurrent writer may remove or replace the WAL while the
+        // verification reader is acquiring it. In this writable installation
+        // path, let SQLite reopen its shared-memory handle normally.
+        Err(e) if e.sqlite_error_code() == Some(rusqlite::ErrorCode::CannotOpen) => {
+            let reader = Connection::open_with_flags(&file, OpenFlags::SQLITE_OPEN_READ_ONLY)
+                .map_err(err)?;
+            read(&reader)
+        }
+        other => other,
+    }
+    .map_err(|e| {
+        format!(
+            "read bundled {name} schema identity: {}",
+            migration::ledger_error(e)
+        )
+    })?;
     let Some((old, index, plugin)) = installed else {
         return Ok(false);
     };
