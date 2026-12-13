@@ -17,14 +17,10 @@ fn prompt(paths: &Paths) -> Res<(PathBuf, Option<String>)> {
     });
     if !zoned {
         if let Some(prior) = old {
-            let backup = path.with_extension(format!(
-                "md.{}.backup",
-                chrono::Utc::now().format("%Y%m%dT%H%M%SZ")
-            ));
-            save(&backup, &prior)?;
+            let backup = crate::session::skills::backup(&path, &prior)?;
             warning = Some(format!(
                 "the agent prompt was migrated to its SYSTEM and USER zones; a copy of the previous file is kept at {}",
-                backup.display()
+                backup
             ));
             if !prior.starts_with("## La Roca — local semantic memory\n") {
                 user = prior;
@@ -219,7 +215,15 @@ pub fn init(paths: &Paths, read_only: bool) -> Res<Value> {
         .unwrap_or(5000);
     let search = proof(&db, Duration::from_millis(timeout as u64))?;
     let floor = bedrock(&db)?;
-    let (prompt_path, warning) = prompt(&p)?;
+    let (prompt_path, warning) = prompt(&p).unwrap_or_else(|e| {
+        (
+            PathBuf::new(),
+            Some(format!(
+                "write the agent prompt at {}: {e}",
+                p.data.join("prompt.md").display()
+            )),
+        )
+    });
     crate::ingest::seed_skills(&p, true)?;
     let mut result = json!({"config_path":p.config,"database":if status["fresh"]==true{"created"}else{"adopted"},
         "verdict":status["verdict"],"schema_structures":status["required_structures"]});
@@ -236,7 +240,9 @@ pub fn init(paths: &Paths, read_only: bool) -> Res<Value> {
     result["word_search"] = search;
     result["model"] = Value::Null;
     result["ingest"] = ingest;
-    result["prompt_path"] = json!(prompt_path);
+    if !prompt_path.as_os_str().is_empty() {
+        result["prompt_path"] = json!(prompt_path);
+    }
     if let Some(s) = warning {
         result["warnings"] = json!([s]);
     }

@@ -15,12 +15,50 @@ use std::{
     time::{Duration, Instant},
 };
 pub fn clip(s: &str, budget: usize) -> String {
-    let n = if budget == 0 { 500 } else { budget };
-    if s.chars().count() <= n {
-        s.into()
-    } else {
-        format!("{}…", s.chars().take(n - 1).collect::<String>())
+    excerpt(s, budget, "")
+}
+fn match_span(text: &str, term: &str) -> Option<(usize, usize)> {
+    let fold = |s: &str| {
+        s.chars()
+            .map(|c| c.to_lowercase().next().unwrap())
+            .collect::<String>()
+    };
+    let lower = fold(text);
+    for word in term.split('+').filter(|s| !s.is_empty()) {
+        let word = fold(word);
+        if let Some(i) = lower.find(&word) {
+            let start = lower[..i].chars().count();
+            return Some((start, start + word.chars().count()));
+        }
     }
+    None
+}
+pub(crate) fn excerpt(s: &str, budget: usize, term: &str) -> String {
+    let n = if budget == 0 { 500 } else { budget };
+    let len = s.chars().count();
+    if len <= n {
+        return s.into();
+    }
+    if n >= 4
+        && !term.is_empty()
+        && let Some((start, end)) = match_span(s, term)
+        && end >= n
+    {
+        let head = (n - 2) / 2;
+        let suffix = n - head - 1;
+        let offset = start.min(len - suffix);
+        if offset > head {
+            let tail = offset + suffix < len;
+            let prefix = s.chars().take(head).collect::<String>();
+            let matched = s
+                .chars()
+                .skip(offset)
+                .take(suffix - usize::from(tail))
+                .collect::<String>();
+            return format!("{prefix}…{matched}{}", if tail { "…" } else { "" });
+        }
+    }
+    format!("{}…", s.chars().take(n - 1).collect::<String>())
 }
 pub fn schemas(db: &Connection) -> Result<Vec<String>, String> {
     let mut q = db.prepare("PRAGMA database_list").map_err(err)?;
@@ -707,6 +745,14 @@ pub(crate) fn row_value(
     Ok(Value::Object(obj))
 }
 
+fn execution_budget(configured: i64) -> Duration {
+    Duration::from_millis(if configured > 0 {
+        configured as u64
+    } else {
+        5000
+    })
+}
+
 fn bind_deadline(conn: &Connection, duration: Duration) -> Result<Instant, String> {
     let executing = Instant::now();
     conn.progress_handler(500, Some(move || executing.elapsed() >= duration))
@@ -736,12 +782,7 @@ pub fn execute(
     } else {
         timeout
     };
-    let ms = if configured > 0 {
-        configured as u64
-    } else {
-        5000
-    };
-    let duration = Duration::from_millis(ms);
+    let duration = execution_budget(configured);
     let executing = bind_deadline(&conn, duration)?;
     let deadline = || {
         let mut reason = format!("the validated SQL exceeded the time limit after {duration:?}");

@@ -142,7 +142,7 @@ fn TestFuseRRFRewardsConsensusWithoutNormalizingLegScores() {
     assert!(fuse_vectors(&data, 0., 60., &mut docs));
     assert_eq!(docs.len(), 3);
     let dual = &docs["corpus.memories.202"];
-    assert_eq!(dual.value(1, 500)["consensus"], true);
+    assert_eq!(dual.value(1, 500, "")["consensus"], true);
     assert!((dual.score - (1. / 62. + 1. / 61.)).abs() < 1e-12);
     assert_eq!(docs["corpus.exchanges.1"].score, 1. / 61.);
     assert!(

@@ -110,7 +110,7 @@ impl Hit {
     fn key(&self) -> String {
         format!("{}.{}.{}", self.database, self.table, self.id)
     }
-    fn value(&self, n: usize, budget: usize) -> Value {
+    fn value(&self, n: usize, budget: usize, term: &str) -> Value {
         let mut legs = vec![];
         if self.vector.is_some() {
             legs.push("vector")
@@ -126,7 +126,7 @@ impl Hit {
         if let Some(rank) = self.fts {
             v["fts_rank"] = json!(rank)
         }
-        v["snippet"] = json!(sql::clip(&self.snippet, budget));
+        v["snippet"] = json!(sql::excerpt(&self.snippet, budget, term));
         v
     }
 }
@@ -312,7 +312,7 @@ pub(crate) fn query_on(
         .iter()
         .take(top)
         .enumerate()
-        .map(|(i, h)| h.value(i + 1, c.int("max-chars", 500) as usize))
+        .map(|(i, h)| h.value(i + 1, c.int("max-chars", 500) as usize, &q))
         .collect();
     let mut out = json!({"question":q,"engines":engines});
     if !terms.is_empty() {
@@ -650,7 +650,7 @@ mod render_contracts {
         };
         for budget in [20, 900, 0] {
             let mut v = answer("test");
-            let mut a = hit.value(1, budget);
+            let mut a = hit.value(1, budget, "test");
             a.as_object_mut().unwrap().remove("fts_rank");
             v["hits"][0] = a;
             let expected = format!(

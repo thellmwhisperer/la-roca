@@ -609,3 +609,196 @@ fn TestBoundConnectionCancelsAScanAfterTheFirstRow() {
         "{bounded:?} vs {normal:?}"
     )
 }
+
+#[test]
+fn TestTruncateMarksEveryClippedEdgeWithoutDroppingTheExcerptStart() {
+    for (text, term, prefix, inside) in [
+        ("0123456789".repeat(12), "", "012", ""),
+        (
+            "Alex, SDE: met Morgan after the synthetic launch".into(),
+            "Morgan",
+            "Alex, SDE",
+            "Morgan",
+        ),
+        (
+            "Our internationalization plan for the synthetic fleet".into(),
+            "internationalization",
+            "Our internationaliz",
+            "",
+        ),
+    ] {
+        let excerpt = super::excerpt(&text, 20, term);
+        assert_eq!(excerpt.chars().count(), 20);
+        assert!(
+            excerpt.starts_with(prefix) && excerpt.contains(inside) && excerpt.ends_with('…'),
+            "{excerpt}"
+        )
+    }
+}
+#[test]
+fn TestMatchPositionTracksUnicodeCaseChanges() {
+    for (text, want) in [("AȺneedle", 2), ("Kneedle", 1)] {
+        assert_eq!(super::match_span(text, "needle"), Some((want, want + 6)))
+    }
+}
+#[test]
+fn TestTruncateKeepsTinyBudgetsBounded() {
+    for budget in 1..=3 {
+        let s = super::excerpt("Alex met Morgan after the launch", budget, "Morgan");
+        assert_eq!(s.chars().count(), budget);
+        assert!(s.ends_with('…'))
+    }
+}
+#[test]
+fn TestQueryExecutionBudgetDistinguishesDefaultDisabledAndConfigured() {
+    for (setting, millis) in [(-1, 5000), (0, 5000), (-5000, 5000), (2750, 2750)] {
+        assert_eq!(
+            super::execution_budget(setting),
+            std::time::Duration::from_millis(millis)
+        )
+    }
+}
+
+fn catalog(db: &Connection) -> (Connection, Vec<super::Table>) {
+    super::validation_db(db, &schemas(db).unwrap()).unwrap()
+}
+#[test]
+fn TestSemanticLayerListsTheVisibleTablesWithTheirColumns() {
+    let (_, tables) = catalog(&core());
+    for (table, cols) in [
+        ("sessions", ["session_id", "source_agent"]),
+        ("memories", ["content", "supersedes"]),
+    ] {
+        let found = tables.iter().find(|x| x.1 == table).unwrap();
+        for c in cols {
+            assert!(found.2.iter().any(|s| s == c), "{table}.{c}")
+        }
+    }
+}
+#[test]
+fn TestSemanticLayerHidesWhatTheGateHides() {
+    let (db, tables) = catalog(&core());
+    assert!(tables.iter().all(|t| t.1 != "ingest_file_state"));
+    assert!(db.prepare("SELECT * FROM ingest_file_state").is_err())
+}
+#[test]
+fn TestSemanticLayerIsNotFooledByIndexesOrComments() {
+    let db = core();
+    db.execute_batch("ATTACH DATABASE ':memory:' AS plugin_synthetic;CREATE TABLE plugin_synthetic.memories(id INTEGER PRIMARY KEY, -- a comment that is not schema\nlayer TEXT);CREATE INDEX plugin_synthetic.idx_memories_layer ON memories(layer)").unwrap();
+    let (_, tables) = catalog(&db);
+    let visible: Vec<_> = tables
+        .iter()
+        .filter(|x| x.0 == "plugin_synthetic")
+        .collect();
+    assert_eq!(visible.len(), 1);
+    assert_eq!(visible[0].1, "memories");
+    assert_eq!(visible[0].2, ["id", "layer"])
+}
+#[test]
+fn TestReadSchemaOverTheRealDDLFindsSupersedesOnlyInMemories() {
+    let (_, tables) = catalog(&core());
+    let carriers: Vec<_> = tables
+        .iter()
+        .filter(|t| t.2.iter().any(|c| c == "supersedes"))
+        .map(|t| t.1.as_str())
+        .collect();
+    assert_eq!(carriers, ["memories"]);
+    assert!(tables.iter().any(|t| t.1 == "sessions"));
+    assert!(!tables.iter().any(|t| t.1 == "ingest_file_state"))
+}
+#[test]
+fn TestTheSchemaDeclaresHowTheTablesJoin() {
+    let (db, _) = catalog(&core());
+    for table in ["tool_uses", "exchanges", "thinking_blocks"] {
+        let join= db.query_row("SELECT \"from\"||'='||\"table\"||'.'||\"to\" FROM pragma_foreign_key_list(?) WHERE \"table\"='sessions'",[table],|r|r.get::<_,String>(0)).unwrap();
+        assert_eq!(join, "session_id=sessions.session_id")
+    }
+}
+#[test]
+fn TestEveryDeclaredJoinExistsOnBothSides() {
+    let (db, tables) = catalog(&core());
+    let mut n = 0;
+    for (_, table, columns, _) in &tables {
+        let mut s = db
+            .prepare("SELECT \"from\",\"table\",\"to\" FROM pragma_foreign_key_list(?)")
+            .unwrap();
+        for row in s
+            .query_map([table], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, String>(2)?,
+                ))
+            })
+            .unwrap()
+        {
+            let (from, other, to) = row.unwrap();
+            assert!(columns.contains(&from));
+            assert!(tables.iter().any(|t| t.1 == other && t.2.contains(&to)));
+            n += 1
+        }
+    }
+    assert!(n >= 3)
+}
+#[test]
+fn TestAJoinTowardsAHiddenTableIsNotDeclared() {
+    let db = core();
+    db.execute_batch("ATTACH DATABASE ':memory:' AS plugin_synthetic;CREATE TABLE plugin_synthetic.sessions(session_id TEXT PRIMARY KEY);CREATE TABLE plugin_synthetic.ingest_file_state(path TEXT PRIMARY KEY,session_id TEXT REFERENCES sessions(session_id));CREATE TABLE plugin_synthetic.tool_uses(id INTEGER PRIMARY KEY,session_id TEXT REFERENCES sessions(session_id),state_path TEXT REFERENCES ingest_file_state(path))").unwrap();
+    let (checked, tables) = catalog(&db);
+    assert!(!tables.iter().any(|t| t.1 == "ingest_file_state"));
+    assert!(checked.prepare("SELECT u.id FROM plugin_synthetic.tool_uses u JOIN plugin_synthetic.sessions s ON u.session_id=s.session_id").is_ok());
+    assert!(checked.prepare("SELECT u.id FROM plugin_synthetic.tool_uses u JOIN plugin_synthetic.ingest_file_state i ON u.state_path=i.path").is_err())
+}
+#[test]
+fn TestReadSchemaOffersTheFTSTablesFromTheSearchDDL() {
+    let (_, tables) = catalog(&core());
+    for name in [
+        "memories_fts",
+        "exchanges_fts",
+        "thinking_fts",
+        "sessions_fts",
+    ] {
+        assert!(tables.iter().any(|t| t.1 == name && t.3), "{name}")
+    }
+    assert!(!tables.iter().any(|t| t.1 == "search_state"));
+    assert_eq!(
+        tables.iter().find(|t| t.1 == "exchanges_fts").unwrap().2,
+        ["human_text", "agent_text"]
+    )
+}
+#[test]
+fn TestComposingPluginTablesLeavesTheProcessCatalogUnlabeled() {
+    let (_, before) = catalog(&core());
+    let db = core();
+    db.execute_batch(
+        "ATTACH ':memory:' AS plugin_synthetic;CREATE TABLE plugin_synthetic.receipts(id)",
+    )
+    .unwrap();
+    let (_, composed) = catalog(&db);
+    assert!(
+        composed
+            .iter()
+            .any(|t| t.0 == "plugin_synthetic" && t.1 == "receipts")
+    );
+    assert_eq!(
+        composed.iter().filter(|t| t.0 == "main").count(),
+        before.len()
+    );
+    let (_, after) = catalog(&core());
+    assert_eq!(after, before);
+    assert!(after.iter().all(|t| t.0 == "main"))
+}
+#[test]
+fn TestComposedPluginSchemaTeachesQueryableFTSColumns() {
+    let db = plugins();
+    db.execute_batch("CREATE TABLE plugin_roca_corpus.exchanges(id,session_id,human_text,agent_text,human_timestamp);CREATE VIRTUAL TABLE plugin_roca_corpus.exchanges_fts USING fts5(human_text,agent_text)").unwrap();
+    let (_, tables) = catalog(&db);
+    let row = tables
+        .iter()
+        .find(|t| t.0 == "plugin_roca_corpus" && t.1 == "exchanges_fts")
+        .unwrap();
+    assert!(row.3);
+    assert_eq!(row.2, ["human_text", "agent_text"]);
+    assert!(check(&db,"SELECT human_text,agent_text FROM plugin_roca_corpus.exchanges_fts WHERE exchanges_fts MATCH 'stone'").is_ok());
+    assert!(check(&db, "SELECT sql FROM plugin_roca_corpus.sqlite_master").is_err())
+}

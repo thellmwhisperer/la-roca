@@ -95,11 +95,8 @@ impl Home {
         let mut cmd = Command::new(self.exe());
         cmd.current_dir(self.path("demo"))
             .env_clear()
-            .env("HOME", &self.0)
-            .env("USERPROFILE", &self.0)
-            .env("TMPDIR", self.path("tmp"))
-            .env("TEMP", self.path("tmp"))
-            .env("TMP", self.path("tmp"))
+            .envs(["HOME", "USERPROFILE"].map(|key| (key, &self.0)))
+            .envs(["TMPDIR", "TEMP", "TMP"].map(|key| (key, self.path("tmp"))))
             .env("XDG_CONFIG_HOME", self.path(".config"))
             .env("XDG_CACHE_HOME", self.path(".cache"))
             .env("XDG_DATA_HOME", self.path(".local/share"))
@@ -176,3 +173,5 @@ fn count(db: &Connection, sql: &str) -> i64 {
 mod health;
 #[path = "service/hybrid.rs"]
 mod hybrid;
+#[path = "service/launch.rs"]
+mod launch;
