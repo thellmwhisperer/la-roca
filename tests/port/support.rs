@@ -15,7 +15,7 @@ fn TestPluginOriginRedactsFilesystemSources() {
         ("file:///private/repo", "local-directory"),
         ("C:\\Users\\example", "local-directory"),
         ("./folder", "local-directory"),
-        ("/home/example", "local-directory"),
+        ("/opt/sample", "local-directory"),
     ] {
         let (kind, reported) = origin(source);
         assert_eq!(reported, expected);

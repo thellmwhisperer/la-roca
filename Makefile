@@ -48,8 +48,17 @@ accept: upgrade-gauntlet
 upgrade-gauntlet: build
 	./scripts/upgrade-gauntlet.sh bin/roca "$(UPGRADE_HOME)"
 
-upgrade-live: build
+.PHONY: published-binary e2e-smoke e2e-federation
+published-binary:
+	@test -n "$(ROCA_PUBLISHED_BIN)" && test -x "$(ROCA_PUBLISHED_BIN)" || { echo "set ROCA_PUBLISHED_BIN to the published binary" >&2; exit 1; }
+
+upgrade-live e2e-smoke: published-binary build
 	python3 -B tests/upgrade.py "$(ROCA_PUBLISHED_BIN)" bin/roca
+
+e2e-federation: published-binary
+	@test -n "$(ROCA_BIN)" && test -x "$(ROCA_BIN)" || { echo "set ROCA_BIN to an installed candidate" >&2; exit 1; }
+	python3 -B tests/upgrade.py "$(ROCA_PUBLISHED_BIN)" "$(ROCA_BIN)"
+	ROCA_TEST_FEDERATION_BIN="$(ROCA_BIN)" cargo test --locked --offline --test release_contract TestE2EFederationJourney
 
 native-test: prepare
 	cargo test --locked --bin roca-vector

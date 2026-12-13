@@ -2,11 +2,19 @@
 # Measure only lines in executable regions reached through the CLI.
 set -eu
 cd "$(git rev-parse --show-toplevel)"
-base=${COVER_BASE:-$(git merge-base HEAD origin/integration)}
+if ! base=${COVER_BASE:-$(git merge-base HEAD origin/main)} || ! git rev-parse --verify "$base^{commit}" >/dev/null 2>&1; then
+    echo "cover-diff: cannot find the base commit" >&2
+    git branch -a >&2
+    exit 1
+fi
+if git diff --quiet "$base" -- 'src/*.rs'; then
+    echo "cover-diff: no Rust changes"
+    exit 0
+fi
 mkdir -p .scratch/coverage
 export LLVM_PROFILE_FILE="$PWD/.scratch/coverage/%p-%m.profraw"
 tools=$(rustc --print sysroot)/lib/rustlib/$(rustc -vV | awk '/^host:/ {print $2}')/bin
-RUSTFLAGS="-C instrument-coverage" cargo build --locked --bin roca
+RUSTFLAGS="-C instrument-coverage" cargo build --locked --offline --bin roca
 python3 -B tests/acceptance.py target/debug/roca
 scripts/upgrade-gauntlet.sh target/debug/roca
 "$tools/llvm-profdata" merge -sparse .scratch/coverage/*.profraw -o .scratch/coverage/roca.profdata

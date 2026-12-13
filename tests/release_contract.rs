@@ -63,3 +63,6 @@ mod release;
 
 #[path = "port/installer.rs"]
 mod installer;
+
+#[path = "port/coverage.rs"]
+mod coverage;

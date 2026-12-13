@@ -15,6 +15,9 @@ with tempfile.TemporaryDirectory(dir=root / ".scratch", prefix="cli") as directo
                ROCA_MODELS_ORDER="none", ROCA_VECTOR_OFFLINE="1",
                ROCA_RESIDENT_SOCKET=str(home / "m"), ROCA_VECTOR_RESIDENT_SOCKET=str(home / "v"))
 
+    if "LLVM_PROFILE_FILE" in os.environ:
+        env["LLVM_PROFILE_FILE"] = os.environ["LLVM_PROFILE_FILE"]
+
     def run(*args, fail=False):
         result = subprocess.run([binary, *args], cwd=home, env=env, input=b"",
                                 capture_output=True, timeout=30)
