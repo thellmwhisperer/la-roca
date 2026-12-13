@@ -287,3 +287,5 @@ mod reconcile;
 #[cfg(unix)]
 #[path = "cli/remote.rs"]
 mod remote;
+#[path = "cli/plugins.rs"]
+mod plugins;

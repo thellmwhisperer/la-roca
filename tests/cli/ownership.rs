@@ -94,3 +94,11 @@ fn TestCLISharedBoundaryGuardsParsingAndReadOnlyInvocations() {
         assert!(!f.0.data.join("logs").exists());
     }
 }
+#[test]
+fn TestPluginDispatchRefusesRootOverUserState() {
+    let f = Fixture::new();
+    let args = ["vector".into(), "install".into()];
+    let e = guard_with(&f.0, &args, 0, |_| Ok(user())).unwrap_err();
+    assert!(e.contains("running as root"));
+    assert!(!f.0.data.join("logs").exists());
+}

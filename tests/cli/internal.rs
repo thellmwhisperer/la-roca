@@ -85,5 +85,56 @@ impl Drop for Fixture {
         let _ = std::fs::remove_dir_all(&self.0.home);
     }
 }
-#[path="render.rs"]
+#[path = "render.rs"]
 mod render;
+#[test]
+fn TestPluginConsentDistinguishesDataFromCodeAndNamesTheReplacedChecksum() {
+    let checksum = "a".repeat(64);
+    let old = "b".repeat(64);
+    let changed = format!("replaces the recorded sha256:{old}");
+    for (action, risk, exe, trusted, expected) in [
+        (
+            "install",
+            "data-only",
+            "",
+            "",
+            "DATA-ONLY: near-harmless; its worst case is lying content",
+        ),
+        (
+            "install",
+            "executable",
+            "roca-synthetic",
+            "",
+            "EXECUTABLE: FULL TRUST; it runs code with your user privileges",
+        ),
+        (
+            "install",
+            "executable",
+            "",
+            "",
+            "EXECUTABLE: FULL TRUST; its cron rides run commands with your user privileges",
+        ),
+        ("update", "data-only", "", old.as_str(), changed.as_str()),
+        (
+            "update",
+            "data-only",
+            "",
+            checksum.as_str(),
+            "unchanged since the recorded install",
+        ),
+    ] {
+        let text = crate::packages::consent_text(
+            action,
+            &serde_json::json!({"name":"synthetic","version":"1.2.3","source":"owner/synthetic","checksum":checksum,"risk":risk,"executable":exe}),
+            trusted,
+        );
+        for wanted in [
+            "source: owner/synthetic",
+            "version: 1.2.3",
+            expected,
+            &format!("sha256:{checksum}"),
+        ] {
+            assert!(text.contains(wanted), "{text}");
+        }
+    }
+}

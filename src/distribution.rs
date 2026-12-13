@@ -56,14 +56,23 @@ pub fn companion(p: &Paths, name: &str) -> Option<PathBuf> {
     if name.contains('/') || name.is_empty() {
         return None;
     }
-    let bin = p
-        .home
-        .join(".local/bin")
-        .join(format!("roca-{name}{}", std::env::consts::EXE_SUFFIX));
-    if bin.is_file() && bin.metadata().ok()?.permissions().mode() & 0o111 != 0 {
-        return Some(bin);
-    }
-    neighbors(p).into_iter().find(|x| x.0 == name).map(|x| x.1)
+    let managed = std::env::var_os("ROCA_PREFIX")
+        .filter(|s| !s.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| (!p.home.as_os_str().is_empty()).then(|| p.home.join(".local/bin")));
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let cwd = std::env::current_dir().ok();
+    let candidates = std::env::split_paths(&path)
+        .filter(|dir| dir.is_absolute() && dir.canonicalize().ok() != cwd);
+    let filename = format!("roca-{name}{}", std::env::consts::EXE_SUFFIX);
+    managed
+        .into_iter()
+        .chain(candidates)
+        .map(|dir| dir.join(&filename))
+        .find(|file| {
+            file.metadata()
+                .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+        })
 }
 pub fn unknown(c: &mut Invocation, _p: &Paths) -> Result<(), String> {
     let name = &c.args[0];

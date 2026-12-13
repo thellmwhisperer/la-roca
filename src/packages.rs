@@ -499,15 +499,7 @@ fn preserve(old: &Path, stage: &Path, name: &str, optional: bool) -> Result<()> 
     Ok(())
 }
 
-pub(crate) fn confirm(c: &Invocation, action: &str, m: &Value, trusted: &str) -> Result<bool> {
-    if c.has("json") {
-        if !c.has("yes") {
-            return Err(format!(
-                "plugin {action} needs consent; inspect it without --json or pass --yes"
-            ));
-        }
-        return Ok(true);
-    }
+pub(crate) fn consent_text(action: &str, m: &Value, trusted: &str) -> String {
     let risk = if m["risk"] != "executable" {
         "DATA-ONLY: near-harmless; its worst case is lying content returned from its database."
     } else if text(m, "executable").is_empty() {
@@ -523,11 +515,22 @@ pub(crate) fn confirm(c: &Invocation, action: &str, m: &Value, trusted: &str) ->
     } else {
         format!(" (replaces the recorded sha256:{trusted})")
     };
-    eprintln!(
+    format!(
         "Plugin {action} consent\nsource: {}\nversion: {}\nchecksum: sha256:{checksum}{comparison}\nrisk: {risk}",
         text(m, "source"),
         text(m, "version")
-    );
+    )
+}
+pub(crate) fn confirm(c: &Invocation, action: &str, m: &Value, trusted: &str) -> Result<bool> {
+    if c.has("json") {
+        if !c.has("yes") {
+            return Err(format!(
+                "plugin {action} needs consent; inspect it without --json or pass --yes"
+            ));
+        }
+        return Ok(true);
+    }
+    eprintln!("{}", consent_text(action, m, trusted));
     if m["custody"] == true {
         eprintln!("custody: protected; uninstall archives this directory instead of deleting it")
     }
