@@ -1,0 +1,18 @@
+schema: 1
+id: T-PONYTAIL-20261212-163328-4
+status: accepted
+category: alien_code
+title: "Quité la lectura previa del registro. Los avisos de la primera actualización comprueban que ambos artefactos estaban registrados."
+created_at: 2026-12-12
+incident:
+  pattern: "Quité la lectura previa del registro. Los avisos de la primera actualización comprueban que ambos artefactos estaban registrados."
+  what_went_wrong: "A coding agent wrote it and the ponytail pass cut it before delivery."
+  root_cause: "The coding agent wrote more than the issue needed."
+  rule_established: "Cut by the ponytail pass; it does not come back."
+  evidence:
+    - family: self_validating_test
+      example: "Quité la lectura previa del registro. Los avisos de la primera actualización comprueban que ambos artefactos estaban registrados.\nissue_sentence: a refresh that finds a registered prompt file deleted, and a registered Claude hook entry removed from settings, says once that each was removed and is no longer tracked, drops both registry entries, writes neither back, and a second refresh prints nothing about them."
+      artifact: "test/acceptance/steps_distribution_update.go"
+match:
+  family: self_validating_test
+  artifact: "test/acceptance/steps_distribution_update.go"
