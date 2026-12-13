@@ -106,12 +106,25 @@ fn TestReadOnlyInitRefusesBeforeTouchingTheDatabase() {
     let h = Home::new();
     h.file(CONFIG, "[features]\nplugins = false\n");
     h.init();
+    // The install.feature journey also reads its anchor through the CLI.
+    h.ok(&[
+        "store",
+        "--layer",
+        "discovery",
+        "--content",
+        "the installation cycle anchor",
+    ]);
     let body = "memory to keep during read-only init";
     h.ok(&["store", "--layer", "discovery", "--content", body]);
     let data = fs::read(h.path(CORE)).unwrap();
     let o = terminal(&mut h.cmd(&["--read-only", "init"]), "reinitialize\n");
     has(&failure(&o), &["read-only mode"]);
     assert_eq!(fs::read(h.path(CORE)).unwrap(), data);
+    let v = h.json(&[
+        "exec",
+        "SELECT count(*) AS n FROM main.memories WHERE content = 'the installation cycle anchor'",
+    ]);
+    assert_eq!(v["rows"][0]["n"], 1);
     assert_eq!(
         h.count(
             CORE,
@@ -361,4 +374,32 @@ fn TestHealthyCoreDoesNotMaskBrokenCorpusWordIndex() {
     h.init();
     h.sql(CORE,"INSERT INTO memories (layer,content,origin) VALUES('fact','healthy core lighthouse','agent')");
     failed_repair(&h);
+}
+
+// install.feature exercises both the normal and forced installer before
+// any release download. Only the unrelated executable is on the target path.
+#[cfg(unix)]
+#[test]
+fn installer_preserves_foreign_roca_even_with_force() {
+    for force in [false, true] {
+        let h = Home::new();
+        let bytes = "#!/bin/sh\necho unrelated\n";
+        let foreign = h.script("foreign/roca", bytes);
+        let mut cmd = Command::new("/bin/sh");
+        cmd.env_clear()
+            .env("HOME", &h.0)
+            .env("TMPDIR", h.path("tmp"))
+            .env("PATH", "/usr/bin:/bin")
+            .env("ROCA_GITHUB_API", "https://127.0.0.1:1")
+            .current_dir(&h.0)
+            .arg(concat!(env!("CARGO_MANIFEST_DIR"), "/install.sh"))
+            .arg("--prefix")
+            .arg(h.path("foreign"));
+        if force {
+            cmd.arg("--force");
+        }
+        let error = failure(&cmd.output().unwrap());
+        has(&error, &[foreign.to_str().unwrap(), "not a La Roca binary"]);
+        assert_eq!(fs::read(foreign).unwrap(), bytes.as_bytes());
+    }
 }
