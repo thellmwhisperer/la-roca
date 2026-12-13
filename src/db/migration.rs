@@ -186,7 +186,7 @@ fn snapshot(
     source: &'static str,
     path: &Path,
     ready: bool,
-    log: &dyn Fn(String),
+    log: &dyn Fn(String) -> Res<()>,
 ) -> Res<Snapshot> {
     let dir = p.data.join("backups/data-split");
     mkdir(&dir)?;
@@ -198,7 +198,7 @@ fn snapshot(
             if !ready {
                 log(format!(
                     "stage=data2-snapshot source={source} detail=reusing the existing {source} memory snapshot: it passes integrity_check"
-                ));
+                ))?;
             }
             return Ok(Snapshot {
                 source,
@@ -215,7 +215,7 @@ fn snapshot(
     }
     log(format!(
         "stage=data2-snapshot source={source} detail=freezing the first {source} memory snapshot"
-    ));
+    ))?;
     if !path.is_file() {
         return Err(format!(
             "open {source} memory source: inspect the bundled plugin database header: open {}: no such file or directory",
@@ -288,7 +288,11 @@ fn run(p: &Paths, as_json: bool) -> Res<()> {
         } else {
             println!("{s}")
         }
+        Ok(())
     };
+    run_with(p, &log)
+}
+fn run_with(p: &Paths, log: &dyn Fn(String) -> Res<()>) -> Res<()> {
     let dir = p.data.join("logs");
     mkdir(&dir)?;
     let lock = fs::OpenOptions::new()
@@ -304,10 +308,10 @@ fn run(p: &Paths, as_json: bool) -> Res<()> {
     log(
         "stage=data2-snapshot detail=freezing and importing memory custody from the three sources"
             .into(),
-    );
-    let sources = carry_memories(p, &log, 250)?;
+    )?;
+    let sources = import_memories(p, log, 250)?;
     if !matches!(state(&p.corpus, ARCHIVE).as_deref(), Some("verified")) {
-        log("stage=data3-corpus detail=merging the frozen core and corpus snapshots into corpus custody".into());
+        log("stage=data3-corpus detail=merging the frozen core and corpus snapshots into corpus custody".into())?;
         archive::import(&connect(&p.corpus, false)?, [&sources[2], &sources[1]])
             .map_err(|e| format!("prepare DATA-3 corpus custody: {e}"))?;
     }
@@ -325,11 +329,15 @@ fn run(p: &Paths, as_json: bool) -> Res<()> {
     {
         return Ok(());
     }
-    log("stage=data4-legacy detail=importing legacy orphans beside corpus custody".into());
+    log("stage=data4-legacy detail=importing legacy orphans beside corpus custody".into())?;
     legacy::import(p, &sources[1].db).map_err(|e| format!("prepare DATA-4 legacy custody: {e}"))
 }
 
-fn carry_memories(p: &Paths, log: &dyn Fn(String), batch_size: usize) -> Res<Vec<Snapshot>> {
+fn import_memories(
+    p: &Paths,
+    log: &dyn Fn(String) -> Res<()>,
+    batch_size: usize,
+) -> Res<Vec<Snapshot>> {
     let already = matches!(
         state(&p.ops, MEMORY).as_deref(),
         Some("verified" | "verified-empty")
@@ -347,3 +355,7 @@ fn carry_memories(p: &Paths, log: &dyn Fn(String), batch_size: usize) -> Res<Vec
     }
     Ok(sources)
 }
+#[cfg(test)]
+#[allow(non_snake_case)]
+#[path = "../../tests/ingesta/split.rs"]
+mod split;

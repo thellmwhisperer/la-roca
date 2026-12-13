@@ -161,7 +161,7 @@ fn batch(ops: &Connection, source: &str, group: &[Row]) -> Res<()> {
 pub(super) fn import(
     ops: &Connection,
     sources: &[Snapshot],
-    log: &dyn Fn(String),
+    log: &dyn Fn(String) -> Res<()>,
     batch_size: usize,
 ) -> Res<()> {
     for source in sources {
@@ -173,7 +173,7 @@ pub(super) fn import(
             log(format!(
                 "stage=data2-import source={name} detail=importing {} pending memories in {n} batches",
                 rows.len()
-            ));
+            ))?;
         }
         for (i, group) in chunks.enumerate() {
             batch(ops, name, group)?;
@@ -181,16 +181,16 @@ pub(super) fn import(
                 "stage=data2-import source={name} batch={}/{n} rows={}",
                 i + 1,
                 group.len()
-            ));
+            ))?;
         }
         if !pending(ops, source)?.is_empty() {
             return Err(format!("incomplete import of {name} memories"));
         }
     }
-    log("stage=data2-fts-rebuild detail=rebuilding the ops memory FTS index".into());
+    log("stage=data2-fts-rebuild detail=rebuilding the ops memory FTS index".into())?;
     ops.execute_batch("INSERT INTO memory_records_fts(memory_records_fts) VALUES ('rebuild')")
         .map_err(err)?;
-    log("stage=data2-verify detail=verifying ops memory custody".into());
+    log("stage=data2-verify detail=verifying ops memory custody".into())?;
     integrity(ops)?;
     let memberships = count(
         ops,

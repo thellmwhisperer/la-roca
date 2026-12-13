@@ -39,12 +39,15 @@ fn value(cell: ValueRef<'_>) -> Value {
             .unwrap_or_else(|_| json!({"$text_blob":hex(x)})),
     }
 }
-fn read(source: &Connection, table: &str, typed: bool) -> Res<Vec<LegacyRow>> {
-    let keys: &[&str] = if matches!(table, "garden_memberships" | "garden_read_cursors") {
+fn identity(table: &str) -> &'static [&'static str] {
+    if matches!(table, "garden_memberships" | "garden_read_cursors") {
         &["channel_id", "nick"]
     } else {
         &["id"]
-    };
+    }
+}
+fn read(source: &Connection, table: &str, typed: bool) -> Res<Vec<LegacyRow>> {
+    let keys = identity(table);
     let mut stmt = source
         .prepare(&format!(
             "SELECT * FROM {table} ORDER BY {}",
@@ -105,11 +108,19 @@ fn hash(records: &[LegacyRow]) -> String {
     }
     format!("{:x}", h.finalize())
 }
-fn copy(db: &Connection, src: &Connection, table: &str, name: &str, dest: &str) -> Res<String> {
+fn copy(
+    db: &Connection,
+    src: &Connection,
+    table: &str,
+    name: &str,
+    dest: &str,
+    batch_size: usize,
+    after: &dyn Fn(&str, usize) -> Res<()>,
+) -> Res<String> {
     let typed = dest == "legacy_records";
     let mut records = read(src, table, typed)?;
-    for n in 0..records.len().div_ceil(500).max(1) {
-        let rows = &records[n * 500..records.len().min((n + 1) * 500)];
+    for n in 0..records.len().div_ceil(batch_size).max(1) {
+        let rows = &records[n * batch_size..records.len().min((n + 1) * batch_size)];
         let id = format!("data4-core-{}-{:06}", table.replace('_', "-"), n + 1);
         let digest = hash(rows);
         let prior = ledger::receipt(db, name, &id)?.map(|record| record.3);
@@ -128,7 +139,7 @@ fn copy(db: &Connection, src: &Connection, table: &str, name: &str, dest: &str) 
             table,
             destination: dest,
         };
-        batch.begin(db)?;
+        batch.atomic(db,|db|{
         for r in rows {
             if typed {
                 db.execute("INSERT INTO legacy_records(canonical_digest,record_type,payload) VALUES(?,?,?) ON CONFLICT(canonical_digest) DO NOTHING",(&r.digest,table,&r.payload)).map_err(err)?;
@@ -153,6 +164,9 @@ fn copy(db: &Connection, src: &Connection, table: &str, name: &str, dest: &str) 
             &digest,
             rows.last().map_or("empty", |r| r.key.as_str()),
         )?;
+        Ok(true)
+        })?;
+        after(table, n + 1)?;
     }
     records.sort_by(|a, b| a.key.cmp(&b.key));
     let mut stmt=db.prepare("SELECT source_key,canonical_digest FROM custody_memberships WHERE migration=? AND source_database='core' AND source_table=? ORDER BY source_key").map_err(err)?;
@@ -174,6 +188,14 @@ fn copy(db: &Connection, src: &Connection, table: &str, name: &str, dest: &str) 
 }
 
 pub(super) fn import(p: &Paths, src: &Connection) -> Res<()> {
+    transfer(p, src, 500, &|_, _| Ok(()))
+}
+pub(super) fn transfer(
+    p: &Paths,
+    src: &Connection,
+    batch_size: usize,
+    after: &dyn Fn(&str, usize) -> Res<()>,
+) -> Res<()> {
     let tables = src
         .prepare("SELECT name FROM sqlite_schema WHERE type='table'")
         .map_err(err)?
@@ -225,6 +247,26 @@ pub(super) fn import(p: &Paths, src: &Connection) -> Res<()> {
             ));
         }
     }
+    // All source identities must be usable before creating any destination.
+    for &table in TABLES
+        .into_iter()
+        .flatten()
+        .filter(|t| tables.contains(**t))
+    {
+        let keys = identity(table);
+        let invalid = keys
+            .iter()
+            .map(|k| format!("{k} IS NULL OR trim({k})=''"))
+            .collect::<Vec<_>>()
+            .join(" OR ");
+        let n = count(src, &format!("{table} WHERE {invalid}"))?;
+        if n > 0 {
+            return Err(format!(
+                "{table} has {n} rows whose identity ({}) is NULL or blank",
+                keys.join(", ")
+            ));
+        }
+    }
     // DATA-4 re-applies the destination schemas before opening the ledgers.
     // In particular, this rebuilds both ops FTS indexes over all rows.
     for (path, bundle, name) in [
@@ -247,18 +289,18 @@ pub(super) fn import(p: &Paths, src: &Connection) -> Res<()> {
             continue;
         }
         let db = connect(path, false)?;
-        let tx = db.unchecked_transaction().map_err(err)?;
-        prepare_ledger(&tx, name, dest)?;
+        prepare_ledger(&db, name, dest)?;
         let mut hash = Sha256::new();
         let mut empty = true;
         for &table in group {
             if !tables.contains(table) {
                 continue;
             }
-            let digest = copy(&tx, src, table, name, dest)?;
+            let digest = copy(&db, src, table, name, dest, batch_size, after)?;
             hash.update(format!("{table}:{digest}\n"));
             empty = false;
         }
+        let tx = db.unchecked_transaction().map_err(err)?;
         integrity(&tx)?;
         seal(&tx, name, &format!("{:x}", hash.finalize()), empty)?;
         tx.commit().map_err(err)?;
