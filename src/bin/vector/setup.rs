@@ -272,6 +272,12 @@ pub fn progress(
     s
 }
 
+fn invalidate_activity(state: &Path) -> std::io::Result<()> {
+    match fs::remove_file(state.join(".worker-status.json")) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        other => other,
+    }
+}
 pub fn worker(
     dir: &Directories,
     db: &str,
@@ -293,6 +299,7 @@ pub fn worker(
     claim
         .try_lock()
         .map_err(|_| "vector ingest is already running")?;
+    invalidate_activity(&dir.state)?;
     let pid = std::process::id();
     let id = Utc::now().timestamp_nanos_opt().unwrap_or_default();
     let identity = status::process_start(pid as i32).ok_or("worker start time is unavailable")?;

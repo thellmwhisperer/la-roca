@@ -181,3 +181,73 @@ fn TestIngestReportsProgressWithETA() {
     }
     assert!(!progress(10, 10, 10, 0., 0, "").contains("ETA"));
 }
+#[test]
+fn TestLockWorkerClaimRequiresActivityInvalidation() {
+    let d = Lab::new();
+    d.put(".worker-status.json/blocked", "stale");
+    assert!(invalidate_activity(&d).is_err());
+    fs::remove_dir_all(d.join(".worker-status.json")).unwrap();
+    d.put(".worker-status.json", "stale");
+    invalidate_activity(&d).unwrap();
+    assert!(!d.join(".worker-status.json").exists());
+}
+
+#[test]
+fn TestOllamaPullAndBatchEmbeddingContract() {
+    use crate::ollama::*;
+    use std::os::unix::fs::PermissionsExt;
+    if env::var_os("TEST_OLLAMA_WIRE").is_some() {
+        let _ = Policy::writer(true, &[]);
+        let model = "sample";
+        available(model).unwrap();
+        pull(model).unwrap();
+        let n = Native::new("", Policy::reader());
+        assert!(!n.accelerated());
+        assert_eq!(
+            n.embed(model, &["first".into(), "second".into()], "query")
+                .unwrap(),
+            [vec![1., 0.], vec![0., 1.]]
+        );
+        return;
+    }
+    let d = Lab::new();
+    let p = d.put(
+        "curl.exe",
+        r#"#!/bin/sh
+for url; do :; done
+case "$url" in
+http://127.0.0.1:1/api/show) /bin/cat > show; echo '{}';;
+http://127.0.0.1:1/api/pull) /bin/cat > pull; echo '{}';;
+http://127.0.0.1:1/api/embed) /bin/cat > embed; echo '{"embeddings":[[1,0],[0,1]]}';;
+*) exit 3;;
+esac
+"#,
+    );
+    fs::set_permissions(p, fs::Permissions::from_mode(0o700)).unwrap();
+    let o = Command::new(env::current_exe().unwrap())
+        .env_clear()
+        .current_dir(&*d)
+        .env("PATH", &*d)
+        .env("HOME", &*d)
+        .env("OLLAMA_HOST", "127.0.0.1:1/")
+        .env("TEST_OLLAMA_WIRE", "1")
+        .args([
+            "--exact",
+            "setup::contract::TestOllamaPullAndBatchEmbeddingContract",
+        ])
+        .output()
+        .unwrap();
+    assert!(o.status.success(), "{o:?}");
+    let doc = |name: &str| {
+        serde_json::from_slice::<serde_json::Value>(&fs::read(d.join(name)).unwrap()).unwrap()
+    };
+    assert_eq!(
+        doc("pull"),
+        serde_json::json!({"name":"sample","stream":false})
+    );
+    assert_eq!(
+        doc("embed")["input"],
+        serde_json::json!(["first", "second"])
+    );
+    assert_eq!(doc("embed")["model"], "sample");
+}

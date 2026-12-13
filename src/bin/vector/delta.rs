@@ -332,7 +332,13 @@ fn amend(db: &Connection, id: i64, vector: Option<&[f32]>) -> Result<()> {
 #[cfg(test)]
 #[path = "../../../tests/native/targeted.rs"]
 mod tests;
-fn ingest(dir: &setup::Directories, db: &str, args: &mut Vec<String>, as_json: bool) -> Result<()> {
+fn ingest(
+    dir: &setup::Directories,
+    db: &str,
+    args: &mut Vec<String>,
+    as_json: bool,
+    engine: impl FnOnce(bool, &[String]) -> crate::engine::Native,
+) -> Result<()> {
     setup::check_claim(&dir.state)?;
     crate::calm::wait(db)?;
     if dir.root.join("vector-registry.json").exists() {
@@ -411,7 +417,7 @@ fn ingest(dir: &setup::Directories, db: &str, args: &mut Vec<String>, as_json: b
     let began = Instant::now();
     let tx = conn.transaction()?;
     tx.execute_batch("DROP TABLE IF EXISTS census; DROP TABLE IF EXISTS census_totals")?;
-    let native = crate::engine::Native::new(db, crate::engine::Policy::writer(reembed, args));
+    let native = engine(reembed, args);
     let embed = |model: &str, texts: &[String]| native.embed(model, texts, "ingest");
     for batch in changed.chunks(64) {
         let texts = batch
@@ -508,5 +514,8 @@ pub(super) fn run(
     args: &mut Vec<String>,
     as_json: bool,
 ) -> std::result::Result<(), String> {
-    ingest(dir, db, args, as_json).map_err(|e| e.to_string())
+    ingest(dir, db, args, as_json, |bulk, args| {
+        crate::engine::Native::new(db, crate::engine::Policy::writer(bulk, args))
+    })
+    .map_err(|e| e.to_string())
 }

@@ -198,3 +198,7 @@ fn main() {
 #[cfg(test)]
 #[path = "../../tests/port/lab.rs"]
 mod port_lab;
+
+#[cfg(all(test, unix))]
+#[path = "vector/ollama.rs"]
+mod ollama;
