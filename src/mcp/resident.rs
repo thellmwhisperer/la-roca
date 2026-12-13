@@ -108,7 +108,7 @@ fn wal_sizes(root: &Path, dir: &Path, out: &mut std::collections::BTreeMap<Strin
     }
 }
 
-pub(super) fn call(p: &Paths, op: &str, args: &Value) -> Option<Result<Value>> {
+pub(crate) fn call(p: &Paths, op: &str, args: &Value) -> Option<Result<Value>> {
     let mut conn = match dial(p, false, &socket(p)) {
         Ok(Some(c)) => c,
         Ok(None) => return None,
@@ -344,7 +344,6 @@ fn initialize(p: &Paths, ro: bool, cancelled: &AtomicBool) -> Result<Vec<rusqlit
     Ok(handles)
 }
 fn run(p: &Paths, ro: bool, path: &Path) -> Result<()> {
-    let home = Home::read(p);
     // SAFETY: this process runs only the resident. The handler performs a
     // single lock-free atomic store. Return normally to flush the CLI audit.
     #[cfg(unix)]
@@ -355,6 +354,9 @@ fn run(p: &Paths, ro: bool, path: &Path) -> Result<()> {
         );
     }
     let handles = initialize(p, ro, &STOP)?;
+    // Opening the hub can recover a broken cutover and persist a different
+    // serving layout. Track the configuration the resident actually opened.
+    let home = Home::read(p);
     let dir = path.parent().unwrap_or(Path::new("."));
     private_dir(dir)?;
     if let Ok(meta) = fs::symlink_metadata(path) {

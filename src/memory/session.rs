@@ -486,6 +486,7 @@ pub fn legacy_view(paths: &Paths, pill: bool, json: bool) -> Result<()> {
                 ..Default::default()
             },
             true,
+            true,
         );
     }
     match hook_view(paths, "handoff") {
@@ -559,7 +560,51 @@ fn lab_text(rows: &[Record]) -> String {
     result
 }
 
-pub(super) fn latest(paths: &Paths, a: &Args, json: bool) -> Result<()> {
+fn resident_handoffs(result: Result<Value>, all: bool, limit: usize, as_json: bool) -> Result<()> {
+    let mut value = match result {
+        Err(message) if !all && message.starts_with("no handoff for project") => {
+            println!("{message}");
+            return Ok(());
+        }
+        other => other?,
+    };
+    let key = if all { "rows" } else { "handoffs" };
+    if let Some(rows) = value[key].as_array_mut()
+        && limit > 0
+    {
+        rows.truncate(limit)
+    }
+    if as_json {
+        print_json(&value);
+        return Ok(());
+    }
+    let rows = value[key]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|row| {
+            let field = |name: &str| row[name].as_str().unwrap_or_default().to_owned();
+            Record {
+                id: row["id"].as_i64().unwrap_or_default(),
+                project: field("project"),
+                created_at: field(if all { "last_handoff" } else { "created_at" }),
+                content: field(if all { "head" } else { "content" }),
+                ..Default::default()
+            }
+        })
+        .collect::<Vec<_>>();
+    if all {
+        println!("{}\n", lab_text(&rows))
+    } else {
+        println!(
+            "{}",
+            handoff_text(value["project"].as_str().unwrap_or_default(), &rows)
+        )
+    }
+    Ok(())
+}
+
+pub(super) fn latest(paths: &Paths, a: &Args, json: bool, read_only: bool) -> Result<()> {
     let input = a.get("project");
     let limit = a.integer as usize;
     if a.all_projects {
@@ -567,6 +612,15 @@ pub(super) fn latest(paths: &Paths, a: &Args, json: bool) -> Result<()> {
             return Err("--project cannot be combined with --all-projects".into());
         }
         let since = parse_since(a.get("since"))?;
+        if !read_only
+            && let Some(result) = crate::mcp::call_resident(
+                paths,
+                "handoff_all",
+                &json!({"since":since.map(|v|v.to_rfc3339()).unwrap_or_else(||"0001-01-01T00:00:00Z".into()),"head_chars":3000}),
+            )
+        {
+            return resident_handoffs(result, true, limit, json);
+        }
         let rows = roster(&open(paths, true)?, since, limit)?;
         if json {
             print_json(&lab_json(&rows, since, 3000));
@@ -575,6 +629,12 @@ pub(super) fn latest(paths: &Paths, a: &Args, json: bool) -> Result<()> {
         }
     } else {
         let project = project(input)?;
+        if !read_only
+            && let Some(result) =
+                crate::mcp::call_resident(paths, "handoff_latest", &json!({"project":project}))
+        {
+            return resident_handoffs(result, false, limit, json);
+        }
         let rows = match handoffs(&open(paths, true)?, &project, limit) {
             Ok(rows) => rows,
             Err(s) if s.starts_with("no handoff for project") => {

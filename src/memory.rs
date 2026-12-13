@@ -158,7 +158,7 @@ pub fn run(cli: &mut Invocation, paths: &Paths, json: bool, read_only: bool) -> 
             if a.integer < 0 {
                 return Err("--limit must be zero or greater".into());
             }
-            session::latest(paths, &a, json)
+            session::latest(paths, &a, json, read_only)
         }
         "pill" | "pill show" => session::pills(
             paths,

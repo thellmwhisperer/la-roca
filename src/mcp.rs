@@ -10,7 +10,7 @@ mod vector;
 use crate::{Invocation, VERSION, audit, db::Paths, health, memory, search, sql};
 use chrono::Utc;
 pub(crate) use cli::try_resident;
-pub(crate) use resident::retire;
+pub(crate) use resident::{call as call_resident, retire};
 pub use resident::{resident_status, serve};
 use serde_json::{Value, json};
 pub use status::status;

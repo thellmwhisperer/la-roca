@@ -929,7 +929,7 @@ pub(crate) fn row_output(cols: &[String], rows: &[Value], budget: usize) -> Stri
     toon::rows(&order, &printed)
 }
 pub fn text(v: &Value, mcp: bool) -> String {
-    let mut lines = vec![v["sql"].as_str().unwrap().to_owned()];
+    let mut lines = vec![v["sql"].as_str().unwrap_or_default().to_owned()];
     if let Some(dbs) = v["databases"].as_array() {
         lines.push(format!(
             "databases: {}",

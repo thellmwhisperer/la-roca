@@ -294,3 +294,6 @@ mod reader;
 #[cfg(unix)]
 #[path = "cli/vector.rs"]
 mod vector;
+#[cfg(unix)]
+#[path = "cli/resident.rs"]
+mod resident;

@@ -455,8 +455,8 @@ pub fn text(v: &Value, mcp: bool) -> String {
             row["legs"] = json!(
                 row["legs"]
                     .as_array()
-                    .unwrap()
-                    .iter()
+                    .into_iter()
+                    .flatten()
                     .filter_map(Value::as_str)
                     .collect::<Vec<_>>()
                     .join("+")

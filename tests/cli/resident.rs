@@ -1,0 +1,267 @@
+use super::*;
+use std::{
+    io::{BufRead, BufReader, Write},
+    os::unix::{
+        fs::PermissionsExt,
+        net::{UnixListener, UnixStream},
+    },
+    process::Child,
+    thread,
+    time::{Duration, Instant},
+};
+
+fn read(stream: &mut BufReader<UnixStream>) -> Value {
+    let mut line = String::new();
+    stream.read_line(&mut line).unwrap();
+    parse(&line)
+}
+
+// Simulate only the peer on the private socket. Selection, validation, request
+// encoding, output and audit all run inside a real CLI subprocess.
+fn stub(h: &Home, args: &[&str], answer: Value) -> (Output, Vec<Value>) {
+    let socket = h.path("r");
+    let _ = fs::remove_file(&socket);
+    let listener = UnixListener::bind(&socket).unwrap();
+    fs::set_permissions(&socket, fs::Permissions::from_mode(0o600)).unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let (send, done) = std::sync::mpsc::channel::<()>();
+    let worker = thread::spawn(move || {
+        let mut requests = vec![];
+        loop {
+            let stream = match listener.accept() {
+                Ok((stream, _)) => stream,
+                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                    if done.recv_timeout(Duration::from_millis(3))
+                        != Err(std::sync::mpsc::RecvTimeoutError::Timeout)
+                    {
+                        break;
+                    }
+                    continue;
+                }
+                Err(e) => panic!("{e}"),
+            };
+            stream.set_nonblocking(false).unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_secs(5)))
+                .unwrap();
+            let mut conn = BufReader::new(stream);
+            let first = read(&mut conn);
+            assert_eq!(first["op"], "connect");
+            writeln!(conn.get_mut(), "{}", json!({"result":{}})).unwrap();
+            let req = read(&mut conn);
+            let value = if req["op"] == "status" {
+                json!({"pid":123})
+            } else {
+                answer.clone()
+            };
+            requests.push(req);
+            writeln!(conn.get_mut(), "{}", json!({"result":value})).unwrap();
+        }
+        requests
+    });
+    let out = h
+        .cmd(args)
+        .env("ROCA_RESIDENT_SOCKET", "r")
+        .output()
+        .unwrap();
+    drop(send);
+    (out, worker.join().unwrap())
+}
+
+struct Process(Child);
+impl Drop for Process {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+#[test]
+fn TestResidentStartsAfterCutoverRollback() {
+    let h = Home::legacy("resident rollback marker");
+    h.ok(&["migrate"]);
+    h.file(CONFIG, "[layout]\nserving=\"cutover\"\n");
+    h.sql(OPS, "DROP VIEW memory_compatibility");
+    let mut server = Process(
+        h.cmd(&["mcp", "serve", "--resident"])
+            .env("ROCA_RESIDENT_SOCKET", "./r")
+            .spawn()
+            .unwrap(),
+    );
+    let start = Instant::now();
+    let socket = h.path("r");
+    let stream = loop {
+        if let Ok(s) = UnixStream::connect(&socket) {
+            break s;
+        }
+        assert!(
+            server.0.try_wait().unwrap().is_none(),
+            "server exited before accepting a connection"
+        );
+        assert!(
+            start.elapsed() < Duration::from_secs(5),
+            "no resident socket"
+        );
+        thread::sleep(Duration::from_millis(10));
+    };
+    stream
+        .set_read_timeout(Some(Duration::from_secs(3)))
+        .unwrap();
+    let mut conn = BufReader::new(stream);
+    writeln!(
+        conn.get_mut(),
+        "{}",
+        json!({"op":"connect","db_path":h.path(CORE),"read_only":false})
+    )
+    .unwrap();
+    let ready = read(&mut conn);
+    assert!(ready["error"].is_null(), "{ready}");
+    writeln!(conn.get_mut(), "{}", json!({"op":"status"})).unwrap();
+    let reply = read(&mut conn);
+    assert_eq!(reply["result"]["serving"], "legacy-serving", "{reply}");
+    assert_eq!(
+        h.read(CONFIG).parse::<toml::Table>().unwrap()["layout"]["serving"].as_str(),
+        Some("legacy-serving")
+    );
+    drop(conn);
+    fs::remove_file(socket).unwrap();
+    let stop = Instant::now();
+    loop {
+        if let Some(exit) = server.0.try_wait().unwrap() {
+            assert!(exit.success());
+            break;
+        }
+        assert!(
+            stop.elapsed() < Duration::from_secs(5),
+            "resident did not exit on socket removal"
+        );
+        thread::sleep(Duration::from_millis(10));
+    }
+}
+#[test]
+fn TestResidentCLIExecPreservesIntegersBudgetsAndAuditDestination() {
+    let h = Home::new();
+    let selected = h.path("alternative/selected.db");
+    let text = "x".repeat(1500);
+    let (out, requests) = stub(
+        &h,
+        &[
+            "--db-path",
+            selected.to_str().unwrap(),
+            "exec",
+            "SELECT 9007199254740993 AS id",
+            "--max-chars",
+            "2000",
+        ],
+        json!({"columns":["id","text"],"rows":[{"id":9007199254740993_i64,"text":text}],"row_count":1}),
+    );
+    has(&success(&out), &["\"9007199254740993\"", &text]);
+    assert_eq!(requests[0]["args"]["MaxChars"], 2000);
+    let path = fs::read_dir(h.path("alternative/logs"))
+        .unwrap()
+        .flatten()
+        .map(|f| f.path())
+        .find(|p| {
+            p.file_name()
+                .unwrap()
+                .to_str()
+                .unwrap()
+                .starts_with("executions-")
+        })
+        .unwrap();
+    let record = parse(&fs::read_to_string(path).unwrap());
+    assert_eq!(record["database_path"], json!(selected));
+    assert_eq!(record["command"], "exec");
+}
+#[test]
+fn TestResidentCLIQueryRetainsBudget() {
+    let h = Home::new();
+    let text = "long snippet ".repeat(100);
+    let (out, requests) = stub(
+        &h,
+        &["query", "snippet", "--max-chars", "2000"],
+        json!({"question":"snippet","hits":[{"snippet":text}],"row_count":1}),
+    );
+    has(&success(&out), &[text.trim()]);
+    assert_eq!(requests[0]["args"]["MaxChars"], 2000);
+}
+#[test]
+fn TestResidentCLIStoreMetadataPreservesNumbers() {
+    let h = Home::new();
+    let (out, requests) = stub(
+        &h,
+        &[
+            "store",
+            "--layer",
+            "discovery",
+            "--content",
+            "number",
+            "--metadata",
+            r#"{"id":9007199254740993}"#,
+        ],
+        json!({"id":1}),
+    );
+    success(&out);
+    assert_eq!(requests[0]["op"], "store");
+    assert_eq!(requests[0]["args"]["metadata"]["id"], 9007199254740993_i64);
+}
+#[test]
+fn TestResidentCLIHandoffUsesExistingValidationAndLimits() {
+    let h = Home::new();
+    for (flags, op, reply, key) in [
+        (
+            vec!["--project", "a"],
+            "handoff_latest",
+            json!({"project":"a","handoffs":[{"id":1},{"id":2}]}),
+            "handoffs",
+        ),
+        (
+            vec!["--all-projects"],
+            "handoff_all",
+            json!({"rows":[{"project":"a"},{"project":"b"}]}),
+            "rows",
+        ),
+    ] {
+        let mut args = vec!["handoff", "latest", "--limit", "1", "--json"];
+        args.extend(flags);
+        let (out, requests) = stub(&h, &args, reply.clone());
+        let doc = parse(&success(&out));
+        assert_eq!(requests[0]["op"], op);
+        assert_eq!(doc[key], json!([reply[key][0]]));
+    }
+    for flags in [
+        vec!["--project", "a", "--all-projects"],
+        vec!["--limit", "-1"],
+        vec!["--head-chars", "5"],
+    ] {
+        let mut args = vec!["handoff", "latest"];
+        args.extend(flags);
+        let (out, requests) = stub(&h, &args, json!({}));
+        failure(&out);
+        assert!(requests.is_empty());
+    }
+}
+#[test]
+fn TestResidentCLIDoctorReportAndEnrichment() {
+    let h = Home::ready();
+    let db = h.path(CORE);
+    let db = db.to_str().unwrap();
+    let now = chrono::Utc::now();
+    let log = format!(".roca/logs/executions-{}.jsonl", now.date_naive());
+    let row = json!({"timestamp":now.to_rfc3339(),"source":"cli","ok":false,"error":"synthetic query failure","command":"query"});
+    let before = format!("{row}\n");
+    h.file(&log, &before);
+    let (out, _) = stub(
+        &h,
+        &["doctor", "--report=true", "--db-path", db, "--json"],
+        json!({}),
+    );
+    let report = success(&out);
+    assert!(!parse(&report)["kind"].is_null());
+    lacks(&report, &[db]);
+    assert_eq!(h.read(&log), before);
+    let (out, _) = stub(&h, &["doctor", "--db-path", db, "--json"], json!({}));
+    let result = parse(&success(&out));
+    assert_eq!(result["query_failures"]["count"], 1);
+    assert_eq!(result["resident"]["pid"], 123);
+    assert_eq!(h.logs("executions").len(), 2);
+}
