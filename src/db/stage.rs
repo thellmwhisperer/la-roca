@@ -140,7 +140,7 @@ pub fn plugin_staging(paths: &Paths, read_only: bool) -> Vec<Value> {
         .collect()
 }
 
-fn payload() -> Res<Vec<u8>> {
+pub(super) fn payload() -> Res<Vec<u8>> {
     let mut file = File::open(env::current_exe().map_err(err)?).map_err(err)?;
     read_payload(&mut file)
 }
@@ -454,7 +454,11 @@ fn place(paths: &Paths) -> Res<()> {
         .unwrap_or_else(|| paths.home.join(".local/bin"));
     place_with(paths, &bin_dir, payload)
 }
-fn place_with(paths: &Paths, bin_dir: &Path, payload: impl FnOnce() -> Res<Vec<u8>>) -> Res<()> {
+pub(super) fn place_with(
+    paths: &Paths,
+    bin_dir: &Path,
+    payload: impl FnOnce() -> Res<Vec<u8>>,
+) -> Res<()> {
     let root = &paths.plugins;
     let recovery = root.join(".roca-ops.recovery");
     if let Err(e) = fs::symlink_metadata(&recovery)

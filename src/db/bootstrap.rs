@@ -2,7 +2,8 @@ use super::*;
 use std::time::Instant;
 
 const PROMPT: &str = include_str!("schema/prompt.md");
-const CONFIG: &str = "[features]\nplugins = true\nroca_ops = true\ncron = true\nvector = false\n";
+pub(super) const CONFIG: &str =
+    "[features]\nplugins = true\nroca_ops = true\ncron = true\nvector = false\n";
 
 fn prompt(paths: &Paths) -> Res<(PathBuf, Option<String>)> {
     let path = paths.data.join("prompt.md");
@@ -176,9 +177,6 @@ pub fn init(paths: &Paths, read_only: bool) -> Res<Value> {
     let mut p = paths.clone();
     p.config = p.data.join("config.toml");
     mkdir(&p.data)?;
-    if !p.config.exists() {
-        save(&p.config, CONFIG)?;
-    }
     let cfg = config_toml(&p)?;
     prepare(&p, &cfg, false, false)?;
     let cutover = layout(&cfg) == "cutover";
@@ -287,13 +285,15 @@ fn rows(v: &Value) -> String {
     .join(" ")
 }
 
-pub fn render_init(p: &Paths, v: &Value) {
+pub(super) fn render_init(p: &Paths, v: &Value, outcome: &str, elapsed: Duration) {
     let InitDisplay {
-        setup,
+        mut setup,
         total,
         backup,
         sources,
     } = DISPLAY.with(|t| t.borrow().clone());
+    setup += elapsed.as_millis().saturating_sub(total);
+    let total = elapsed.as_millis().max(total);
     let text = |x: &str| v[x].as_str().unwrap_or_default();
     println!(
         "setup: {setup} ms\n  data directory: {}\n  configuration: {}\n  agents: checking known sources\n  database: inspecting {}",
@@ -302,15 +302,7 @@ pub fn render_init(p: &Paths, v: &Value) {
         p.db.display()
     );
     let created = v["database"] == "created";
-    println!(
-        "  database outcome: {} {}",
-        if created {
-            "created a fresh database at"
-        } else {
-            "kept the existing home database at"
-        },
-        p.db.display()
-    );
+    println!("  database outcome: {outcome}");
     if let Some(Value::String(path)) = backup {
         println!("  backup verified beforehand at {path}");
     }

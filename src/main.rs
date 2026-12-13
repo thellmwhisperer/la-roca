@@ -353,7 +353,7 @@ impl Invocation {
             "doctor" => doctor::run(self, p, ro),
             "update" => update::run(self, p),
             "uninstall" => uninstall::run(self, p),
-            "init" => init(self, p, j, ro),
+            "init" => db::chooser::run(self, p, j, ro),
             "migrate" => db::migrate(p, ro, self.has("status"), j),
             "health" => {
                 let v = health::report(p, ro, self.int("max-rows", 0) as usize)?;
@@ -374,38 +374,6 @@ impl Invocation {
             _ => distribution::run(self, p, ro),
         }
     }
-}
-fn init(cli: &Invocation, p: &Paths, j: bool, ro: bool) -> Result<(), String> {
-    if ro {
-        return Err("init refuses to write in read-only mode".into());
-    }
-    if cli.flag("db-path").unwrap_or("").is_empty() {
-        let choice = if p.db.is_file() {
-            eprintln!(
-                "database at {} · {} bytes\nkeep: use the current database here, then index the agent history found on this machine\nreinitialize: permanently replace the current database with an empty one, then index the agent history found on this machine",
-                p.db.display(),
-                p.db.metadata().map_or(0, |m| m.len())
-            );
-            "keep or reinitialize"
-        } else {
-            eprintln!(
-                "no database at {}\nnew: create an empty database here, then index the agent history found on this machine\nadopt: if you already have a La Roca database elsewhere, type its path and a copy is brought here; the original is never touched",
-                p.db.display()
-            );
-            "new or adopt"
-        };
-        return Err(format!(
-            "roca init needs an interactive {choice} answer; run it in a terminal, or pass --db-path explicitly"
-        ));
-    }
-    let result = db::init(p, ro)?;
-    capture(&result);
-    if j {
-        print_json(&result)
-    } else {
-        db::render_init(p, &result)
-    }
-    Ok(())
 }
 fn main() {
     let start = chrono::Utc::now();

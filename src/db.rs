@@ -14,13 +14,14 @@ use std::{
 mod adoption;
 mod bootstrap;
 mod bundles;
+pub(crate) mod chooser;
 #[cfg(test)]
 pub(crate) use bundles::hash_indexes;
 pub(crate) use bundles::storage;
 mod migration;
 mod stage;
 pub use adoption::schema_status;
-pub use bootstrap::{bedrock, index, init, render_init};
+pub use bootstrap::{bedrock, index};
 pub use bundles::{declared_table, orphan_warning};
 pub use migration::migrate;
 pub use stage::{install_bundles, plugin_staging};
