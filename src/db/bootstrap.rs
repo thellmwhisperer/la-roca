@@ -59,8 +59,20 @@ fn prompt(paths: &Paths) -> Res<(PathBuf, Option<String>)> {
     Ok((path, warning))
 }
 
-fn proof(db: &Connection) -> Res<Value> {
+fn proof(db: &Connection, timeout: Duration) -> Res<Value> {
+    let started = Instant::now();
+    db.progress_handler(500, Some(move || started.elapsed() >= timeout))
+        .map_err(err)?;
+    let result = probe_words(db);
+    db.progress_handler(0, None::<fn() -> bool>).map_err(err)?;
+    if started.elapsed() >= timeout {
+        return Err("word search could not be proven in time; the index was left as it was during the probe; retry with `roca init`".into());
+    }
+    result
+}
+fn probe_words(db: &Connection) -> Res<Value> {
     let mut first = None;
+    let mut fault = None;
     let mut sources = vec!["main", "plugin_roca_corpus"];
     if db
         .query_row(
@@ -104,11 +116,12 @@ fn proof(db: &Connection) -> Res<Value> {
                 if best.is_empty() {
                     continue;
                 }
-                let n=db.query_row(&format!("SELECT COUNT(*) FROM (SELECT rowid FROM {schema}.{index} WHERE {index} MATCH ? LIMIT 50)"),[format!("\"{best}\"")],|r|r.get::<_,i64>(0)).map_err(err)?;
+                let n=db.query_row(&format!("SELECT COUNT(*) FROM (SELECT rowid FROM {schema}.{index} WHERE {index} MATCH ? LIMIT 50)"),[format!("\"{best}\"")],|r|r.get::<_,i64>(0)).map_err(|e|format!("word search in {index} for {best:?}: {e}"))?;
                 if n == 0 {
-                    return Err(format!(
+                    fault.get_or_insert_with(|| format!(
                         "the word index did not answer for {best:?}, a word {table} already holds"
                     ));
+                    break;
                 }
                 if first.is_none() {
                     let mut result = json!({"ready":true,"word":best,"matches":n});
@@ -120,6 +133,9 @@ fn proof(db: &Connection) -> Res<Value> {
                 break;
             }
         }
+    }
+    if let Some(message) = fault {
+        return Err(message);
     }
     Ok(first.unwrap_or_else(||json!({"ready":false,"matches":0,"empty":true,"reason":"there is nothing searchable in this machine's agent history yet"})))
 }
@@ -195,7 +211,13 @@ pub fn init(paths: &Paths, read_only: bool) -> Res<Value> {
         ingest["index"]["lexical_built"] = json!(true);
     }
     let db = open(&p, true, false)?;
-    let search = proof(&db)?;
+    let timeout = cfg
+        .get("query")
+        .and_then(|q| q.get("timeout_ms"))
+        .and_then(toml::Value::as_integer)
+        .filter(|n| *n > 0)
+        .unwrap_or(5000);
+    let search = proof(&db, Duration::from_millis(timeout as u64))?;
     let floor = bedrock(&db)?;
     let (prompt_path, warning) = prompt(&p)?;
     crate::ingest::seed_skills(&p, true)?;
@@ -403,3 +425,7 @@ pub fn index(paths: &Paths, read_only: bool, json: bool) -> Res<()> {
     }
     Ok(())
 }
+
+#[cfg(test)]
+#[path = "../../tests/service/proof.rs"]
+mod proof_tests;
