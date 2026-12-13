@@ -77,7 +77,7 @@ const SURFACES: [(&str, &str, &str, &str); 4] = [
 ];
 fn tokens(q: &str) -> BTreeSet<String> {
     q.to_lowercase()
-        .split(|c: char| !c.is_alphanumeric())
+        .split(|c: char| !c.is_alphanumeric() && !matches!(c,'\u{e000}'..='\u{f8ff}'|'\u{f0000}'..='\u{ffffd}'|'\u{100000}'..='\u{10fffd}'))
         .filter(|s| !s.is_empty())
         .map(|s| {
             s.chars()
@@ -151,15 +151,7 @@ pub(crate) fn query_on(
 ) -> Result<Value, String> {
     let q = c.args.join(" ");
     let start = Instant::now();
-    if q.trim().is_empty() {
-        return Err("question is empty; provide a natural-language question".into());
-    }
-    if q.chars().count() > 1000 {
-        return Err(format!(
-            "question must be at most 1000 characters (got {})",
-            q.chars().count()
-        ));
-    }
+    validate_question(&q)?;
     let cfg = db::config_toml(p)?;
     let setting = |k: &str, default: i64| {
         cfg.get("query")
@@ -208,18 +200,7 @@ pub(crate) fn query_on(
             surfaces.push((schema, table, index, id, body, source, fts))
         }
     }
-    let least = df.values().min().copied().unwrap_or(0);
-    let mut rare: Vec<_> = df
-        .into_iter()
-        .filter(|(_, n)| *n == least || n * 50 <= total)
-        .map(|(s, n)| (n, s))
-        .collect();
-    rare.sort();
-    let terms: Vec<_> = rare
-        .into_iter()
-        .take(setting("max_rare_terms", 5) as usize)
-        .map(|(_, s)| s)
-        .collect();
+    let terms = rare_terms(df, total, setting("max_rare_terms", 5) as usize);
     let expr = terms
         .iter()
         .map(|s| format!("\"{s}\""))
@@ -572,7 +553,7 @@ fn vectors(
     let query = cfg.get("query");
     let threshold = query
         .and_then(|s| s.get("min_vector_score"))
-        .and_then(|v| v.as_float())
+        .and_then(|v| v.as_float().or_else(|| v.as_integer().map(|i| i as f64)))
         .unwrap_or(0.35);
     let mut cmd = std::process::Command::new(path);
     if ro {
@@ -607,35 +588,7 @@ fn vectors(
         notes.push("mixed-model vector results cannot be fused; continuing with FTS-only".into());
         return Ok((false, notes));
     }
-    let mut candidates: Vec<_> = data["results"].as_array().into_iter().flatten().collect();
-    let ok = data["vector_executed"] == true || !candidates.is_empty();
-    candidates.sort_by_key(|v| v["rank"].as_i64());
-    let mut seen = BTreeSet::new();
-    for v in candidates {
-        let score = v["score"].as_f64().unwrap_or_default();
-        if score < threshold {
-            continue;
-        }
-        let string = |key: &str| v[key].as_str().unwrap_or_default().to_owned();
-        let mut h = Hit {
-            database: string("database"),
-            table: string("table"),
-            id: string("id"),
-            snippet: string("text"),
-            ..Hit::default()
-        };
-        if h.table.is_empty() || !seen.insert(h.key()) {
-            continue;
-        }
-        let rank = seen.len();
-        let label = std::mem::take(&mut h.snippet);
-        let hit = docs.entry(h.key()).or_insert(h);
-        if !label.is_empty() {
-            hit.snippet = label
-        }
-        hit.vector = Some((rank, score));
-        hit.score += 1.0 / (k + rank as f64);
-    }
+    let ok = fuse_vectors(&data, threshold, k, docs);
     Ok((ok, notes))
 }
 #[cfg(test)]
@@ -711,3 +664,66 @@ mod render_contracts {
         }
     }
 }
+
+fn validate_question(q: &str) -> Result<(), String> {
+    if q.trim().is_empty() {
+        return Err("question is empty; provide a natural-language question".into());
+    }
+    if q.chars().count() > 1000 {
+        return Err(format!(
+            "question must be at most 1000 characters (got {})",
+            q.chars().count()
+        ));
+    }
+    Ok(())
+}
+
+fn rare_terms(mut df: BTreeMap<String, i64>, total: i64, limit: usize) -> Vec<String> {
+    df.retain(|_, n| *n > 0);
+    let least = df.values().min().copied().unwrap_or(0);
+    let mut rare: Vec<_> = df
+        .into_iter()
+        .filter(|(_, n)| *n == least || n * 50 <= total)
+        .map(|(s, n)| (n, s))
+        .collect();
+    rare.sort();
+    let terms: Vec<_> = rare.into_iter().take(limit).map(|(_, s)| s).collect();
+    terms
+}
+
+fn fuse_vectors(data: &Value, threshold: f64, k: f64, docs: &mut BTreeMap<String, Hit>) -> bool {
+    let mut candidates: Vec<_> = data["results"].as_array().into_iter().flatten().collect();
+    let ok = data["vector_executed"] == true || !candidates.is_empty();
+    candidates.sort_by_key(|v| v["rank"].as_i64());
+    let mut seen = BTreeSet::new();
+    for v in candidates {
+        let score = v["score"].as_f64().unwrap_or_default();
+        if score < threshold {
+            continue;
+        }
+        let string = |key: &str| v[key].as_str().unwrap_or_default().to_owned();
+        let mut h = Hit {
+            database: string("database"),
+            table: string("table"),
+            id: string("id"),
+            snippet: string("text"),
+            ..Hit::default()
+        };
+        if h.table.is_empty() || !seen.insert(h.key()) {
+            continue;
+        }
+        let rank = seen.len();
+        let label = std::mem::take(&mut h.snippet);
+        let hit = docs.entry(h.key()).or_insert(h);
+        if !label.is_empty() {
+            hit.snippet = label
+        }
+        hit.vector = Some((rank, score));
+        hit.score += 1.0 / (k + rank as f64);
+    }
+    ok
+}
+
+#[cfg(test)]
+#[path = "../tests/service/ranking.rs"]
+mod ranking_tests;

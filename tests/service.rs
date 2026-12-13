@@ -142,6 +142,12 @@ impl Home {
     fn config(&self, s: &str) {
         self.write(".roca/config.toml", s)
     }
+    #[cfg(unix)]
+    fn script(&self, name: &str, s: &str) {
+        use std::os::unix::fs::PermissionsExt;
+        self.write(name, format!("#!/bin/sh\nset -eu\n{s}\n"));
+        fs::set_permissions(self.path(name), fs::Permissions::from_mode(0o700)).unwrap();
+    }
     fn open(&self, file: &str) -> Connection {
         let p = self.data(file);
         assert!(p.is_file(), "{p:?}");
@@ -166,3 +172,5 @@ fn scalar<T: rusqlite::types::FromSql>(db: &Connection, sql: &str) -> T {
 fn count(db: &Connection, sql: &str) -> i64 {
     scalar(db, sql)
 }
+#[path = "service/hybrid.rs"]
+mod hybrid;
