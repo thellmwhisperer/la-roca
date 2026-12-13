@@ -388,6 +388,7 @@ fn validation_db(
                 .map_err(err)?;
         }
         let inspect = if core { &db } else { source };
+        let declared = db::attached_tables(source, name)?;
         // Copy virtual tables only once. SQLite creates their own shadow
         // tables regardless of whether the index name ends in "_fts".
         let mut q=inspect.prepare(&format!("SELECT name, coalesce(sql,'') FROM {schema}.sqlite_schema WHERE type IN ('table','view')")).map_err(err)?;
@@ -415,6 +416,9 @@ fn validation_db(
             if hidden(&table)
                 || shadows.contains(&table)
                 || !db::declared_table(name, &table)
+                || declared
+                    .as_ref()
+                    .is_some_and(|tables| !tables.contains(&table))
                 || (!cutover && name == "plugin_roca_ops" && table == "core_memories")
             {
                 continue;

@@ -24,7 +24,7 @@ mod source;
 #[path = "../tests/native/package_source.rs"]
 mod source_probe;
 pub(crate) use companion::{companions, owned_executable};
-pub(crate) use manifest::legacy_semantics;
+pub(crate) use manifest::{legacy_semantics, validate as validate_manifest};
 
 const RECEIPT: &str = ".roca-plugin.json";
 const SUMS: &str = "checksums.txt";

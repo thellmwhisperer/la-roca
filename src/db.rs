@@ -22,6 +22,7 @@ mod migration;
 mod stage;
 pub use adoption::schema_status;
 pub use bootstrap::{bedrock, index};
+pub(crate) use bundles::{attached_tables, plugin_warnings};
 pub use bundles::{declared_table, orphan_warning};
 pub use migration::migrate;
 pub use stage::{install_bundles, plugin_staging};

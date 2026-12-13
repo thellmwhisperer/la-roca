@@ -332,6 +332,9 @@ fn describe(c: &Invocation, p: &Paths, ro: bool, owners: &[Value]) -> Result<(),
     if let Some(message) = db::orphan_warning(p) {
         warnings.push(message)
     }
+    if crate::distribution::feature(p, "plugins") {
+        warnings.extend(db::plugin_warnings(p));
+    }
     let (mut agents, missing) = ingest::agents(p)?;
     // Doctor lists the sources exposed by DetectAgents, not every ingest adapter.
     agents.retain(|name| {
