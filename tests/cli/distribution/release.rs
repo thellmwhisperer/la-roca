@@ -82,6 +82,14 @@ pub(super) fn update_examples() {
     let settings = h.file(".claude/settings.json", other);
     let current = Mirror::new(&h, VERSION, None);
     let first = current.update(&h, &[]);
+    let registry = h.read(skills::REG);
+    let entries = parse(&registry);
+    let rows = entries["artifacts"].as_array().unwrap();
+    assert!(!rows.iter().any(|r| r["path"] == json!(prompt)));
+    assert!(
+        rows.iter()
+            .any(|r| r["kind"] == "hook" && r["path"] == json!(settings) && r["withdrawn"] == true)
+    );
     let second = current.update(&h, &[]);
     let all1 = success(&first) + &stderr(&first);
     let all2 = success(&second) + &stderr(&second);
@@ -169,7 +177,8 @@ pub(super) fn shared_skill() {
     earlier(&h);
     let old = "Skill text from before either runtime was refreshed.\n";
     let shared = h.mkdir("shared-skill");
-    h.file("shared-skill/SKILL.md", skills::zoned(old, ""));
+    let user = "Local instructions for both runtimes.\n";
+    let file = h.file("shared-skill/SKILL.md", skills::zoned(old, user));
     let mut registry = parse(&h.read(skills::REG));
     for runtime in ["claude", "codex"] {
         let parent = h.mkdir(&format!(".{runtime}/skills"));
@@ -180,11 +189,15 @@ pub(super) fn shared_skill() {
     h.file(skills::REG, registry.to_string());
     h.ok(&["skill", "install", "codex"]);
     h.file(CONFIG, h.read(CONFIG) + "artifact_refresh = true\n");
+    // The other runtime has a stale checksum. The shared file is already
+    // current, so the update must touch only the registration.
+    let before = file.metadata().unwrap().modified().unwrap();
     let mirror = Mirror::new(&h, VERSION, Some(&published));
     let out = mirror.update(&h, &[]);
     let all = success(&out) + &stderr(&out);
     has(&all, &[&format!("roca {VERSION} installed at ")]);
     lacks(&all, &["has edits in its SYSTEM zone"]);
+    assert_eq!(file.metadata().unwrap().modified().unwrap(), before);
     assert_eq!(
         h.ok(&["--version"]).split_whitespace().nth(1),
         Some(VERSION)
@@ -200,7 +213,7 @@ pub(super) fn shared_skill() {
                 r["kind"] == "skill" && r["runtime"] == runtime && r["path"] == json!(h.path(&path))
             })
             .unwrap();
-        assert_eq!(h.read(&path), skills::zoned(skills::PAYLOAD, ""));
+        assert_eq!(h.read(&path), skills::zoned(skills::PAYLOAD, user));
         assert_eq!(entry["installed_version"], VERSION);
         assert_eq!(entry["system_sha256"], digest(skills::PAYLOAD));
     }
