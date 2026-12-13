@@ -251,3 +251,78 @@ esac
     );
     assert_eq!(doc("embed")["model"], "sample");
 }
+#[test]
+fn TestWorkerRecordsAndNotifiesSuccessfulCompletion() {
+    let d = Lab::new();
+    let dir = dirs(&d);
+    fs::create_dir_all(&dir.state).unwrap();
+    let doc =
+        serde_json::json!({"exit_status":0,"counts":crate::federation::counts([8,8,0,0,0,8,8])});
+    let mut called = false;
+    completion(&dir, "run", &doc, || {
+        let v: serde_json::Value =
+            serde_json::from_slice(&fs::read(dir.state.join("completion.json")).unwrap()).unwrap();
+        assert_eq!(v["exit_status"], 0);
+        assert_eq!(v["counts"]["added"], 8);
+        called = true;
+    })
+    .unwrap();
+    assert!(called);
+    assert!(!dir.state.join(".completion.run").exists());
+}
+fn shell(d: &Lab, script: &str) -> Request {
+    let mut r = dirs(d).request("db", MODEL).unwrap();
+    r.exe = "/bin/sh".into();
+    r.args = vec![
+        "-c".into(),
+        script.into(),
+        "worker".into(),
+        r.state.display().to_string(),
+    ];
+    r
+}
+#[test]
+fn TestLaunchReportsTheClaimedWorkerPID() {
+    let d = Lab::new();
+    let mut child = launch(shell(&d, r#"echo $$ > "$1/.worker""#), false, &[])
+        .unwrap()
+        .unwrap();
+    let pid = child.id();
+    assert!(pid > 0);
+    assert!(child.wait().unwrap().success());
+    assert_eq!(
+        fs::read_to_string(d.join("state/.worker")).unwrap().trim(),
+        pid.to_string()
+    )
+}
+
+#[test]
+fn TestLaunchKeepsLiveProgressConnectedAfterLauncherReturns() {
+    if env::var_os("TEST_PROGRESS_PIPE").is_some() {
+        let d = Lab::new();
+        let mut child = launch(
+            shell(&d, "sleep 0.1; echo 'semantic index: 1/2 chunks' >&3"),
+            true,
+            &[],
+        )
+        .unwrap()
+        .unwrap();
+        assert!(child.try_wait().unwrap().is_none());
+        assert!(child.wait().unwrap().success());
+        return;
+    }
+    let out = Command::new(env::current_exe().unwrap())
+        .env("TEST_PROGRESS_PIPE", "yes")
+        .args([
+            "--exact",
+            "setup::contract::TestLaunchKeepsLiveProgressConnectedAfterLauncherReturns",
+            "--nocapture",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success()
+            && String::from_utf8_lossy(&out.stderr).contains("semantic index: 1/2 chunks"),
+        "{out:?}"
+    );
+}

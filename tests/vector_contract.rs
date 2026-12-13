@@ -423,3 +423,141 @@ fn TestListeningResidentAnswersTwoClients() {
         );
     }
 }
+fn fake_resident(d: &Lab) -> thread::JoinHandle<()> {
+    fs::set_permissions(&**d, fs::Permissions::from_mode(0o700)).unwrap();
+    let path = d.join("s");
+    let server = UnixListener::bind(&path).unwrap();
+    fs::set_permissions(path, fs::Permissions::from_mode(0o600)).unwrap();
+    server.set_nonblocking(true).unwrap();
+    thread::spawn(move || {
+        let now = Instant::now();
+        let mut c = loop {
+            if let Ok((stream, _)) = server.accept() {
+                break stream;
+            }
+            assert!(now.elapsed() < Duration::from_secs(8));
+            thread::sleep(Duration::from_millis(10))
+        };
+        c.set_nonblocking(false).unwrap();
+        c.set_read_timeout(Some(Duration::from_secs(4))).unwrap();
+        writeln!(c,"{}",json!({"kind":"result","stage":"prewarm","extra":{"query_options":["expand_templates","min_score"]}})).unwrap();
+        let mut raw = String::new();
+        BufReader::new(&c).read_line(&mut raw).unwrap();
+        let req: Value = serde_json::from_str(&raw).unwrap();
+        assert_eq!(req["query"], "amber");
+        writeln!(
+            c,
+            "{}",
+            result(
+                req["id"].as_i64().unwrap(),
+                json!({"vector_executed":true,"results":[{"id":"socket-result","score":0.9}]})
+            )
+        )
+        .unwrap();
+    })
+}
+fn resident_query(d: &Lab) -> Value {
+    d.put(
+        ".roca/plugins/vector-registry.json",
+        r#"{"schema":2,"databases":[]}"#,
+    );
+    let o = tool(d)
+        .env("ROCA_READ_ONLY", "1")
+        .args(["--json", "query", "amber"])
+        .output()
+        .unwrap();
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    serde_json::from_slice(&o.stdout).unwrap()
+}
+#[test]
+fn TestQueryUsesAListeningResidentWithoutLoadingTheEmbedder() {
+    let d = Lab::new();
+    let h = fake_resident(&d);
+    let v = resident_query(&d);
+    h.join().unwrap();
+    assert_eq!(v["results"][0]["id"], "socket-result");
+    assert!(!d.join(".roca/models").exists())
+}
+
+#[test]
+fn TestQueryReplacesAStaleResidentSocket() {
+    let d = Lab::new();
+    drop(UnixListener::bind(d.join("s")).unwrap());
+    fs::set_permissions(d.join("s"), fs::Permissions::from_mode(0o600)).unwrap();
+    let mut s = launch(&d);
+    drop(open(&d));
+    finished(&mut s);
+    assert!(!d.join("s").exists());
+}
+fn peak(text: &str) -> Option<u64> {
+    for line in text.lines() {
+        let line = line.trim();
+        if line.ends_with("maximum resident set size") {
+            return line.split_whitespace().next()?.parse().ok();
+        }
+        if let Some(raw) = line.strip_prefix("Maximum resident set size (kbytes):") {
+            return raw.trim().parse::<u64>().ok()?.checked_mul(1024);
+        }
+    }
+    None
+}
+fn measure(cmd: &mut Command) -> Option<(Duration, Option<u64>)> {
+    let now = Instant::now();
+    let out = cmd.output().ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let v: Value = serde_json::from_slice(&out.stdout).ok()?;
+    let hits = v["results"].as_array()?;
+    if v["vector_executed"] != true
+        || hits.is_empty()
+        || !hits.iter().all(|x| {
+            x["database"] == "ops"
+                && ["id", "text"]
+                    .iter()
+                    .all(|k| x[k].as_str().is_some_and(|s| !s.trim().is_empty()))
+        })
+    {
+        return None;
+    }
+    Some((now.elapsed(), peak(&String::from_utf8_lossy(&out.stderr))))
+}
+#[test]
+fn TestCLIVectorMeasurementRequiresSuccessfulVectorResults() {
+    let valid =
+        r#"{"vector_executed":true,"results":[{"database":"ops","id":"1","text":"harbor"}]}"#;
+    for (body, code, want) in [
+        (valid, 0, true),
+        (valid, 1, false),
+        ("not json", 0, false),
+        (r#"{"vector_executed":true,"results":[]}"#, 0, false),
+        (r#"{"vector_executed":false,"results":[]}"#, 0, false),
+    ] {
+        let mut c = Command::new("/bin/sh");
+        c.args([
+            "-c",
+            "echo \"$1\"; exit \"$2\"",
+            "measure",
+            body,
+            &code.to_string(),
+        ]);
+        assert_eq!(measure(&mut c).is_some(), want)
+    }
+}
+
+#[test]
+fn TestCLIVectorMeasurementMissingRSSIsUnknown() {
+    assert_eq!(peak("real 0.12\nuser 0.01\nsys 0.01\n"), None);
+    assert_eq!(peak(" 1024 maximum resident set size"), Some(1024));
+    assert_eq!(peak("Maximum resident set size (kbytes): 1"), Some(1024))
+}
+
+#[test]
+fn TestMemoryHighWaterIncludesTheProcess() {
+    let mut usage = std::mem::MaybeUninit::<libc::rusage>::uninit();
+    assert_eq!(
+        unsafe { libc::getrusage(libc::RUSAGE_SELF, usage.as_mut_ptr()) },
+        0
+    );
+    assert!(unsafe { usage.assume_init() }.ru_maxrss > 0)
+}

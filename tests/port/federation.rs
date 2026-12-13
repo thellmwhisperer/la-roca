@@ -1223,3 +1223,16 @@ fn TestRetiredCensusTablesAreDroppedByIngestAndCompact() {
         assert_eq!(f.hits().as_array().unwrap().len(), 2)
     }
 }
+#[test]
+fn TestIndexQueryExpandedSupportsTheLegacyBoundary() {
+    let f = Store::new();
+    f.write(
+        "DELETE FROM notes;INSERT INTO notes VALUES('huerto-1','green huerto urbano','2026-01-01')",
+    );
+    f.scan("");
+    let raw = f.search(json!({"query":"huerto urbano"}));
+    assert!(raw["results"][0]["score"].as_f64().unwrap() < 0.35);
+    let expanded=f.search(json!({"query":"huerto urbano","expand_templates":true,"templates":["green %s"],"min_score":0.35}));
+    assert_eq!(expanded["results"][0]["id"], "huerto-1");
+    assert!(expanded["results"][0]["score"].as_f64().unwrap() >= 0.35)
+}

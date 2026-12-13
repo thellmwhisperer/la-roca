@@ -72,9 +72,16 @@ fn worker_command(exe: PathBuf, args: &[String]) -> Command {
     cmd
 }
 pub fn spawn_worker(r: Request, progress: bool, args: &[String]) -> Result<bool, String> {
+    launch(r, progress, args).map(|child| child.is_none())
+}
+fn launch(
+    r: Request,
+    progress: bool,
+    args: &[String],
+) -> Result<Option<std::process::Child>, String> {
     use roca::platform::process::CommandExt;
     if check_claim(&r.state).is_err() {
-        return Ok(true);
+        return Ok(None);
     }
     let log = fs::OpenOptions::new()
         .append(true)
@@ -105,7 +112,7 @@ pub fn spawn_worker(r: Request, progress: bool, args: &[String]) -> Result<bool,
             });
         }
     }
-    command
+    let child = command
         .process_group(0)
         .args(r.args)
         .args((cfg!(unix) && progress).then_some("--progress-fd=3"))
@@ -115,7 +122,7 @@ pub fn spawn_worker(r: Request, progress: bool, args: &[String]) -> Result<bool,
         .stderr(log)
         .spawn()
         .map_err(|e| e.to_string())?;
-    Ok(false)
+    Ok(Some(child))
 }
 pub fn install(
     d: &Directories,
@@ -278,6 +285,24 @@ fn invalidate_activity(state: &Path) -> std::io::Result<()> {
         other => other,
     }
 }
+fn completion(
+    dir: &Directories,
+    run: &str,
+    doc: &serde_json::Value,
+    notify: impl FnOnce(),
+) -> std::io::Result<()> {
+    use std::io::Write;
+    let tmp = dir.state.join(format!(".completion.{run}"));
+    let mut f = fs::OpenOptions::new()
+        .create_new(true)
+        .write(true)
+        .mode(0o600)
+        .open(&tmp)?;
+    writeln!(f, "{doc:#}")?;
+    fs::rename(tmp, dir.state.join("completion.json"))?;
+    notify();
+    Ok(())
+}
 pub fn worker(
     dir: &Directories,
     db: &str,
@@ -324,25 +349,19 @@ pub fn worker(
         if let Err(e) = &result {
             doc["error"] = e.to_string().into()
         }
-        let tmp = dir.state.join(format!(".completion.{pid}.{id}"));
-        let mut f = fs::OpenOptions::new()
-            .create_new(true)
-            .write(true)
-            .mode(0o600)
-            .open(&tmp)?;
-        writeln!(f, "{doc:#}")?;
-        fs::rename(tmp, dir.state.join("completion.json"))?;
-        if json {
-            println!("{doc:#}")
-        } else {
-            println!(
-                "vector worker: exit {code} · {} added · {} updated · {} removed · {} chunks",
-                stats[1], stats[2], stats[3], stats[6]
-            );
-            if let Err(e) = &result {
-                println!("  error: {e}")
+        completion(dir, &format!("{pid}.{id}"), &doc, || {
+            if json {
+                println!("{doc:#}")
+            } else {
+                println!(
+                    "vector worker: exit {code} · {} added · {} updated · {} removed · {} chunks",
+                    stats[1], stats[2], stats[3], stats[6]
+                );
+                if let Err(e) = &result {
+                    println!("  error: {e}")
+                }
             }
-        }
+        })?;
         result.map_err(|e| format!("vector worker failed: {e}"))?;
         Ok(())
     })();
