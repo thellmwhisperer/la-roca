@@ -542,59 +542,11 @@ fn start(p: &Paths, ro: bool, path: &Path) -> Result<Stream> {
     Err("resident startup timed out; inspect resident.log: resident is not running".into())
 }
 
+mod relay;
 fn proxy(p: &Paths, ro: bool, path: &Path) -> Result<()> {
-    let mut stream = None;
-    let mut initialize = None;
-    let mut initialized = None;
-    let mut output = io::stdout().lock();
-    for line in io::stdin().lock().lines() {
-        let line = line.map_err(err)?;
-        if line.trim().is_empty() {
-            continue;
-        }
-        let req: Value = serde_json::from_str(&line).map_err(err)?;
-        if stream.as_ref().is_some_and(disconnected) {
-            stream = None;
-        }
-        let mut retired = false;
-        loop {
-            if stream.is_none() {
-                let mut conn = start(p, ro, path)?;
-                if let Some(init) = &initialize {
-                    send(&conn, init)?;
-                    read(&mut conn)?;
-                    if let Some(ready) = &initialized {
-                        send(&conn, ready)?;
-                    }
-                }
-                stream = Some(conn);
-            }
-            let conn = stream.as_mut().unwrap();
-            send(conn, &req)?;
-            let Some(id) = req.get("id") else { break };
-            let response = match read(conn) {
-                Ok(v) => v,
-                Err(_) => {
-                    stream = None;
-                    protocol_error(id, -32000, DISCONNECTED)
-                }
-            };
-            if response["error"]["message"] == RETIRED && !retired {
-                retired = true;
-                stream = None;
-                continue;
-            }
-            writeln!(output, "{}", escape(response.to_string())).map_err(err)?;
-            output.flush().map_err(err)?;
-            break;
-        }
-        match string(&req["method"]) {
-            "initialize" => initialize = Some(req),
-            "notifications/initialized" => initialized = Some(req),
-            _ => (),
-        }
-    }
-    Ok(())
+    relay::forward(BufReader::new(io::stdin()), io::stdout().lock(), || {
+        start(p, ro, path)
+    })
 }
 
 // Once a bundled installation is complete, future requests must reach the new
