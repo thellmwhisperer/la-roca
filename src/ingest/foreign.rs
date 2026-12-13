@@ -51,6 +51,14 @@ fn copy_fields(src: &Value, dest: &mut Value, fields: &[&str]) {
     }
 }
 pub(super) fn parse(t: &Target, report: &mut Value, dry: bool) -> Result<Records, String> {
+    if t.agent == "cursor" {
+        use std::io::Read;
+        let mut header = [0; 16];
+        let mut file = fs::File::open(&t.path).map_err(str_err)?;
+        if file.read_exact(&mut header).is_err() || &header != b"SQLite format 3\0" {
+            return Ok(cursor::unclaimed());
+        }
+    }
     let db = db::connect(&t.path, true)?;
     let tx = db.unchecked_transaction().map_err(str_err)?;
     let mut records = Records::default();

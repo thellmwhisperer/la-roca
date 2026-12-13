@@ -621,3 +621,47 @@ fn TestDeclaredChatGPTExportDiagnosesEveryDeclarationItCannotRead() {
         assert!(p.warnings[0].contains(why) && p.warnings[0].contains(root.to_str().unwrap()));
     }
 }
+
+#[test]
+fn TestCursorWorkspaceScanTargetsOnlyStateDatabases() {
+    let h = Home::new();
+    let workspace = "Library/Application Support/Cursor/User/workspaceStorage/aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee";
+    for name in [
+        "state.vscdb",
+        "state.vscdb-wal",
+        "state.vscdb-shm",
+        "workspace.json",
+    ] {
+        h.file(&format!("{workspace}/{name}"), "synthetic");
+    }
+    let p = scan(&h);
+    assert_eq!(p.targets.len(), 1);
+    assert_eq!(p.targets[0].path, h.0.join(workspace).join("state.vscdb"));
+    assert_eq!(p.scanned["cursor_database_files"], 1);
+    assert_eq!(p.detected, ["cursor"]);
+}
+#[test]
+fn TestCursorStoreScanTargetsOnlyStoreDatabasesAndPairsMeta() {
+    let h = Home::new();
+    let id = "11111111-aaaa-4bbb-8ccc-222222222222";
+    let root = format!(".cursor/chats/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/{id}");
+    for name in [
+        "store.db",
+        "store.db-wal",
+        "store.db-shm",
+        "meta.json",
+        "prompt_history.json",
+    ] {
+        h.file(&format!("{root}/{name}"), "synthetic");
+    }
+    let p = scan(&h);
+    assert_eq!(p.targets.len(), 1);
+    let t = &p.targets[0];
+    assert_eq!(t.filename(), "store.db");
+    assert!(t.path.parent().unwrap().ends_with(id));
+    assert_eq!(p.scanned["cursor_store_files"], 1);
+    assert_eq!(p.detected, ["cursor"]);
+    let before = t.fingerprint("digest").unwrap();
+    h.file(&format!("{root}/meta.json"), "new sidecar");
+    assert_ne!(t.fingerprint("digest").unwrap(), before);
+}

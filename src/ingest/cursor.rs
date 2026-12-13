@@ -288,10 +288,11 @@ fn children(mut raw: &[u8]) -> Option<(u64, Vec<String>)> {
     }
     (!ids.is_empty()).then_some((stamp, ids))
 }
-fn store(db: &Connection, t: &Target, r: &mut Records) -> SqlResult<()> {
-    let blobs = rows(db, "SELECT id, CAST(data AS BLOB) FROM blobs")?
-        .into_iter()
-        .collect::<BTreeMap<_, _>>();
+fn ordered<'a>(
+    blobs: &'a BTreeMap<String, Vec<u8>>,
+    root: &str,
+    r: &mut Records,
+) -> Vec<(usize, String, &'a [u8], Value)> {
     let mut sequences = blobs
         .iter()
         .filter_map(|(key, raw)| {
@@ -299,6 +300,50 @@ fn store(db: &Connection, t: &Target, r: &mut Records) -> SqlResult<()> {
         })
         .collect::<Vec<_>>();
     sequences.sort();
+    if !root.is_empty() && !sequences.iter().any(|entry| entry.2 == root) {
+        let reason = if blobs.contains_key(root) {
+            "Cursor latest Merkle root blob is not a valid list"
+        } else {
+            "Cursor latest Merkle root blob is missing"
+        };
+        r.discards
+            .push(Discard::new(0, reason, false).category(reason));
+    }
+    let mut seen = HashSet::new();
+    let mut out = Vec::new();
+    for (_, _, _, ids) in sequences {
+        for id in ids {
+            if !seen.insert(id.clone()) {
+                continue;
+            }
+            let record = seen.len();
+            let Some(raw) = blobs.get(&id) else {
+                r.discards.push(
+                    Discard::new(record, "Cursor Merkle child blob is missing", false)
+                        .category("Cursor Merkle child blob is missing"),
+                );
+                continue;
+            };
+            let Ok(msg) = serde_json::from_slice::<Value>(raw) else {
+                r.discards.push(
+                    Discard::new(
+                        record,
+                        "Cursor Merkle child blob is not a valid message",
+                        false,
+                    )
+                    .category("Cursor Merkle child blob is not a valid message"),
+                );
+                continue;
+            };
+            out.push((record, id, raw.as_slice(), msg));
+        }
+    }
+    out
+}
+fn store(db: &Connection, t: &Target, r: &mut Records) -> SqlResult<()> {
+    let blobs = rows(db, "SELECT id, CAST(data AS BLOB) FROM blobs")?
+        .into_iter()
+        .collect::<BTreeMap<_, _>>();
     let meta = db
         .query_row(
             "SELECT CAST(value AS TEXT) FROM meta WHERE key='0'",
@@ -309,13 +354,32 @@ fn store(db: &Connection, t: &Target, r: &mut Records) -> SqlResult<()> {
         .unwrap_or_default();
     let bytes = meta
         .as_bytes()
-        .chunks_exact(2)
-        .filter_map(|pair| u8::from_str_radix(std::str::from_utf8(pair).ok()?, 16).ok())
-        .collect::<Vec<_>>();
-    let info: Value = serde_json::from_slice(&bytes).unwrap_or_default();
-    let sidecar: Value = fs::read(t.path.with_file_name("meta.json"))
+        .chunks(2)
+        .map(|pair| {
+            if pair.len() != 2 {
+                None
+            } else {
+                u8::from_str_radix(std::str::from_utf8(pair).ok()?, 16).ok()
+            }
+        })
+        .collect::<Option<Vec<_>>>();
+    let mut malformed = |reason: &str| {
+        r.discards
+            .push(Discard::new(0, reason, false).category(reason));
+        Value::Null
+    };
+    let info = match bytes {
+        None => malformed("invalid Cursor store metadata hex"),
+        Some(bytes) if bytes.is_empty() => Value::Null,
+        Some(bytes) => serde_json::from_slice::<Value>(&bytes)
+            .unwrap_or_else(|_| malformed("invalid Cursor store metadata JSON")),
+    };
+    let sidecar = fs::read(t.path.with_file_name("meta.json"))
         .ok()
-        .and_then(|b| serde_json::from_slice(&b).ok())
+        .map(|raw| {
+            serde_json::from_slice::<Value>(&raw)
+                .unwrap_or_else(|_| malformed("invalid Cursor sidecar JSON"))
+        })
         .unwrap_or_default();
     let native = nullable(s(&info["agentId"]))
         .unwrap_or_else(|| {
@@ -347,101 +411,76 @@ fn store(db: &Connection, t: &Target, r: &mut Records) -> SqlResult<()> {
     if let Some(parent) = nullable(s(&info["subagentInfo"]["parentAgentId"])) {
         ses.meta["parent_session_id"] = json!(format!("cursor:{parent}"));
     }
-    let mut seen = HashSet::new();
     let mut current = None;
     let mut digest = Sha256::new();
-    for (_, _, _, ids) in sequences {
-        for id in ids {
-            if !seen.insert(id.clone()) {
-                continue;
-            }
-            let record = seen.len();
-            let Some(raw) = blobs.get(&id) else {
-                r.discards.push(Discard::new(
-                    record,
-                    "Cursor Merkle child blob is missing",
-                    false,
-                ));
-                continue;
-            };
-            let Ok(msg) = serde_json::from_slice::<Value>(raw) else {
-                r.discards.push(Discard::new(
-                    record,
-                    "Cursor Merkle child blob is not a valid message",
-                    false,
-                ));
-                continue;
-            };
-            let body = &msg["content"];
-            let role = s(&msg["role"]);
-            let excluded = match role {
-                "system" => "Cursor system prompt is not conversation content",
-                "user" if !body.is_array() => "Cursor injected context is not a user turn",
-                "assistant" if current.is_none() => {
-                    "Cursor assistant message has no open user turn"
-                }
-                "tool" if current.is_none() => "Cursor tool result has no open user turn",
-                "user" | "assistant" | "tool" => "",
-                _ => "Cursor store message has an unsupported role",
-            };
-            if !excluded.is_empty() {
-                r.discards.push(Discard::new(record, excluded, true));
-                continue;
-            }
-            let texts = |kind: &str| {
-                list(body)
-                    .iter()
-                    .filter(|part| part["type"] == kind)
-                    .map(|part| s(&part["text"]).trim())
-                    .filter(|t| !t.is_empty())
-                    .collect::<Vec<_>>()
-                    .join("\n\n")
-            };
-            if role == "user" {
-                let human = texts("text");
-                if human.is_empty() {
-                    r.discards.push(Discard::new(
-                        record,
-                        "Cursor user message has no text",
-                        true,
-                    ));
-                    continue;
-                }
-                finish(&mut ses, &mut current, &mut digest, r);
-                current = Some(Exchange {
-                    source_id: nullable(s(&msg["id"])).unwrap_or(&id).into(),
-                    signal: Some(0),
-                    human,
-                    ..Exchange::default()
-                });
-            } else if role == "assistant"
-                && let Some(e) = &mut current
-            {
-                join(&mut e.agent, s(body));
-                join(&mut e.agent, &texts("text"));
-                let thought = texts("reasoning");
-                if !thought.is_empty() {
-                    e.thinking.push(thought);
-                }
-                for call in list(body).iter().filter(|part| part["type"] == "tool-call") {
-                    let args = &call["args"];
-                    let params = if args.is_null() {
-                        String::new()
-                    } else if args.is_string() {
-                        s(args).trim().into()
-                    } else {
-                        go_json(args)
-                    };
-                    e.tools.push(Tool {
-                        name: s(&call["toolName"]).into(),
-                        params: params.chars().take(1000).collect(),
-                        ..Tool::default()
-                    });
-                }
-            }
-            digest.update(raw);
-            digest.update([0]);
+    for (record, id, raw, msg) in ordered(&blobs, s(&info["latestRootBlobId"]), r) {
+        let body = &msg["content"];
+        let role = s(&msg["role"]);
+        let excluded = match role {
+            "system" => "Cursor system prompt is not conversation content",
+            "user" if !body.is_array() => "Cursor injected context is not a user turn",
+            "assistant" if current.is_none() => "Cursor assistant message has no open user turn",
+            "tool" if current.is_none() => "Cursor tool result has no open user turn",
+            "user" | "assistant" | "tool" => "",
+            _ => "Cursor store message has an unsupported role",
+        };
+        if !excluded.is_empty() {
+            r.discards.push(Discard::new(record, excluded, true));
+            continue;
         }
+        let texts = |kind: &str| {
+            list(body)
+                .iter()
+                .filter(|part| part["type"] == kind)
+                .map(|part| s(&part["text"]).trim())
+                .filter(|t| !t.is_empty())
+                .collect::<Vec<_>>()
+                .join("\n\n")
+        };
+        if role == "user" {
+            let human = texts("text");
+            if human.is_empty() {
+                r.discards.push(Discard::new(
+                    record,
+                    "Cursor user message has no text",
+                    true,
+                ));
+                continue;
+            }
+            finish(&mut ses, &mut current, &mut digest, r);
+            current = Some(Exchange {
+                source_id: nullable(s(&msg["id"])).unwrap_or(&id).into(),
+                signal: Some(0),
+                human,
+                ..Exchange::default()
+            });
+        } else if role == "assistant"
+            && let Some(e) = &mut current
+        {
+            join(&mut e.agent, s(body));
+            join(&mut e.agent, &texts("text"));
+            let thought = texts("reasoning");
+            if !thought.is_empty() {
+                e.thinking.push(thought);
+            }
+            for call in list(body).iter().filter(|part| part["type"] == "tool-call") {
+                let args = &call["args"];
+                let params = if args.is_null() {
+                    String::new()
+                } else if args.is_string() {
+                    s(args).trim().into()
+                } else {
+                    go_json(args)
+                };
+                e.tools.push(Tool {
+                    name: s(&call["toolName"]).into(),
+                    params: params.chars().take(1000).collect(),
+                    ..Tool::default()
+                });
+            }
+        }
+        digest.update(raw);
+        digest.update([0]);
     }
     finish(&mut ses, &mut current, &mut digest, r);
     if !native.is_empty() && !ses.exchanges.is_empty() {
@@ -450,7 +489,41 @@ fn store(db: &Connection, t: &Target, r: &mut Records) -> SqlResult<()> {
     Ok(())
 }
 
+fn detect(db: &Connection, t: &Target) -> bool {
+    let table = |name: &str| {
+        db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name=?)",
+            [name],
+            |r| r.get::<_, bool>(0),
+        )
+        .unwrap_or(false)
+    };
+    if t.kind == "cursor_store" {
+        return t.filename() == "store.db" && table("blobs");
+    }
+    if !matches!(t.filename(), "state.vscdb" | "ai-code-tracking.db") {
+        return false;
+    }
+    if table("ai_code_hashes") && table("tracking_state") {
+        return true;
+    }
+    table("ItemTable")&&table("cursorDiskKV")&&db.query_row("SELECT EXISTS(SELECT 1 FROM cursorDiskKV WHERE key LIKE 'composerData:%' OR key LIKE 'bubbleId:%') OR EXISTS(SELECT 1 FROM ItemTable WHERE key IN ('aiService.prompts','aiService.generations'))",[],|r|r.get(0)).unwrap_or(false)
+}
+pub(super) fn unclaimed() -> Records {
+    Records {
+        discards: vec![Discard::new(
+            0,
+            "file is not claimed by the registered parser",
+            true,
+        )],
+        ..Default::default()
+    }
+}
+
 pub(super) fn parse(db: &Connection, t: &Target) -> SqlResult<Records> {
+    if !detect(db, t) {
+        return Ok(unclaimed());
+    }
     let mut records = Records::default();
     if t.kind == "cursor_store" {
         store(db, t, &mut records)?
@@ -459,3 +532,7 @@ pub(super) fn parse(db: &Connection, t: &Target) -> SqlResult<Records> {
     }
     Ok(records)
 }
+#[cfg(test)]
+#[allow(non_snake_case)]
+#[path = "../../tests/ingesta/cursor.rs"]
+mod tests;

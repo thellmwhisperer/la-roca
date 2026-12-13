@@ -433,3 +433,142 @@ fn TestOpenCodeTelegramBotAbsentLogsAreNamedCoverageExclusion() {
         );
     }
 }
+
+const GLOBAL: &str = "Library/Application Support/Cursor/User/globalStorage/state.vscdb";
+const CHAT: &str =
+    ".cursor/chats/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/11111111-aaaa-4bbb-8ccc-222222222222";
+fn ingested_cursor(h: &Home, store: bool) {
+    let r = h.ingest();
+    assert_eq!(r["errors"], 0);
+    assert_eq!(
+        r["scanned"][if store {
+            "cursor_store_files"
+        } else {
+            "cursor_database_files"
+        }],
+        1
+    );
+    let counts = &r["sources"]["cursor"];
+    for (k, w) in [
+        ("sessions", 1),
+        ("exchanges", 2),
+        ("tool_uses", 1),
+        ("thinking_blocks", 1),
+    ] {
+        assert_eq!(counts[k], w);
+    }
+    assert_eq!(r["records_excluded"], if store { 2 } else { 4 });
+    assert_eq!(r["records_discarded"], 0);
+    let second = h.ingest();
+    quiet(&second);
+    assert_eq!(second["files_skipped"], 1);
+}
+#[test]
+fn TestCursorIngestReportsCoverageAndIsIdempotent() {
+    let h = Home::new();
+    h.init();
+    h.file(
+        GLOBAL,
+        include_bytes!("../../pkg/parsers/testdata/conformance/cursor-database/state.vscdb"),
+    );
+    ingested_cursor(&h, false);
+    let model = h
+        .corpus()
+        .query_row(
+            r##"SELECT e.model, s.source_surface FROM exchanges e
+		JOIN sessions s ON s.session_id = e.session_id
+		WHERE e.session_id = 'cursor:11111111-2222-3333-4444-555555555555'
+		AND e.exchange_number = 1"##,
+            [],
+            |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)),
+        )
+        .unwrap();
+    assert_eq!(model, ("fixture-cursor-model".into(), "Cursor".into()));
+    assert!(
+        h.value::<Option<String>>(
+            r##"SELECT model FROM exchanges
+		WHERE session_id = 'cursor:11111111-2222-3333-4444-555555555555'
+		AND exchange_number = 2"##
+        )
+        .is_none()
+    );
+}
+#[test]
+fn TestCursorStoreIngestReportsCoverageAndIsIdempotent() {
+    let h = Home::new();
+    h.init();
+    h.file(
+        &format!("{CHAT}/store.db"),
+        include_bytes!("../../pkg/parsers/testdata/conformance/cursor-store/store.db"),
+    );
+    h.file(
+        &format!("{CHAT}/meta.json"),
+        include_bytes!("../../pkg/parsers/testdata/conformance/cursor-store/meta.json"),
+    );
+    ingested_cursor(&h, true);
+    let data = h
+        .corpus()
+        .query_row(
+            r##"SELECT e.model, s.source_surface, s.project, s.title
+		FROM exchanges e JOIN sessions s ON s.session_id = e.session_id
+		WHERE e.session_id = 'cursor:11111111-aaaa-4bbb-8ccc-222222222222'
+		AND e.exchange_number = 1"##,
+            [],
+            |r| {
+                Ok((
+                    r.get::<_, Option<String>>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, String>(2)?,
+                    r.get::<_, String>(3)?,
+                ))
+            },
+        )
+        .unwrap();
+    assert_eq!(
+        data,
+        (
+            None,
+            "Cursor".into(),
+            "harbor".into(),
+            "Synthetic harbor session".into()
+        )
+    );
+}
+#[test]
+fn TestCursorRegistrationDeclaresTheDatabaseStoreAndCorpusDestination() {
+    let h = Home::new();
+    h.init();
+    for path in [
+        GLOBAL,
+        "Library/Application Support/Cursor/User/workspaceStorage/abc/state.vscdb",
+        ".cursor/ai-tracking/ai-code-tracking.db",
+    ] {
+        h.file(
+            path,
+            include_bytes!("../../pkg/parsers/testdata/conformance/cursor-database/state.vscdb"),
+        );
+    }
+    let r = h.ingest();
+    assert_eq!(r["scanned"]["cursor_database_files"], 3);
+    assert_eq!(
+        h.count("sessions WHERE source_agent='cursor' AND source_surface='Cursor'"),
+        1
+    );
+    assert_eq!(h.count("ingest_file_state WHERE source_kind='cursor_database' AND source_agent='cursor' AND fingerprint LIKE '%:parser:cursor-database-%'"),3);
+}
+#[test]
+fn TestCursorStoreRegistrationDeclaresTheAgentHomeAndCorpusDestination() {
+    let h = Home::new();
+    h.init();
+    h.file(
+        &format!("{CHAT}/store.db"),
+        include_bytes!("../../pkg/parsers/testdata/conformance/cursor-store/store.db"),
+    );
+    let r = h.ingest();
+    assert_eq!(r["scanned"]["cursor_store_files"], 1);
+    assert_eq!(
+        h.count("sessions WHERE source_agent='cursor' AND source_surface='Cursor'"),
+        1
+    );
+    assert_eq!(h.count("ingest_file_state WHERE path LIKE '%/store.db' AND source_kind='cursor_store' AND source_agent='cursor' AND fingerprint LIKE '%:parser:cursor-store-%'"),1);
+}
