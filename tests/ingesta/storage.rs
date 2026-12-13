@@ -490,18 +490,16 @@ fn clone_cases(install: bool) {
 		 VALUES ('duplicate-b', 'fixture', 'same', '2026-08-16T10:00:00Z', '{}')"##,
                 ],
             ),
-            1 => exec(
-                &db,
-                &[
-                    r##"INSERT INTO sessions(session_id, source_agent, title, started_at, metadata, source_surface)
-		 VALUES ('labeled', 'claude', 'same', '2026-08-16T10:00:00Z', '{}', 'Claude Code')"##,
-                    r##"INSERT INTO sessions(session_id, source_agent, title, started_at, metadata, source_surface)
-		 VALUES ('unlabeled', 'claude', 'same', '2026-08-16T10:00:00Z', '{}', '')"##,
-                    r##"INSERT INTO sessions(session_id, source_agent, title, started_at, metadata, source_surface)
-		 VALUES ('fillable', 'claude', 'other', '2026-08-16T10:00:00Z', '{}', '')"##,
-                    OLD,
-                ],
-            ),
+            1 => {
+                for (id, title, label) in [
+                    ("labeled", "same", "Claude Code"),
+                    ("unlabeled", "same", ""),
+                    ("fillable", "other", ""),
+                ] {
+                    db.execute("INSERT INTO sessions(session_id,source_agent,title,started_at,metadata,source_surface) VALUES(?,'claude',?,'2026-08-16T10:00:00Z','{}',?)",[id,title,label]).unwrap();
+                }
+                db.execute_batch(OLD).unwrap();
+            }
             _ => {
                 db.execute(r##"INSERT INTO sessions(session_id, source_agent, title, started_at, metadata, source_surface, machine)
 		 VALUES ('labeled-machine', 'claude', 'same', '2026-08-16T10:00:00Z', '{}', 'Claude Code', ?)"##,[&machine]).unwrap();

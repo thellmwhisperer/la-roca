@@ -827,13 +827,7 @@ fn TestCodexFossilRolloutBackfillsItsOwnPromptsOnce() {
 		FROM sessions s JOIN exchanges e ON e.session_id = s.session_id
 		WHERE s.session_id = 'fossil-codex' AND e.exchange_number = 2"##,
             [],
-            |r| {
-                Ok((
-                    r.get::<_, String>(0)?,
-                    r.get::<_, String>(1)?,
-                    r.get::<_, String>(2)?,
-                ))
-            },
+            strings,
         )
         .unwrap();
     assert!(!proj.is_empty());
@@ -1069,13 +1063,7 @@ fn TestCodexAggregateIngestSplitsExcludesAndReingestsIdempotently() {
 		FROM memories WHERE json_extract(metadata, '$.aggregate_file_path') = ? ORDER BY id"##,
         )
         .unwrap()
-        .query_map([path.to_str().unwrap()], |r| {
-            Ok((
-                r.get::<_, String>(0)?,
-                r.get::<_, String>(1)?,
-                r.get::<_, String>(2)?,
-            ))
-        })
+        .query_map([path.to_str().unwrap()], strings)
         .unwrap()
         .collect::<rusqlite::Result<Vec<_>>>()
         .unwrap()
@@ -1580,4 +1568,7 @@ fn TestChangedContentStillReparsesAfterLegacyWatermark() {
     assert_eq!(next["errors"], 0);
     assert_eq!(next["files_read"], 1);
     assert!(h.count("exchanges") > before);
+}
+fn strings(r: &rusqlite::Row<'_>) -> rusqlite::Result<(String, String, String)> {
+    Ok((r.get(0)?, r.get(1)?, r.get(2)?))
 }

@@ -223,15 +223,7 @@ fn TestCompletedCodexTurnKeepsRecoveredToolWithoutIdentity() {
 		SUM(exchange_number IS NULL), MAX(had_error), COALESCE(MAX(error_message), '')
 		FROM tool_uses WHERE session_id = ?"##,
             ["completed-recovery"],
-            |r| {
-                Ok((
-                    r.get::<_, i64>(0)?,
-                    r.get::<_, i64>(1)?,
-                    r.get::<_, i64>(2)?,
-                    r.get::<_, i64>(3)?,
-                    r.get::<_, String>(4)?,
-                ))
-            },
+            metric_row::<i64>,
         )
         .unwrap();
     assert_eq!(row, (1, 0, 1, 1, f[2].clone()));
@@ -246,15 +238,7 @@ fn TestCompletedRecoveredCodexExchangeKeepsNewToolAsOrphan() {
 		SUM(exchange_number IS NULL), MAX(tool_name), MAX(tool_params_summary)
 		FROM tool_uses WHERE session_id = ?"##,
             ["completed-new-tool"],
-            |r| {
-                Ok((
-                    r.get::<_, i64>(0)?,
-                    r.get::<_, i64>(1)?,
-                    r.get::<_, i64>(2)?,
-                    r.get::<_, String>(3)?,
-                    r.get::<_, String>(4)?,
-                ))
-            },
+            metric_row::<String>,
         )
         .unwrap();
     assert_eq!(row, (1, 0, 1, "shell".into(), f[2].clone()));
@@ -689,4 +673,15 @@ fn TestLineageDigestFramesEmbeddedNULBoundaries() {
         save_session(&h.db, &h.target, &mut ses, &mut source_counts(), 1, false).unwrap();
     }
     assert_eq!(count(&h.db, "exchange_versions"), 2);
+}
+fn metric_row<T: rusqlite::types::FromSql>(
+    row: &rusqlite::Row<'_>,
+) -> rusqlite::Result<(i64, i64, i64, T, String)> {
+    Ok((
+        row.get(0)?,
+        row.get(1)?,
+        row.get(2)?,
+        row.get(3)?,
+        row.get(4)?,
+    ))
 }

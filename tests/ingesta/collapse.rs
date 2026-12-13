@@ -172,15 +172,19 @@ fn TestCollapseSessionsKeepsUncontainedCopyWithStrandedThinking() {
         ],
     );
 }
-#[test]
-fn TestCollapseSessionsKeepsContainedCopyWithStrandedChildren() {
-    let (h, g) = seeded(
-        r##"INSERT INTO sessions (session_id, source_agent, started_at, title, metadata) VALUES
+fn contained_copies(children: &str) -> (Home, Value) {
+    let base = r##"INSERT INTO sessions (session_id, source_agent, started_at, title, metadata) VALUES
 		('sibling0', 'pi', '2026-01-01', 'topic', '{"copy":0}'),
 		('sibling1', 'pi', '2026-01-01', 'topic', '{"copy":1}');
 		INSERT INTO exchanges (session_id, exchange_number, human_text, agent_text) VALUES
 		('sibling0', 1, 'shared question', 'shared answer'),
-		('sibling1', 1, 'shared question', 'shared answer');
+		('sibling1', 1, 'shared question', 'shared answer');"##;
+    seeded(&format!("{base}\n{children}"))
+}
+#[test]
+fn TestCollapseSessionsKeepsContainedCopyWithStrandedChildren() {
+    let (h, g) = contained_copies(
+        r##"
 		INSERT INTO tool_uses (session_id, exchange_number, tool_name, tool_params_summary) VALUES
 		('sibling0', 1, 'read', NULL), ('sibling0', 1, 'grep', NULL),
 		('sibling1', 1, 'read', 'first.txt'), ('sibling1', 1, 'grep', 'second.txt');
@@ -204,13 +208,8 @@ fn TestCollapseSessionsKeepsContainedCopyWithStrandedChildren() {
 }
 #[test]
 fn TestCollapseSessionsKeepsContainedCopyWithToolTheKeptSessionLacks() {
-    let (h, g) = seeded(
-        r##"INSERT INTO sessions (session_id, source_agent, started_at, title, metadata) VALUES
-		('sibling0', 'pi', '2026-01-01', 'topic', '{"copy":0}'),
-		('sibling1', 'pi', '2026-01-01', 'topic', '{"copy":1}');
-		INSERT INTO exchanges (session_id, exchange_number, human_text, agent_text) VALUES
-		('sibling0', 1, 'shared question', 'shared answer'),
-		('sibling1', 1, 'shared question', 'shared answer');
+    let (h, g) = contained_copies(
+        r##"
 		INSERT INTO tool_uses (session_id, exchange_number, tool_name, tool_params_summary, error_message) VALUES
 		('sibling1', 1, 'bash', NULL, 'permission denied')"##,
     );
@@ -225,13 +224,8 @@ fn TestCollapseSessionsKeepsContainedCopyWithToolTheKeptSessionLacks() {
 }
 #[test]
 fn TestCollapseSessionsRemovesContainedCopyWithPoorerChildren() {
-    let (h, g) = seeded(
-        r##"INSERT INTO sessions (session_id, source_agent, started_at, title, metadata) VALUES
-		('sibling0', 'pi', '2026-01-01', 'topic', '{"copy":0}'),
-		('sibling1', 'pi', '2026-01-01', 'topic', '{"copy":1}');
-		INSERT INTO exchanges (session_id, exchange_number, human_text, agent_text) VALUES
-		('sibling0', 1, 'shared question', 'shared answer'),
-		('sibling1', 1, 'shared question', 'shared answer');
+    let (h, g) = contained_copies(
+        r##"
 		INSERT INTO tool_uses (session_id, exchange_number, tool_name, tool_params_summary, had_error) VALUES
 		('sibling0', 1, 'read', 'first.txt', 0), ('sibling0', 1, 'grep', 'second.txt', 0),
 		('sibling1', 1, 'read', NULL, 1), ('sibling1', 1, 'grep', NULL, 0);
@@ -315,24 +309,15 @@ fn TestCollapseSessionsApplyMatchesTextAcrossNumbers() {
         groups.push((a, b, n));
     }
     apply(&h);
+    let db = h.corpus();
+    let mut verify=db.prepare("SELECT (SELECT count(*) FROM sessions WHERE session_id IN (?1,?2)),(SELECT count(*) FROM exchanges WHERE session_id=?1),(SELECT count(*) FROM exchanges WHERE session_id=?2)").unwrap();
     for (a, b, n) in groups {
-        let got = h
-            .corpus()
-            .query_row(
-                r##"SELECT (SELECT COUNT(*) FROM sessions WHERE session_id IN (?, ?)),
-			(SELECT COUNT(*) FROM exchanges WHERE session_id = ?),
-			(SELECT COUNT(*) FROM exchanges WHERE session_id = ?)"##,
-                params![a, b, a, b],
-                |r| {
-                    Ok((
-                        r.get::<_, i64>(0)?,
-                        r.get::<_, i64>(1)?,
-                        r.get::<_, i64>(2)?,
-                    ))
-                },
-            )
+        let got = verify
+            .query_row(params![a, b], |r| {
+                Ok([r.get::<_, i64>(0)?, r.get(1)?, r.get(2)?])
+            })
             .unwrap();
-        assert_eq!(got, (1, n, 0));
+        assert_eq!(got, [1, n, 0]);
     }
 }
 #[test]
