@@ -360,3 +360,109 @@ fn TestNativeContextErrorPreservesCallerCancellation() {
         "context canceled"
     );
 }
+fn telemetry(d: &crate::port_lab::Lab) -> Native {
+    Native::start(d.to_path_buf(), Duration::from_secs(2), || {
+        Ok(|_: Option<&str>| Ok((vec![1., 0.], "cpu", "operator requested cpu")))
+    })
+}
+fn logged(d: &std::path::Path) -> Vec<Value> {
+    std::fs::read_dir(d)
+        .unwrap()
+        .flatten()
+        .filter(|e| e.path().extension().is_some_and(|x| x == "jsonl"))
+        .flat_map(|e| {
+            std::fs::read_to_string(e.path())
+                .unwrap()
+                .lines()
+                .map(|s| serde_json::from_str(s).unwrap())
+                .collect::<Vec<Value>>()
+        })
+        .collect()
+}
+#[test]
+fn TestStoreRecordsJSONLWithoutContentOrDatabase() {
+    let d = crate::port_lab::Lab::new();
+    let engine = telemetry(&d);
+    engine
+        .embed(setup::MODEL, &["sensitive text".into()], "query")
+        .unwrap();
+    let events = logged(&d);
+    assert_eq!(events.len(), 2);
+    assert!(!format!("{events:?}").contains("sensitive text"));
+    assert!(
+        std::fs::read_dir(&*d)
+            .unwrap()
+            .flatten()
+            .all(|f| f.path().extension().unwrap() != "db")
+    );
+}
+
+#[test]
+fn TestStoreIsAnalyzableByReadingTheLogFiles() {
+    let d = crate::port_lab::Lab::new();
+    telemetry(&d)
+        .embed(setup::MODEL, &["a".into(), "b".into()], "ingest")
+        .unwrap();
+    let events = logged(&d);
+    assert_eq!(events[0]["kind"], "load");
+    assert_eq!(events[1]["kind"], "batch");
+    assert_eq!(events[1]["batch_size"], 2);
+    assert!(events[1]["duration_ms"].is_number());
+}
+
+#[test]
+fn TestStoreRotatesOversizedLogs() {
+    let d = crate::port_lab::Lab::new();
+    for i in 0..8 {
+        roca::log_stream::append(&d, "engine", &"x".repeat((5 << 20) - 2), true).unwrap();
+        roca::log_stream::append(&d, "engine", &i.to_string(), true).unwrap();
+    }
+    let files: Vec<_> = std::fs::read_dir(&*d)
+        .unwrap()
+        .flatten()
+        .filter(|e| e.path().extension().unwrap() == "jsonl")
+        .collect();
+    assert_eq!(files.len(), 6);
+    assert!(files.iter().all(|e| e.metadata().unwrap().len() <= 5 << 20));
+}
+
+#[test]
+fn TestIndependentStoresSerializeRotationAndAppend() {
+    let d = crate::port_lab::Lab::new();
+    thread::scope(|s| {
+        for _ in 0..8 {
+            s.spawn(|| {
+                let e = telemetry(&d);
+                for _ in 0..8 {
+                    e.embed(setup::MODEL, &["x".into()], "query").unwrap();
+                }
+            });
+        }
+    });
+    assert_eq!(logged(&d).len(), 72);
+}
+
+#[test]
+fn TestNativeWriterPolicyDrivesTheRecordedReason() {
+    let d = crate::port_lab::Lab::new();
+    telemetry(&d)
+        .embed(setup::MODEL, &["x".into()], "ingest")
+        .unwrap();
+    assert!(
+        logged(&d)
+            .iter()
+            .all(|r| r["fallback_reason"] == "operator requested cpu" && r["backend"] == "cpu")
+    );
+}
+
+#[test]
+fn TestLockCreatesPrivateFileAndExcludesSecondHolder() {
+    use std::os::unix::fs::PermissionsExt;
+    let d = crate::port_lab::Lab::new();
+    roca::log_stream::append(&d, "engine", "{}", true).unwrap();
+    let path = d.join("engine.lock");
+    let f = std::fs::File::open(&path).unwrap();
+    assert_eq!(f.metadata().unwrap().permissions().mode() & 0o777, 0o600);
+    f.lock().unwrap();
+    assert!(std::fs::File::open(path).unwrap().try_lock().is_err());
+}

@@ -72,3 +72,4 @@ pub fn still_same(file: &std::fs::File, path: &std::path::Path) -> std::io::Resu
         Ok(id(file)? == id(&current)?)
     }
 }
+pub mod log_stream;

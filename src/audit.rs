@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 use std::{
     cell::RefCell,
     fs::{File, OpenOptions},
-    io::{Read, Write},
+    io::Read,
     sync::LazyLock,
 };
 thread_local! {pub static RESULT:RefCell<Value>=const {RefCell::new(Value::Null)};}
@@ -125,67 +125,7 @@ pub(crate) fn append_existing(paths: &Paths, stream: &str, v: Value) -> std::io:
 
 fn append_in(dir: &std::path::Path, stream: &str, mut v: Value) -> std::io::Result<()> {
     clean(&mut v);
-    let path = dir.join(".roca.lock");
-    let lock = OpenOptions::new()
-        .append(true)
-        .custom_flags(roca::NOFOLLOW)
-        .open(&path)?;
-    lock.lock()?;
-    if !roca::still_same(&lock, &path)? {
-        return Err(std::io::ErrorKind::NotFound.into());
-    }
-    let mut f = OpenOptions::new()
-        .append(true)
-        .create(true)
-        .mode(0o600)
-        .custom_flags(roca::NOFOLLOW)
-        .open(dir.join(format!(
-            "{}-{}.jsonl",
-            stream,
-            Utc::now().format("%Y-%m-%d")
-        )))?;
-    writeln!(f, "{}", escape(v.to_string()))?;
-    // Retention is per stream. Never prune a linked directory.
-    if !dir.is_symlink()
-        && let Ok(entries) = std::fs::read_dir(dir)
-    {
-        use chrono::Datelike;
-        let today = Utc::now().date_naive();
-        let first = today.with_day(1).unwrap() - chrono::Months::new(3);
-        let cutoff = first + chrono::Days::new(today.day0() as u64);
-        let mut keep = vec![];
-        for entry in entries.flatten() {
-            let file = entry.file_name();
-            let Some(tail) = file
-                .to_str()
-                .and_then(|f| f.strip_prefix(&format!("{stream}-")))
-                .and_then(|f| f.strip_suffix(".jsonl"))
-            else {
-                continue;
-            };
-            if tail
-                .get(..10)
-                .and_then(|s| chrono::NaiveDate::parse_from_str(s, "%Y-%m-%d").ok())
-                .is_some_and(|d| d < cutoff)
-            {
-                let _ = std::fs::remove_file(entry.path());
-            } else {
-                keep.push(entry.path())
-            }
-        }
-        if keep.len() > 200 {
-            keep.sort_by_cached_key(|p| {
-                (
-                    p.symlink_metadata().and_then(|m| m.modified()).ok(),
-                    p.clone(),
-                )
-            });
-            for path in &keep[..keep.len() - 200] {
-                let _ = std::fs::remove_file(path);
-            }
-        }
-    }
-    Ok(())
+    roca::log_stream::append(dir, stream, &escape(v.to_string()), false)
 }
 pub fn record(
     paths: &Paths,
@@ -263,3 +203,7 @@ pub fn record(
         _ => Ok(()),
     }
 }
+
+#[cfg(test)]
+#[path = "../tests/port/logs.rs"]
+mod contract;

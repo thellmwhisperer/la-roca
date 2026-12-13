@@ -3,8 +3,6 @@
 use super::setup;
 use std::{
     ffi::{CStr, CString, c_char, c_void},
-    io::Write,
-    os::unix::fs::OpenOptionsExt,
     path::{Path, PathBuf},
     ptr,
     sync::{
@@ -356,15 +354,7 @@ impl Native {
             v["batch_size"] = size.into();
             v["throughput"] = (size as f64 / elapsed.as_secs_f64()).into()
         }
-        if let Ok(mut f) = std::fs::OpenOptions::new()
-            .append(true)
-            .create(true)
-            .mode(0o600)
-            .custom_flags(libc::O_NOFOLLOW)
-            .open(self.logs.join(format!("engine-{}.jsonl", now.format("%F"))))
-        {
-            let _ = writeln!(f, "{v}");
-        }
+        let _ = roca::log_stream::append(&self.logs, "engine", &v.to_string(), true);
     }
 }
 #[cfg(test)]

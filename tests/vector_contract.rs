@@ -374,7 +374,15 @@ fn TestListenResidentSocketLeavesALiveResidentAlone() {
 #[test]
 fn TestListenResidentSocketReplacesAStaleSocket() {
     let d = Lab::new();
-    drop(UnixListener::bind(d.join("s")).unwrap());
+    let path = d.join("s");
+    drop(UnixListener::bind(&path).unwrap());
+    // Other tests may be forking between bind and close. Wait for the
+    // socket to become stale before starting the replacement.
+    let started = Instant::now();
+    while UnixStream::connect(&path).is_ok() {
+        assert!(started.elapsed() < Duration::from_secs(3));
+        thread::sleep(Duration::from_millis(10));
+    }
     fs::set_permissions(d.join("s"), fs::Permissions::from_mode(0o600)).unwrap();
     let _server = launch(&d);
     let _reader = open(&d);

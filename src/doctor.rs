@@ -722,3 +722,7 @@ pub fn run(c: &Invocation, p: &Paths, ro: bool) -> Result<(), String> {
         describe(c, p, ro)
     }
 }
+
+#[cfg(test)]
+#[path = "../tests/port/recent.rs"]
+mod recent;

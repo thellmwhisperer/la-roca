@@ -320,6 +320,45 @@ fn file_facts(path: &Path) -> Option<(u64, String)> {
         DateTime::<Utc>::from(last).to_rfc3339_opts(SecondsFormat::Secs, true),
     ))
 }
+fn stale_ops_ids(path: &Path, side: &Path) -> rusqlite::Result<bool> {
+    let db = if suffixed(path, "-journal").exists() {
+        Connection::open_with_flags(
+            path,
+            OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_URI,
+        )?
+    } else {
+        open_reader(path)?
+    };
+    db.busy_timeout(Duration::from_secs(2))?;
+    let legacy: bool = db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM pragma_table_info('memories') WHERE name='legacy_id')",
+        [],
+        |r| r.get(0),
+    )?;
+    if !legacy {
+        return Ok(false);
+    }
+    db.execute(
+        "ATTACH DATABASE ? AS vectors",
+        [crate::readonly::ro_uri(side)],
+    )?;
+    db.query_row("SELECT EXISTS(SELECT 1 FROM main.memories m WHERE m.legacy_id IS NOT NULL AND m.id<>m.legacy_id AND EXISTS(SELECT 1 FROM vectors.chunks c WHERE c.source_kind='memories' AND c.source_id IN (CAST(m.legacy_id AS TEXT),'memories/'||m.legacy_id)))",[],|r|r.get(0))
+}
+
+fn bounded_inspect(db: &V, budget: Duration, task: impl FnOnce(V) -> V + Send + 'static) -> V {
+    let (send, receive) = std::sync::mpsc::channel();
+    if !budget.is_zero() {
+        let row = db.clone();
+        std::thread::spawn(move || {
+            let _ = send.send(task(row));
+        });
+        if let Ok(value) = receive.recv_timeout(budget) {
+            return value;
+        }
+    }
+    json!({"plugin":db["plugin"],"database":db["database"],"tables":db["tables"].as_array().into_iter().flatten().map(|v|&v["name"]).collect::<Vec<_>>(),"state":"unknown","index_lock":"unknown","candidate_chunks":null,"embedded_chunks":null,"sidecar_bytes":null,"last_write":null,"compact_recommended":false})
+}
+
 fn inspect(dir: &Directories, db: &V, worker: &V) -> V {
     let path = source_path(dir, db);
     let side = sidecar(&path);
@@ -398,6 +437,13 @@ fn inspect(dir: &Directories, db: &V, worker: &V) -> V {
             if row["candidate_chunks"].is_null() {
                 row["candidates"] = json!("not counted")
             }
+        }
+    }
+    if db["plugin"] == "roca-ops" && !matches!(status, "unknown" | "empty") {
+        match stale_ops_ids(&path, &side) {
+            Err(_) => status = "unknown",
+            Ok(true) => status = "invalid",
+            Ok(false) => (),
         }
     }
     row["sidecar_bytes"] = json!(facts.as_ref().map(|v| v.0));
@@ -531,9 +577,23 @@ pub fn run(dir: &Directories, cmd: &str, as_json: bool) -> Result<(), String> {
     }
     let dbs = registry(&path)?;
     let worker = worker(&dir.state);
+    let start = std::time::Instant::now();
     let rows = dbs
         .iter()
-        .map(|db| inspect(dir, db, &worker))
+        .map(|db| {
+            let worker = worker.clone();
+            let dir = Directories {
+                root: dir.root.clone(),
+                state: dir.state.clone(),
+            };
+            bounded_inspect(
+                db,
+                Duration::from_secs(8)
+                    .saturating_sub(start.elapsed())
+                    .min(Duration::from_secs(5)),
+                move |db| inspect(&dir, &db, &worker),
+            )
+        })
         .collect::<Vec<_>>();
     let help = help(&worker, &rows);
     if as_json {
@@ -559,3 +619,7 @@ fn help_respects_worker_status() {
     ];
     assert!(query_help(&hits)[0].contains("WHERE id = 'a''b'"));
 }
+
+#[cfg(all(test, unix))]
+#[path = "../../../tests/port/status.rs"]
+mod contract_tests;
