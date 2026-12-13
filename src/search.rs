@@ -36,26 +36,58 @@ fn label(db: &Connection, s: &str) -> String {
         .unwrap_or("core")
         .to_string()
 }
+pub(crate) fn parse_databases(raw: &str) -> Result<Vec<&str>, String> {
+    if raw.trim().is_empty() {
+        return Ok(Vec::new());
+    }
+    let names: Vec<_> = raw.split(',').map(str::trim).collect();
+    if names.contains(&"") {
+        return Err("empty database name in --databases".into());
+    }
+    if names.len() > 1 && names.contains(&"all") {
+        return Err("all cannot be combined with other database names".into());
+    }
+    Ok(names)
+}
 pub fn scope(db: &Connection, selection: Option<&str>) -> Result<Vec<String>, String> {
+    let requested = parse_databases(selection.unwrap_or_default())?;
     let all = sql::schemas(db)?;
-    let Some(s) = selection.filter(|x| *x != "all") else {
+    if requested.is_empty() || requested == ["all"] {
         return Ok(all);
-    };
+    }
     let names: Vec<_> = all.iter().map(|x| label(db, x)).collect();
+    let sources = sql::sources(db, &all);
     let mut list = vec![];
-    for name in s.split(',').map(str::trim) {
-        if name.is_empty() {
-            return Err("empty database name in --databases".into());
+    let mut unknown = vec![];
+    for name in requested {
+        if let Some(i) = (0..all.len()).find(|&i| {
+            names[i] == name
+                || (all[i] != "main" && all[i] == name)
+                || sources[i] == name
+                || sources[i].strip_prefix("plugin:") == Some(name)
+        }) {
+            if !list.contains(&all[i]) {
+                if i == 0 {
+                    list.insert(0, all[i].clone());
+                } else {
+                    list.push(all[i].clone());
+                }
+            }
+        } else {
+            unknown.push(name);
         }
-        let Some(i) = names.iter().position(|x| x == name) else {
-            return Err(format!(
-                "unknown database {name:?}; attached databases: {}",
-                names.join(", ")
-            ));
-        };
-        if !list.contains(&all[i]) {
-            list.push(all[i].clone())
-        }
+    }
+    if !unknown.is_empty() {
+        let mut seen = BTreeSet::new();
+        let attached = names
+            .into_iter()
+            .filter(|s| seen.insert(s.clone()))
+            .collect::<Vec<_>>()
+            .join(", ");
+        return Err(format!(
+            "unknown database {:?}; attached databases: {attached}",
+            unknown.join(", ")
+        ));
     }
     Ok(list)
 }
@@ -291,6 +323,9 @@ pub(crate) fn query_on(
         .unwrap_or_else(|e| (false, vec![format!("vector search unavailable: {e}")]));
     if let Some(warning) = db::orphan_warning(p) {
         notices.insert(0, warning);
+    }
+    if ro && !p.corpus.is_file() {
+        notices.insert(0, crate::reader::MISSING_CORPUS.into());
     }
     let mut engines = vec![];
     if !terms.is_empty() || !vector {

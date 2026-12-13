@@ -312,15 +312,13 @@ impl Invocation {
             return Err("oversample must be between 1 and 100".into());
         }
         if cmd == "query"
-            && self
-                .flag("databases")
-                .is_some_and(|d| d.split(',').any(|k| k.trim().is_empty()))
+            && let Err(error) = search::parse_databases(self.flag("databases").unwrap_or_default())
         {
             if !ro {
                 self.args = self.local_args[1..].to_vec();
                 self.flags.clear()
             }
-            return Err("empty database name in --databases".into());
+            return Err(error);
         }
         for key in ["max-chars", "timeout-ms", "max-rows", "top"] {
             if self.int(key, 0) < 0 {

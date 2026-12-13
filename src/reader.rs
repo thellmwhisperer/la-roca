@@ -35,6 +35,9 @@ impl Inventory {
     fn load(paths: &Paths, ro: bool) -> Result<Self, String> {
         let mut known = HashMap::new();
         let mut warnings = Vec::new();
+        if ro && !paths.corpus.is_file() {
+            warnings.push(MISSING_CORPUS.into());
+        }
         for dir in fs::read_dir(&paths.plugins).into_iter().flatten().flatten() {
             let Ok(data) = fs::read(dir.path().join("plugin.json")) else {
                 // A state directory created before its package is installed
@@ -110,18 +113,11 @@ impl Inventory {
         })
     }
     fn scope(&self, raw: &str) -> Result<Value, String> {
-        let raw = raw.trim();
+        let names = crate::search::parse_databases(raw)?;
         let mut selected = vec![];
-        if raw.is_empty() || raw == "all" {
+        if names.is_empty() || names == ["all"] {
             selected.extend(self.databases.iter());
         } else {
-            let names = raw.split(',').map(str::trim).collect::<Vec<_>>();
-            if names.contains(&"") {
-                return Err("empty database name in --databases".into());
-            }
-            if names.contains(&"all") {
-                return Err("all cannot be combined with other database names".into());
-            }
             let mut unknown = vec![];
             for name in names {
                 if let Some(found) = self.databases.iter().find(|db| {
@@ -189,6 +185,7 @@ impl Inventory {
 }
 
 const BUDGET: usize = 64 << 20;
+pub(crate) const MISSING_CORPUS: &str = "the bundled roca-corpus plugin that owns ingest is unavailable: the bundled plugin is not installed or is not declared resident; the answer covers core only";
 const PAGE: usize = 500;
 
 // Each cursor owns a statement on a dedicated read-only connection. Keep the
@@ -202,6 +199,9 @@ impl Cursor {
     fn open(p: &Paths, query: &str) -> Result<Self, String> {
         let db = db::open_sql(p, true, query)?;
         let (statement, source) = sql::prepare_cursor(&db, query)?;
+        Self::start(db, statement, source)
+    }
+    fn start(db: Connection, statement: String, source: Option<String>) -> Result<Self, String> {
         let (advance, requests) = mpsc::channel();
         let (send, pages) = mpsc::channel();
         thread::Builder::new()
@@ -306,3 +306,7 @@ pub fn run(c: &Invocation, p: &Paths, ro: bool) -> Result<(), String> {
     }
     Ok(())
 }
+
+#[cfg(test)]
+#[path = "../tests/service/reading.rs"]
+mod reading_tests;
