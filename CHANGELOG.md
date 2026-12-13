@@ -24,6 +24,38 @@ Most users need to do nothing: an already signed-in Codex or Claude CLI is detec
 
 The bootstrap JSON field `external_credential` is now named `command_transport`; it reports that the selected model runs through a local agent CLI without implying that La Roca owns authentication.
 
+## [1.97.0](https://github.com/thellmwhisperer/la-roca/compare/v1.96.5...v1.97.0) (2026-12-13)
+
+
+### Features
+
+* build, test and ship La Roca in Rust ([ad42504](https://github.com/thellmwhisperer/la-roca/commit/ad42504e427274a4a12ffa7cab48f0a84df3559f))
+* build, test and ship La Roca in Rust ([64b4335](https://github.com/thellmwhisperer/la-roca/commit/64b43355baea8dded02321bdac2578e98fd7e748))
+* **config:** validate operator settings and preserve unrelated bytes on edits ([d545372](https://github.com/thellmwhisperer/la-roca/commit/d545372aba6d2f5e1e79a89d1b7d26716dae7f3b))
+* **service:** expose explicit expiry drain for operator-owned ops databases ([c65be0c](https://github.com/thellmwhisperer/la-roca/commit/c65be0ceca3d18245e586fd9d0f068e589839034))
+
+
+### Bug Fixes
+
+* bound sidecar inspection and restore log rotation with Cargo coverage ([c8fea3b](https://github.com/thellmwhisperer/la-roca/commit/c8fea3b8fff231cdd6f78bd3004c342245f3f67f))
+* **cutover:** verify the compatibility route and reuse plugin full-text indexes ([2383989](https://github.com/thellmwhisperer/la-roca/commit/23839891765e56f0836eb0c741061a3c6b471ba1))
+* **health:** keep partial and contended reader verdicts out of passing checks ([a0ec806](https://github.com/thellmwhisperer/la-roca/commit/a0ec8064c8d981539db1c92cdb0570a9dd477bd1))
+* **ingest:** report index upgrades, source deltas and operational custody ([47a3b40](https://github.com/thellmwhisperer/la-roca/commit/47a3b405551a8c6d7ab237f85b824e88cfb61ac5))
+* **init:** bound word probes and surface timeouts without rebuilding ([ed8b3f0](https://github.com/thellmwhisperer/la-roca/commit/ed8b3f0c6ddd8057c7de5802b225c3dab7ad1b75))
+* keep the MCP connect reply and delimiter together for Go clients ([a45f2b6](https://github.com/thellmwhisperer/la-roca/commit/a45f2b6c3d1d7bf0f3ab323d4fba8ead906ffbee))
+* link ARM64 atomic helpers and identify companion files on Windows ([af0757a](https://github.com/thellmwhisperer/la-roca/commit/af0757a8db29d0019d912af9a7ec72759af478a4))
+* **mcp:** multiplex cancellation and drain outstanding calls before reconnecting ([6b87b11](https://github.com/thellmwhisperer/la-roca/commit/6b87b11ef6e7eb40a6ca52e0f63c6815f668e061))
+* **ops:** defer alias checks during compaction and verify sidecar remapping ([a7ea847](https://github.com/thellmwhisperer/la-roca/commit/a7ea84728cc2188aef4226fc05a7f0768469026a))
+* **plugins:** validate attached schemas and exclude undeclared tables from SQL ([0241c75](https://github.com/thellmwhisperer/la-roca/commit/0241c7530501be92c61c03d5c8828ef8976eab9a))
+* **query:** reject explicitly empty scopes while retaining the default inventory ([aa5c7d1](https://github.com/thellmwhisperer/la-roca/commit/aa5c7d1c475368c5d0c9fd29691f9fc94a5c29d1))
+* **resident:** cancel initialization before advertising the socket ([de3b021](https://github.com/thellmwhisperer/la-roca/commit/de3b02167e6d89aba90b3364da27070941215b62))
+* **scope:** unify selection rules and verify isolated reader pagination ([d7d48c4](https://github.com/thellmwhisperer/la-roca/commit/d7d48c4156c586701e6d60052de4309abf0e0755))
+* **service:** preserve prompt backups and show match context within the query budget ([c770e5c](https://github.com/thellmwhisperer/la-roca/commit/c770e5cbdaff56a211c2abffdba8c655380e88ef))
+* **service:** read the durable layer registry before ops activation ([486c9f6](https://github.com/thellmwhisperer/la-roca/commit/486c9f6b4427e76976a4893af4034c4826c51738))
+* **store:** preserve lexical coverage on tokenizer changes and resume interrupted builds ([0f91cd3](https://github.com/thellmwhisperer/la-roca/commit/0f91cd3a6e77ea2ef2c7d3ba405136ef1cf7f230))
+* **store:** reserve writers early and distinguish database open failures ([77419b3](https://github.com/thellmwhisperer/la-roca/commit/77419b3dcc42fbb913f37f5e276151101a8a3390))
+* **vector:** report malformed index dimensions before checking the configured model ([9398779](https://github.com/thellmwhisperer/la-roca/commit/9398779f5cbecd83c8e10a3a28fd860c81d481d9))
+
 ## [1.96.5](https://github.com/thellmwhisperer/la-roca/compare/v1.96.4...v1.96.5) (2026-12-11)
 
 
