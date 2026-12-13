@@ -1,10 +1,7 @@
 use super::*;
 use std::{
     io::{BufRead, BufReader, Write},
-    os::unix::{
-        fs::PermissionsExt,
-        net::UnixStream,
-    },
+    os::unix::{fs::PermissionsExt, net::UnixStream},
     process::Child,
     thread,
     time::{Duration, Instant},
@@ -681,6 +678,8 @@ fn TestAuditDoesNotRecreateARemovedLogDirectory() {
     c.select("SELECT 1");
     assert!(!h.data("logs").exists())
 }
+#[path = "companion.rs"]
+mod companion;
 #[path = "playground.rs"]
 mod playground;
 #[path = "resident.rs"]
