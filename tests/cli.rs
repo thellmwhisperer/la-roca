@@ -289,3 +289,8 @@ mod reconcile;
 mod remote;
 #[path = "cli/plugins.rs"]
 mod plugins;
+#[path = "cli/reader.rs"]
+mod reader;
+#[cfg(unix)]
+#[path = "cli/vector.rs"]
+mod vector;

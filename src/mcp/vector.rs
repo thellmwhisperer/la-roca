@@ -94,14 +94,24 @@ impl Client {
     }
 }
 
-/// A registered vector query can use an existing resident. If startup fails
-/// before any query was issued, the normal companion CLI remains available.
-pub(crate) fn try_vector(args: &[String], companion: &std::path::Path) -> Option<Result<()>> {
+struct Query<'a> {
+    db: Option<&'a str>,
+    output: bool,
+    request: Value,
+}
+fn parse_query(args: &[String]) -> Option<Query<'_>> {
     let mut tokens = args.iter();
     let mut positional = Vec::new();
     let (mut output, mut expand, mut min_score) = (false, false, 0.);
     let (mut db, mut databases) = (None, "");
     while let Some(arg) = tokens.next() {
+        if arg == "--" {
+            if positional.is_empty() {
+                return None;
+            }
+            positional.extend(tokens.map(String::as_str));
+            break;
+        }
         let (key, provided) = arg
             .split_once('=')
             .map(|(k, v)| (k, Some(v)))
@@ -130,6 +140,21 @@ pub(crate) fn try_vector(args: &[String], companion: &std::path::Path) -> Option
         [k] => k.parse::<i64>().ok()?,
         _ => return None,
     };
+    let request = json!({"query":query,"k":k,"databases":databases,"expand_templates":expand,"min_score":min_score});
+    Some(Query {
+        db,
+        output,
+        request,
+    })
+}
+/// A registered vector query can use an existing resident. If startup fails
+/// before any query was issued, the normal companion CLI remains available.
+pub(crate) fn try_vector(args: &[String], companion: &std::path::Path) -> Option<Result<()>> {
+    let Query {
+        db,
+        output,
+        request: req,
+    } = parse_query(args)?;
     let p = Paths::resolve(db).ok()?;
     if !crate::distribution::feature(&p, "vector") {
         return None;
@@ -154,10 +179,13 @@ pub(crate) fn try_vector(args: &[String], companion: &std::path::Path) -> Option
     };
     let started = std::time::Instant::now();
     let mut client = Client::current(&endpoint, Some(companion)).ok()?;
-    let req = json!({"query":query,"k":k,"databases":databases,"expand_templates":expand,"min_score":min_score});
     Some(client.raw(&req).map(|result| {
         if let Some(doc) = wire::render(&req, &result, output, started.elapsed().as_millis()) {
             crate::print_json(&doc);
         }
     }))
 }
+
+#[cfg(test)]
+#[path = "../../tests/cli/vector_parse.rs"]
+mod cli_parse;
