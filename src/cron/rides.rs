@@ -160,20 +160,29 @@ pub(crate) fn installed(dir: &Path, name: &str) -> Result<Option<String>> {
     Ok(Some(String::from_utf8(raw).map_err(err)?))
 }
 
-fn directories(path: &Path) -> Vec<std::path::PathBuf> {
-    let mut paths = fs::read_dir(path)
+fn directories(path: &Path) -> io::Result<Vec<std::path::PathBuf>> {
+    let entries = match fs::read_dir(path) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(vec![]),
+        Err(e) => return Err(e),
+    };
+    let mut paths = entries
+        .map(|f| f.map(|f| f.path()))
+        .collect::<io::Result<Vec<_>>>()?
         .into_iter()
-        .flatten()
-        .flatten()
-        .map(|f| f.path())
         .filter(|p| !p.is_symlink() && !p.file_name().unwrap().to_string_lossy().starts_with('.'))
         .collect::<Vec<_>>();
     paths.sort();
-    paths
+    Ok(paths)
 }
 fn operator(p: &Paths) -> Result<Vec<Value>> {
     let dir = p.data.join("rides.d");
-    let mut entries = directories(&dir);
+    let mut entries = directories(&dir).map_err(|e| {
+        format!(
+            "operator rides directory {} could not be read: {e}",
+            dir.display()
+        )
+    })?;
     entries.retain(|f| f.is_file() && f.extension().is_some_and(|e| e == "toml"));
     if p.config.exists() {
         entries.push(p.config.clone())
@@ -213,7 +222,20 @@ pub(super) fn load(p: &Paths, vector: bool) -> Result<(Vec<Value>, Vec<String>)>
         .replace('\'', "'\"'\"'");
     let mut warnings = vec![];
     let mut all = vec![];
-    for dir in directories(&p.plugins).into_iter().filter(|d| d.is_dir()) {
+    for dir in directories(&p.plugins)
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|d| d.is_dir())
+    {
+        // An ordinary plugin directory does not imply a ride declaration.
+        if dir
+            .join("rides.toml")
+            .symlink_metadata()
+            .is_err_and(|e| e.kind() == io::ErrorKind::NotFound)
+            && !dir.join(".roca-plugin.json").exists()
+        {
+            continue;
+        }
         let Some(name) = dir.file_name().and_then(|name| name.to_str()) else {
             continue;
         };
@@ -269,3 +291,7 @@ pub(super) fn load(p: &Paths, vector: bool) -> Result<(Vec<Value>, Vec<String>)>
     all.insert(0,json!({"ride":"ingest","plugin":"core","train":"nightly","command":format!("'{exe}' ingest")}));
     Ok((all, warnings))
 }
+
+#[cfg(test)]
+#[path = "../../tests/service/rides.rs"]
+mod rides_tests;

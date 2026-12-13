@@ -2,7 +2,7 @@
 use super::*;
 use crate::{port_home::paths, port_lab::Lab};
 const DELTA: &str = include_str!("../../src/db/schema/rides.toml");
-fn register(p: &Paths, name: &str, rides: &str) {
+pub(super) fn register(p: &Paths, name: &str, rides: &str) {
     let dir = p.plugins.join(name);
     fs::create_dir_all(&dir).unwrap();
     let meta = json!({"schema":1,"name":name,"version":"v1"}).to_string();
