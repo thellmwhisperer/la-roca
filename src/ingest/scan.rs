@@ -828,8 +828,17 @@ impl Plan {
             self.add(&format!("{kind}s"), agent, kind, path.clone(), "", "");
             if agent == "opencode" {
                 let logs = &r["opencode_telegram_bot_logs"];
-                self.scanned.insert("opencode_telegram_bot_logs".into(), 0);
-                if !logs.exists() {
+                let paths = files(logs, false)
+                    .into_iter()
+                    .filter(|p| {
+                        p.file_name()
+                            .and_then(|s| s.to_str())
+                            .is_some_and(|s| s.starts_with("bot-") && s.ends_with(".log"))
+                    })
+                    .collect::<Vec<_>>();
+                self.scanned
+                    .insert("opencode_telegram_bot_logs".into(), paths.len());
+                if paths.is_empty() {
                     self.excluded.push(Target {
                         agent,
                         kind,
@@ -837,6 +846,8 @@ impl Plan {
                         reason: "OpenCode Telegram bot logs are absent",
                         ..Target::default()
                     });
+                } else if let Some(store) = self.targets.last_mut() {
+                    store.companion_paths = paths;
                 }
             }
         }

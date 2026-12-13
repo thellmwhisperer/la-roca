@@ -113,16 +113,95 @@ pub(super) fn parse(t: &Target, report: &mut Value, dry: bool) -> Result<Records
         return Ok(records);
     }
     report["seen"][t.agent] = json!({"sessions":sessions,"messages":messages});
+    let (source, required) = match t.agent {
+        "hermes" => (
+            "Hermes",
+            &[
+                ("messages", "timestamp"),
+                ("messages", "session_id"),
+                ("sessions", "started_at"),
+            ][..],
+        ),
+        v => (
+            if v == "zcode" { "ZCode" } else { "OpenCode" },
+            &[
+                ("part", "data"),
+                ("message", "data"),
+                ("session", "time_created"),
+            ][..],
+        ),
+    };
+    for (table, column) in required {
+        if !tx
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM pragma_table_info(?) WHERE name=?)",
+                [table, column],
+                |r| r.get::<_, bool>(0),
+            )
+            .map_err(str_err)?
+        {
+            return Err(format!("{source} table {table} is missing column {column}"));
+        }
+    }
     if plural {
         hermes(&tx, &mut records)
     } else {
         code(&tx, t, &mut records)
     }
     .map_err(str_err)?;
+    if t.agent == "opencode" && !t.companion_paths.is_empty() {
+        let mut evidence = telegram(&t.companion_paths, report);
+        for session in &mut records.sessions {
+            if let Some(entries) = evidence.remove(s(&session.meta["native_session_id"])) {
+                session.meta["channel"] = json!("telegram");
+                session.meta["channel_provenance"]["opencode_telegram_bot"]["evidence"] = entries;
+            }
+        }
+    }
     if !records.coverage.is_null() {
         report["message_coverage"][t.agent] = records.coverage.clone();
     }
     Ok(records)
+}
+
+fn telegram(paths: &[PathBuf], report: &mut Value) -> HashMap<String, Value> {
+    use regex::Regex;
+    use std::io::{BufRead, BufReader};
+    let session = Regex::new(r"\bid=(ses_[A-Za-z0-9_-]+)").unwrap();
+    let inline=Regex::new(r"\d{4}-\d{2}-\d{2}(?:[T ][0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]+)?(?:Z|[+-][0-9]{2}:?[0-9]{2})?)?").unwrap();
+    let day = Regex::new(r"\d{4}-\d{2}-\d{2}").unwrap();
+    let mut evidence = HashMap::new();
+    for path in paths {
+        let mut read = || -> std::io::Result<()> {
+            let file = fs::File::open(path)?;
+            let fallback = day
+                .find(path.file_name().and_then(|p| p.to_str()).unwrap_or(""))
+                .map_or("", |m| m.as_str());
+            for (i, line) in BufReader::new(file).lines().enumerate() {
+                let line = line?;
+                let date = inline.find(&line).map_or(fallback, |m| m.as_str());
+                for (occurrence, m) in session.captures_iter(&line).enumerate() {
+                    let id = &m[1];
+                    let key = hash(format!("{}\0{}\0{occurrence}\0{id}", path.display(), i + 1));
+                    let obj: &mut Value = evidence.entry(id.to_string()).or_default();
+                    obj[key] = json!({"log_file":path,"line_date":date});
+                }
+            }
+            Ok(())
+        };
+        if let Err(e) = read()
+            && e.kind() != std::io::ErrorKind::NotFound
+        {
+            push(
+                &mut report["warnings"],
+                json!(format!(
+                    "OpenCode Telegram bot log {} could not be read: {e}",
+                    path.display()
+                )),
+            );
+        }
+    }
+    evidence
 }
 
 fn hermes(db: &Connection, r: &mut Records) -> ResultSet<()> {
@@ -174,9 +253,18 @@ fn hermes(db: &Connection, r: &mut Records) -> ResultSet<()> {
         if row["source"].is_string() {
             ses.meta["channel"] = row["source"].clone();
         }
+        let mut pending = HashMap::<String, (String, String)>::new();
+        let mut by_name = HashMap::<String, String>::new();
+        let mut answered = false;
+        let closed = !row["ended_at"].is_null();
+        let order = if db.prepare("SELECT id FROM messages").is_ok() {
+            "timestamp,id"
+        } else {
+            "timestamp"
+        };
         for msg in rows(
             db,
-            "SELECT * FROM messages WHERE session_id=? ORDER BY timestamp,id",
+            &format!("SELECT * FROM messages WHERE session_id=? ORDER BY {order}"),
             &[&ses.id],
         )? {
             if msg["active"] == 0 {
@@ -184,7 +272,7 @@ fn hermes(db: &Connection, r: &mut Records) -> ResultSet<()> {
             }
             let ts = from_epoch(&msg["timestamp"]);
             let content = s(&msg["content"]).trim();
-            if row["ended_at"].is_null() && ts > ses.ended {
+            if !closed && ts > ses.ended {
                 ses.ended = ts.clone();
             }
             if msg["role"] == "assistant"
@@ -193,40 +281,121 @@ fn hermes(db: &Connection, r: &mut Records) -> ResultSet<()> {
                 inc(&mut ses.meta["hermes"]["finish_reasons"][reason], 1);
             }
             match s(&msg["role"]) {
-                "user" => ses.exchanges.push(Exchange {
-                    start: ts,
-                    human: content.into(),
-                    no_latency: true,
-                    ..Exchange::default()
-                }),
+                "user" => {
+                    finish_hermes(&mut ses, r, closed, answered);
+                    pending.clear();
+                    by_name.clear();
+                    answered = false;
+                    ses.exchanges.push(Exchange {
+                        start: ts,
+                        human: content.into(),
+                        no_latency: true,
+                        ..Default::default()
+                    });
+                }
                 "assistant" => {
-                    if ses.exchanges.is_empty() {
-                        ses.exchanges.push(Exchange {
-                            no_latency: true,
-                            ..Exchange::default()
-                        });
+                    let thought = s(&msg["reasoning_content"]).trim();
+                    let calls = data(&msg["tool_calls"]);
+                    if thought.is_empty()
+                        && content.is_empty()
+                        && !list(&calls)
+                            .iter()
+                            .any(|x| !s(&x["function"]["name"]).is_empty())
+                    {
+                        continue;
                     }
-                    let e = ses.exchanges.last_mut().unwrap();
-                    if !e.agent.is_empty() && !content.is_empty() {
-                        e.agent.push('\n');
+                    let Some(e) = ses.exchanges.last_mut() else {
+                        r.discards.push(
+                            Discard::new(
+                                0,
+                                format!(
+                                    "Hermes session {}: assistant content has no open human turn",
+                                    ses.id
+                                ),
+                                false,
+                            )
+                            .category("Hermes assistant content has no open human turn"),
+                        );
+                        continue;
+                    };
+                    answered = true;
+                    if !content.is_empty() {
+                        e.agent = content.into();
+                        e.end = ts;
                     }
-                    e.agent.push_str(content);
-                    e.end = ts;
-                    if let Some(thought) = nullable(s(&msg["reasoning_content"])) {
+                    if !thought.is_empty() {
                         e.thinking.push(thought.into());
                     }
-                    for call in list(&data(&msg["tool_calls"])) {
+                    for call in list(&calls) {
                         let f = &call["function"];
+                        let name = s(&f["name"]);
+                        if name.is_empty() {
+                            continue;
+                        }
+                        let args = text(&f["arguments"]);
+                        let summary =
+                            if let Ok(Value::Object(obj)) = serde_json::from_str::<Value>(&args) {
+                                let mut fields = obj.keys().collect::<Vec<_>>();
+                                fields.sort();
+                                fields
+                                    .iter()
+                                    .take(3)
+                                    .map(|k| format!("{}={}", k, text(&obj[*k])))
+                                    .collect::<Vec<_>>()
+                                    .join(", ")
+                            } else {
+                                args
+                            }
+                            .chars()
+                            .take(200)
+                            .collect::<String>();
+                        by_name.insert(name.into(), summary.clone());
+                        if let Some(id) =
+                            nullable(s(&call["id"])).or_else(|| nullable(s(&call["call_id"])))
+                        {
+                            pending.insert(id.into(), (name.into(), summary));
+                        }
+                    }
+                }
+                "tool" => {
+                    if let Some(e) = ses.exchanges.last_mut() {
+                        answered = true;
+                        let reported = nullable(s(&msg["tool_name"])).unwrap_or("unknown");
+                        let (name, params) = pending
+                            .get(s(&msg["tool_call_id"]))
+                            .cloned()
+                            .unwrap_or_else(|| {
+                                (
+                                    reported.to_owned(),
+                                    by_name.get(reported).cloned().unwrap_or_default(),
+                                )
+                            });
+                        let result = data(&msg["content"]);
+                        let truth = |v: &Value| {
+                            !v.is_null() && v != false && v != "" && v.as_f64() != Some(0.)
+                        };
+                        let error = if truth(&result["error"]) {
+                            text(&result["error"])
+                        } else if truth(&result["isError"])
+                            || result["exit_code"].as_f64().is_some_and(|x| x != 0.)
+                        {
+                            content.into()
+                        } else {
+                            String::new()
+                        };
                         e.tools.push(Tool {
-                            name: s(&f["name"]).into(),
-                            params: text(&f["arguments"]),
-                            ..Tool::default()
+                            name,
+                            params,
+                            failed: !error.is_empty(),
+                            error: error.chars().take(500).collect(),
+                            ..Default::default()
                         });
                     }
                 }
                 _ => (),
             }
         }
+        finish_hermes(&mut ses, r, closed, answered);
         for e in &mut ses.exchanges {
             e.model = s(&row["model"]).into();
             e.provider = s(&row["billing_provider"]).into();
@@ -234,6 +403,23 @@ fn hermes(db: &Connection, r: &mut Records) -> ResultSet<()> {
         r.sessions.push(ses);
     }
     Ok(())
+}
+
+fn finish_hermes(ses: &mut Session, records: &mut Records, closed: bool, answered: bool) {
+    if let Some(last) = ses.exchanges.last_mut() {
+        if answered && last.agent.is_empty() {
+            last.agent = if last.thinking.is_empty() {
+                "[tool use]"
+            } else {
+                "[thinking only]"
+            }
+            .into();
+        }
+        if !closed && !answered {
+            ses.exchanges.pop();
+            records.deferred += 1;
+        }
+    }
 }
 
 fn part_status(state: &Value) -> &str {
@@ -250,8 +436,17 @@ fn code(db: &Connection, t: &Target, r: &mut Records) -> ResultSet<()> {
         )
         .unwrap_or_default();
     r.coverage = json!({"seen":0,"converted":0,"skipped_by_reason":{}});
+    let mut ids = std::collections::HashSet::new();
     for row in rows(db, "SELECT * FROM session ORDER BY time_created,id", &[])? {
         let id = s(&row["id"]);
+        if !ids.insert(id.to_owned()) {
+            r.discards.push(Discard::new(
+                0,
+                format!("{}: duplicate session {id}", t.agent),
+                false,
+            ));
+            continue;
+        }
         let mut ses = Session::new(&format!("{}:{id}", t.agent), t.agent);
         ses.scope = t.agent.into();
         ses.project = scan::base(s(&row["directory"]).trim());
@@ -316,7 +511,25 @@ fn code(db: &Connection, t: &Target, r: &mut Records) -> ResultSet<()> {
             )
         };
         let mut compaction = None;
-        for part in ordered("part")? {
+        let messages = ordered("message")?;
+        let blocks = ordered("part")?;
+        if let Some(record) = messages
+            .iter()
+            .chain(&blocks)
+            .find(|record| !data(&record["data"]).is_object())
+        {
+            r.discards.push(Discard::new(
+                0,
+                format!(
+                    "{} session {id}: malformed_json in {}",
+                    if z { "ZCode" } else { "OpenCode" },
+                    s(&record["id"])
+                ),
+                false,
+            ));
+            continue;
+        }
+        for part in blocks {
             let doc = data(&part["data"]);
             if !z
                 && doc["type"] == "compaction"
@@ -329,13 +542,14 @@ fn code(db: &Connection, t: &Target, r: &mut Records) -> ResultSet<()> {
                 .or_default()
                 .push((s(&part["id"]).into(), doc));
         }
-        for record in ordered("message")? {
+        for record in messages {
             let mid = s(&record["id"]);
             let msg = data(&record["data"]);
             let blocks = parts.remove(mid).unwrap_or_default();
             inc(&mut r.coverage["seen"], 1);
             let sem = &msg["semantics"];
             let role = s(&msg["role"]);
+            let unsupported = format!("unsupported message role: {role}");
             let reason = if z && sem["kind"] == "timeline_event" {
                 "timeline telemetry"
             } else if z
@@ -345,7 +559,7 @@ fn code(db: &Connection, t: &Target, r: &mut Records) -> ResultSet<()> {
             {
                 "synthetic or hidden message"
             } else if !matches!(role, "user" | "assistant") {
-                "unsupported message role"
+                unsupported.as_str()
             } else if role == "assistant"
                 && (msg["time"]["completed"].is_null()
                     || blocks.iter().any(|(_, b)| {
@@ -368,12 +582,14 @@ fn code(db: &Connection, t: &Target, r: &mut Records) -> ResultSet<()> {
                         Discard::new(0, format!("ZCode message {mid} declares no model"), false)
                             .category("ZCode message declares no model"),
                     );
-                } else {
-                    r.discards.push(Discard::new(
-                        0,
-                        format!("{} {reason}", if z { "ZCode" } else { "OpenCode" }),
-                        true,
-                    ));
+                } else if z {
+                    let label = if reason == "timeline telemetry" {
+                        "timeline message"
+                    } else {
+                        reason
+                    };
+                    r.discards
+                        .push(Discard::new(0, format!("ZCode {label}"), true));
                 }
                 continue;
             }
@@ -454,10 +670,15 @@ fn code(db: &Connection, t: &Target, r: &mut Records) -> ResultSet<()> {
                         failed: status == "error",
                         ..Tool::default()
                     }),
-                    "step-start" | "step-finish" if !z => {
-                        r.discards
-                            .push(Discard::new(0, "OpenCode step telemetry", true))
-                    }
+                    "step-start" | "step-finish" => r.discards.push(Discard::new(
+                        0,
+                        if z {
+                            "ZCode step telemetry"
+                        } else {
+                            "OpenCode step telemetry"
+                        },
+                        true,
+                    )),
                     _ => (),
                 }
                 projection.push(json!([
@@ -495,6 +716,14 @@ fn code(db: &Connection, t: &Target, r: &mut Records) -> ResultSet<()> {
                     e.tokens_out = None;
                     e.reasoning = None;
                 }
+            }
+            if z && role == "assistant" && paragraphs.is_empty() {
+                paragraphs.extend(
+                    e.tools
+                        .iter()
+                        .filter(|tool| !tool.name.is_empty())
+                        .map(|tool| format!("[tool {}]", tool.name)),
+                );
             }
             if role == "user" {
                 e.human = paragraphs.join("\n\n");
@@ -554,3 +783,7 @@ fn message_fingerprint(id: &str, msg: &Value, parts: Vec<Value>, z: bool) -> Str
     }
     hash(go_json(&json!({"id":id,"message":m,"parts":parts})))
 }
+#[cfg(test)]
+#[allow(non_snake_case)]
+#[path = "../../tests/ingesta/foreign.rs"]
+mod tests;

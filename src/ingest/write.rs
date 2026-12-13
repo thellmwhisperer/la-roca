@@ -92,6 +92,12 @@ pub(super) fn thinking_position(number: i64, total: usize) -> f64 {
     number as f64 / total as f64
 }
 impl Session {
+    pub(super) fn duration(&self, kind: &str) -> Option<i64> {
+        millis(&self.started, &self.ended)
+            .filter(|&v| kind != "session_metadata" && v >= 0)
+            .map(|ms| ms / 60000)
+    }
+
     pub fn new(id: &str, agent: &str) -> Self {
         Self {
             id: id.into(),
@@ -296,7 +302,59 @@ fn save_memory_with_origin(
     inc(&mut counts[status], 1);
     Ok(())
 }
-fn save_session(
+// A paired legacy row has to be split into message rows. Claim exact
+// bindings first, so another message with the same timestamp cannot take it.
+fn prepare_opencode(
+    db: &Connection,
+    ses: &Session,
+    meta: &mut Value,
+    c: &mut Value,
+) -> WriteResult<()> {
+    let data = &mut meta["opencode"];
+    let Some(ids) = data["source_exchange_ids"].as_object().cloned() else {
+        return Ok(());
+    };
+    let mut owned = HashSet::new();
+    let mut obsolete = HashSet::new();
+    let mut incoming = ses.exchanges.iter().collect::<Vec<_>>();
+    incoming.sort_by_key(|e| data["source_exchange_fingerprints"][&e.source_id] != e.fingerprint);
+    let mut keep = HashSet::new();
+    for e in incoming {
+        if let Some(number) = ids.get(&e.source_id).and_then(Value::as_i64)
+            && owned.insert(number)
+        {
+            keep.insert(e.source_id.as_str());
+        }
+    }
+    for (key, value) in ids {
+        if keep.contains(key.as_str()) {
+            continue;
+        }
+        for k in ["source_exchange_ids", "source_exchange_fingerprints"] {
+            if let Some(map) = data[k].as_object_mut() {
+                map.shift_remove(&key);
+            }
+        }
+        if let Some(number) = value.as_i64()
+            && !owned.contains(&number)
+        {
+            obsolete.insert(number);
+        }
+    }
+    for number in obsolete {
+        for table in ["tool_uses", "thinking_blocks", "exchanges"] {
+            let removed = db.execute(
+                &format!("DELETE FROM {table} WHERE session_id=? AND exchange_number=?"),
+                params![ses.id, number],
+            )?;
+            if table == "exchanges" {
+                inc(&mut c["exchanges_deleted"], removed as i64);
+            }
+        }
+    }
+    Ok(())
+}
+pub(super) fn save_session(
     db: &Connection,
     t: &Target,
     ses: &mut Session,
@@ -340,6 +398,22 @@ fn save_session(
         {
             return Err("OpenCode session key belongs to a different native session".into());
         }
+        if ses.agent == "opencode" {
+            let incoming = s(&ses.meta["updated_at"]);
+            if !incoming.is_empty() && incoming < s(&meta["updated_at"]) {
+                return Ok(());
+            }
+            prepare_opencode(db, ses, &mut meta, c)?;
+            if let Some(evidence) = ses
+                .meta
+                .pointer_mut("/channel_provenance/opencode_telegram_bot/evidence")
+                .and_then(Value::as_object_mut)
+                && let Some(previous) =
+                    meta["channel_provenance"]["opencode_telegram_bot"]["evidence"].as_object()
+            {
+                evidence.extend(previous.clone());
+            }
+        }
         reconcile::reserve(db, ses, &mut meta)?;
         next = db.query_row(
             "SELECT coalesce(max(exchange_number),0)+1 FROM exchanges WHERE session_id=?",
@@ -354,7 +428,7 @@ fn save_session(
             machine=coalesce(machine,?8),title=CASE WHEN (?1 AND ?2='claude-web') OR trim(coalesce(title,''))='' THEN coalesce(?9,title) ELSE title END
             WHERE session_id=?10",
             params![snapshot,ses.agent,surface(&ses.agent),nullable(&ses.project),nullable(&ses.started),nullable(&ses.ended),
-                millis(&ses.started,&ses.ended).filter(|_|t.kind!="session_metadata").map(|x|x/60000),t.machine,nullable(&ses.title),id])?;
+                ses.duration(t.kind),t.machine,nullable(&ses.title),id])?;
         inc(&mut c["sessions_updated"], 1);
     } else {
         let mut harness = surface(&ses.agent).to_owned();
@@ -365,7 +439,7 @@ fn save_session(
             harness.push_str(channel);
         }
         let inserted=db.execute("INSERT INTO sessions(session_id,source_agent,source_surface,project,started_at,ended_at,duration_minutes,title,metadata,machine) VALUES(?,?,?,?,?,?,?,?,'{}',?) ON CONFLICT(session_id) DO NOTHING",
-            params![id,ses.agent,harness,nullable(&ses.project),nullable(&ses.started),nullable(&ses.ended),millis(&ses.started,&ses.ended).filter(|_|t.kind!="session_metadata").map(|x|x/60000),nullable(&ses.title),t.machine]);
+            params![id,ses.agent,harness,nullable(&ses.project),nullable(&ses.started),nullable(&ses.ended),ses.duration(t.kind),nullable(&ses.title),t.machine]);
         let inserted = match inserted {
             Ok(n) => n,
             Err(err)
@@ -500,7 +574,12 @@ fn save_session(
                         params![nullable(&e.agent),nullable(&e.start),nullable(&e.end),effective,e.compacted,nullable(&e.model),nullable(&e.provider),e.tokens_in,e.tokens_out,e.reasoning,e.cost,row])?;
                     continue;
                 }
-            } else if !matches!(t.kind, "claude_session" | "cowork_audit" | "subagent") {
+            } else if !matches!(t.kind, "claude_session" | "cowork_audit" | "subagent")
+                && !(ses.agent == "opencode"
+                    && !human.is_empty()
+                    && !agent.is_empty()
+                    && (e.agent.is_empty() || e.human.is_empty()))
+            {
                 inc(&mut c["exchanges_changed"], 1);
                 continue;
             }
