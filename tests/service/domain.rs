@@ -675,6 +675,13 @@ fn residents() {
 fn change_with_session(occupied: bool) {
     let h = vectors::harbor();
     vectors::stub(&h, true);
+    if occupied {
+        // This query holds the old connection across replacement. Slow
+        // debug builds must still finish all five million rows. The default
+        // five-second deadline is exercised separately by healthy_limits.
+        let cfg = fs::read_to_string(h.data("config.toml")).unwrap();
+        h.config(&format!("{cfg}\n[query]\ntimeout_ms = 25000\n"));
+    }
     let _initial = mcp::owned_resident(&h);
     let mut session = agent(&h, "harbor lantern");
     let query = || {
@@ -708,11 +715,21 @@ fn change_with_session(occupied: bool) {
     }
     session.send(&query_rpc(5, "harbor lantern"));
     while !expected.is_empty() {
-        let reply = session.reply();
+        let reply = if occupied {
+            session.reply_within(std::time::Duration::from_secs(30))
+        } else {
+            session.reply()
+        };
         let id = reply["id"].as_i64().unwrap();
         assert!(expected.contains(&id), "{reply}");
         expected.retain(|n| *n != id);
         let rendered = success(&reply);
+        if id == 3 {
+            assert!(
+                rendered.lines().any(|line| line.trim() == "5000000,core"),
+                "{reply}"
+            );
+        }
         if id == 5 {
             has(rendered, &["engines fts,vector"])
         }

@@ -351,7 +351,10 @@ impl StdioSession {
         writeln!(self.child.stdin.as_mut().unwrap(), "{v}").unwrap()
     }
     pub(crate) fn reply(&self) -> V {
-        self.replies.recv_timeout(Duration::from_secs(15)).unwrap()
+        self.reply_within(Duration::from_secs(15))
+    }
+    pub(crate) fn reply_within(&self, duration: Duration) -> V {
+        self.replies.recv_timeout(duration).unwrap()
     }
     fn query(&mut self) -> i32 {
         self.send(&rpc(2, QUERY, json!({"query":"harbor lantern","k":3})));
