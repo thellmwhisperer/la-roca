@@ -86,6 +86,19 @@ pub fn target_fingerprint(t: &Target) -> Result<String, String> {
     Ok(t.tagged(fp, &t.parser_version))
 }
 
+/// Reuse a successfully parsed regular file only when its full change
+/// identity (including ctime, machine and parser) is still current.
+pub fn cached_target_fingerprint(t: &Target, previous: &FileState) -> Result<String, String> {
+    let Some(stamp) = t.change_stamp()? else {
+        return target_fingerprint(t);
+    };
+    let suffix = t.tagged(stamp, &t.parser_version);
+    if previous.last_error.is_empty() && previous.fingerprint.ends_with(&suffix) {
+        return Ok(previous.fingerprint.clone());
+    }
+    Ok(fingerprint(&t.path).map_err(str_err)? + &suffix)
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct FileState {
     pub fingerprint: String,
@@ -253,18 +266,10 @@ impl Target {
     pub fn versioned_fingerprint(&self, digest: &str, parser: &str) -> Result<String, String> {
         let stamp = self.stamp()?;
         let mut fp = format!("{stamp}:{digest}");
-        if matches!(
-            self.kind,
-            "grok_memory" | "zcode_memory" | "antigravity_session"
-        ) {
-            let m = fs::metadata(&self.path).map_err(str_err)?;
-            fp += &format!(
-                ":stat:{stamp}:{}:{}:{}:{}",
-                m.dev(),
-                m.ino(),
-                m.ctime(),
-                m.ctime_nsec()
-            );
+        if self.cacheable()
+            && let Some(suffix) = self.change_stamp()?
+        {
+            fp += &suffix;
         }
         if self.is_database() || self.include_sqlite_wal {
             let mut paths = self.companion_paths.clone();
@@ -277,6 +282,45 @@ impl Target {
             with_sidecars(&mut fp, &self.path, paths).map_err(str_err)?;
         }
         Ok(self.tagged(fp, parser))
+    }
+    fn cacheable(&self) -> bool {
+        matches!(
+            self.kind,
+            "grok_memory" | "zcode_memory" | "antigravity_session"
+        )
+    }
+    fn change_stamp(&self) -> Result<Option<String>, String> {
+        if !cfg!(any(target_os = "linux", target_os = "macos"))
+            || self.include_sqlite_wal
+            || !self.companion_paths.is_empty()
+            || self.is_database()
+        {
+            return Ok(None);
+        }
+        let m = fs::metadata(&self.path).map_err(str_err)?;
+        Ok(m.is_file().then(|| {
+            format!(
+                ":stat:{}:{}:{}:{}:{}:{}",
+                m.len(),
+                m.mtime() * 1_000_000_000 + m.mtime_nsec(),
+                m.dev(),
+                m.ino(),
+                m.ctime(),
+                m.ctime_nsec()
+            )
+        }))
+    }
+    pub fn can_reuse(&self, old: &str, error: &str) -> bool {
+        self.cacheable()
+            && error.is_empty()
+            && self.change_stamp().ok().flatten().is_some_and(|stamp| {
+                let version = if self.parser_version.is_empty() {
+                    self.version()
+                } else {
+                    &self.parser_version
+                };
+                old.ends_with(&self.tagged(stamp, version))
+            })
     }
     fn tagged(&self, mut fp: String, parser: &str) -> String {
         if !self.machine.is_empty() {

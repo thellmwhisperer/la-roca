@@ -343,7 +343,10 @@ fn perform(
         let start = Instant::now();
         let last = t.load_state(&db).map_err(str_err)?;
         let database = t.is_database();
-        let input = if database {
+        let cached = last.as_ref().filter(|(fp, err, _)| t.can_reuse(fp, err));
+        let input = if cached.is_some() {
+            Ok((Vec::new(), String::new()))
+        } else if database {
             file_hash(&t.path).map(|digest| (vec![], digest))
         } else {
             fs::read(&t.path).map(|bytes| {
@@ -371,7 +374,10 @@ fn perform(
                 continue;
             }
         };
-        let fingerprint = t.fingerprint(&digest)?;
+        let fingerprint = match cached {
+            Some((old, _, _)) => old.clone(),
+            None => t.fingerprint(&digest)?,
+        };
         if let Some((old, err, _)) = &last
             && (scan::Target::unchanged(old, err, &fingerprint)
                 || (err.is_empty() && t.promotion(old, &fingerprint)))
