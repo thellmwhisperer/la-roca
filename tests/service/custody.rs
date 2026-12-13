@@ -66,7 +66,7 @@ fn verified(p: &Paths, members: i64, physical: i64) -> String {
     digest
 }
 fn carry(p: &Paths, batch: usize) {
-    let snapshots = carry_memories(p, &|_| {}, batch).unwrap();
+    let snapshots = import_memories(p, &|_| Ok(()), batch).unwrap();
     assert_eq!(snapshots.len(), 3);
 }
 fn times(p: &Paths) -> BTreeMap<String, std::time::SystemTime> {
@@ -162,7 +162,7 @@ fn interrupted(stop: &str) -> Lab {
     let p = small();
     let db = ops(&p);
     db.execute_batch(&format!("CREATE TRIGGER interrupt BEFORE INSERT ON custody_memberships WHEN NEW.source_database='core' AND NEW.source_key='{stop}' BEGIN SELECT RAISE(ABORT,'synthetic stop'); END")).unwrap();
-    let e = carry_memories(&p, &|_| {}, 2).err().unwrap();
+    let e = import_memories(&p, &|_| Ok(()), 2).err().unwrap();
     assert!(e.contains("synthetic stop"), "{e}");
     db.execute_batch("DROP TRIGGER interrupt").unwrap();
     assert_eq!(
@@ -202,7 +202,15 @@ fn TestDATA2ResumesWithoutRefreezingAMatchingSnapshot() {
     let p = interrupted("12");
     let before = times(&p);
     let log = std::cell::RefCell::new(Vec::new());
-    carry_memories(&p, &|s| log.borrow_mut().push(s), 2).unwrap();
+    import_memories(
+        &p,
+        &|s| {
+            log.borrow_mut().push(s);
+            Ok(())
+        },
+        2,
+    )
+    .unwrap();
     let log = log.into_inner();
     for source in [OPS, CORE, CORPUS] {
         let prefix = format!("stage=data2-snapshot source={source} detail=reusing the existing");
@@ -235,7 +243,7 @@ fn TestDATA2VerifiedCustodyRejectsMissingSnapshot() {
             .data
             .join("backups/data-split/.core-schema6-index2.snapshot.db");
         fs::remove_file(&file).unwrap();
-        let e = carry_memories(&p, &|_| {}, 250).err().unwrap();
+        let e = import_memories(&p, &|_| Ok(()), 250).err().unwrap();
         assert!(
             e.contains("verified core memory snapshot is missing"),
             "{e}"
@@ -258,8 +266,8 @@ fn TestDATA2ImportsAfterBatchSpillsInDeleteJournalMode() {
     .unwrap();
     prepare_ledger(&db, MEMORY, "memory_records").unwrap();
     let sources = [(OPS, &p.ops), (CORE, &p.db), (CORPUS, &p.corpus)]
-        .map(|(s, path)| snapshot(&p, s, path, false, &|_| {}).unwrap());
-    import(&db, &sources, &|_| {}, 250).unwrap();
+        .map(|(s, path)| snapshot(&p, s, path, false, &|_| Ok(())).unwrap());
+    import(&db, &sources, &|_| Ok(()), 250).unwrap();
     assert_eq!(mode(), "delete");
     assert_eq!(state(&p.ops, MEMORY).as_deref(), Some("verified"));
     population(&db, 250, 250);
