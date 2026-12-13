@@ -380,3 +380,30 @@ fn TestHybridGoldenHitsAtTenMatchesOrBeatsEachLeg() {
         "{counts:?}"
     )
 }
+
+#[cfg(unix)]
+#[test]
+fn TestQueryHybridKnobsResolveFlagOverConfigOverDefault() {
+    let h = garden();
+    vector(&h, both());
+    let defaults = &h.json(&["doctor"])["query"];
+    assert_eq!(
+        *defaults,
+        json!({"oversample":10,"expand_templates":false,"rrf_k":60,"min_vector_score":0.35,"max_rare_terms":5,"parallel_legs":true})
+    );
+    enabled(
+        &h,
+        "oversample=30\ntemplates=false\nrrf_k=40\nmin_vector_score=0.2\nmax_rare_terms=3\nparallel_legs=true",
+    );
+    let knobs = &h.json(&["doctor"])["query"];
+    assert_eq!(
+        *knobs,
+        json!({"oversample":30,"expand_templates":false,"rrf_k":40,"min_vector_score":0.2,"max_rare_terms":3,"parallel_legs":true})
+    );
+    let v = h.json(&["query", "huerto urbano", "--oversample", "50"]);
+    assert!((v["hits"][0]["rrf"].as_f64().unwrap() - 2. / 41.).abs() < 1e-12);
+    has(&args(&h), &["--min-score\n0.2\n", "huerto urbano\n50\n"]);
+    enabled(&h, "templates=['about %s']");
+    query(&h);
+    has(&args(&h), &["--expand-templates\n--template\nabout %s\n"])
+}

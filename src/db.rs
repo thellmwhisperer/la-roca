@@ -43,16 +43,24 @@ pub struct Paths {
 
 impl Paths {
     pub fn resolve(flag: Option<&str>) -> Res<Self> {
-        let home = roca::home();
+        Self::from_inputs(
+            flag,
+            roca::home(),
+            env::var_os("ROCA_DB_PATH").map(PathBuf::from),
+            env::var_os("ROCA_CONFIG").map(PathBuf::from),
+        )
+    }
+    fn from_inputs(
+        flag: Option<&str>,
+        home: PathBuf,
+        selected: Option<PathBuf>,
+        config: Option<PathBuf>,
+    ) -> Res<Self> {
         let mut state = home.join(".roca");
         let named = flag
             .filter(|p| !p.is_empty())
             .map(PathBuf::from)
-            .or_else(|| {
-                env::var_os("ROCA_DB_PATH")
-                    .filter(|s| !s.is_empty())
-                    .map(PathBuf::from)
-            });
+            .or_else(|| selected.filter(|s| !s.as_os_str().is_empty()));
         let db=match named {
             Some(path)=> {
                 let mut clean=PathBuf::new();
@@ -68,9 +76,8 @@ impl Paths {
         if home.as_os_str().is_empty() {
             state = data.clone();
         }
-        let config = env::var_os("ROCA_CONFIG")
-            .filter(|p| !p.is_empty())
-            .map(PathBuf::from)
+        let config = config
+            .filter(|p| !p.as_os_str().is_empty())
             .unwrap_or_else(|| data.join("config.toml"));
         let plugins = state.join("plugins");
         Ok(Self {
@@ -87,62 +94,17 @@ impl Paths {
 }
 
 pub fn read_only() -> bool {
+    read_only_value(&env::var("ROCA_READ_ONLY").unwrap_or_default())
+}
+fn read_only_value(value: &str) -> bool {
     !matches!(
-        env::var("ROCA_READ_ONLY")
-            .unwrap_or_default()
-            .trim()
-            .to_ascii_lowercase()
-            .as_str(),
+        value.trim().to_ascii_lowercase().as_str(),
         "" | "0" | "false" | "no" | "off"
     )
 }
 
-pub fn config_toml(paths: &Paths) -> Res<toml::Table> {
-    let path = paths.config.display();
-    let raw = match fs::read_to_string(&paths.config) {
-        Ok(s) => s,
-        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(toml::Table::new()),
-        Err(e) => return Err(format!("read the configuration at {path}: {e}")),
-    };
-    let cfg: toml::Table = toml::from_str(&raw).map_err(|e| {
-        let at = e.span().map(|s| s.start).unwrap_or_default();
-        let detail = if e.message().contains("unclosed table")
-            && raw.as_bytes().get(at) == Some(&b'\n')
-        {
-            let next = raw[..at].lines().count() + 1;
-            format!(
-                r"toml: line {next}: expected '.' or ']' to end table name, but got '\n' instead"
-            )
-        } else {
-            e.to_string()
-        };
-        format!("the configuration at {path} is not valid TOML: {detail}")
-    })?;
-    if let Some(query) = cfg.get("query") {
-        if let Some(k) = query.get("rrf_k") {
-            let limit = 1_i64 << 52;
-            if !k.as_integer().is_some_and(|n| (1..=limit).contains(&n)) {
-                return Err(format!(
-                    "the key query.rrf_k of {path} must be a whole number from 1 to {limit}"
-                ));
-            }
-        }
-        if let Some(templates) = query.get("templates") {
-            if templates.as_bool() != Some(false)
-                && !templates.as_array().is_some_and(|a| {
-                    !a.is_empty()
-                        && a.iter()
-                            .all(|x| x.as_str().is_some_and(|s| s.contains("%s")))
-                })
-            {
-                return Err(format!(
-                    "the key query.templates of {path} must be false or a non-empty list of question wrappers that each contain %s"
-                ));
-            }
-        }
-    }
-    Ok(cfg)
-}
+pub(crate) mod config;
+pub use config::config_toml;
 
 fn layout(cfg: &toml::Table) -> &str {
     cfg.get("layout")
@@ -156,7 +118,7 @@ fn feature(cfg: &toml::Table, key: &str) -> bool {
     cfg.get("features")
         .and_then(|v| v.get(key))
         .and_then(|v| v.as_bool())
-        .unwrap_or(false)
+        .unwrap_or(matches!(key, "strict_input" | "ask_missing_referent"))
 }
 pub fn ops_enabled(paths: &Paths) -> bool {
     let Ok(cfg) = config_toml(paths) else {

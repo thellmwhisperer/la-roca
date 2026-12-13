@@ -249,7 +249,7 @@ fn show_vector(report: &Value) {
 fn describe(c: &Invocation, p: &Paths, ro: bool) -> Result<(), String> {
     let db = db::open(p, ro, false)?;
     let floor = db::bedrock(&db).unwrap_or(Value::Null);
-    let mut warnings = vec![];
+    let (cfg, mut warnings) = db::config::load(p)?;
     if !p.corpus.exists() {
         warnings.push("the bundled roca-corpus plugin that owns ingest is unavailable: the bundled plugin is not installed or is not declared resident; the answer covers core only".into())
     } else if let Some((groups, extra)) = crate::dedup::removable(&p.corpus) {
@@ -324,7 +324,6 @@ fn describe(c: &Invocation, p: &Paths, ro: bool) -> Result<(), String> {
     }
     v["prompt_path"] = json!(prompt);
     v["prompt_exists"] = json!(prompt.is_file());
-    let cfg = db::config_toml(p)?;
     let mut query = json!({"oversample":10,"expand_templates":false,"rrf_k":60,"min_vector_score":0.35,"max_rare_terms":5,"parallel_legs":true});
     if let Some(q) = cfg.get("query") {
         for (k, value) in query.as_object_mut().unwrap() {
