@@ -12,21 +12,21 @@ use std::{
     time::Instant,
 };
 fn label(db: &Connection, s: &str) -> String {
-    if s != "main" {
-        if let Ok(file) = db.query_row(
+    if s != "main"
+        && let Ok(file) = db.query_row(
             "SELECT file FROM pragma_database_list WHERE name=?1",
             [s],
             |r| r.get::<_, String>(0),
-        ) && let Some(dir) = std::path::Path::new(&file).parent()
-            && let Ok(bytes) = std::fs::read(dir.join("plugin.json"))
-            && let Ok(doc) = serde_json::from_slice::<Value>(&bytes)
-            && let Some(name) = doc["databases"]
-                .as_array()
-                .and_then(|a| a.iter().find(|r| r["alias"] == s))
-                .and_then(|d| d["name"].as_str())
-        {
-            return name.into();
-        }
+        )
+        && let Some(dir) = std::path::Path::new(&file).parent()
+        && let Ok(bytes) = std::fs::read(dir.join("plugin.json"))
+        && let Ok(doc) = serde_json::from_slice::<Value>(&bytes)
+        && let Some(name) = doc["databases"]
+            .as_array()
+            .and_then(|a| a.iter().find(|r| r["alias"] == s))
+            .and_then(|d| d["name"].as_str())
+    {
+        return name.into();
     }
     if s == "plugin_roca_cron" {
         return "roca-cron".to_owned();
@@ -48,6 +48,12 @@ pub(crate) fn parse_databases(raw: &str) -> Result<Vec<&str>, String> {
         return Err("all cannot be combined with other database names".into());
     }
     Ok(names)
+}
+pub(crate) fn explicit_databases(raw: &str) -> Result<(), String> {
+    if parse_databases(raw)?.is_empty() {
+        return Err("empty database name in --databases".into());
+    }
+    Ok(())
 }
 pub fn scope(db: &Connection, selection: Option<&str>) -> Result<Vec<String>, String> {
     let requested = parse_databases(selection.unwrap_or_default())?;

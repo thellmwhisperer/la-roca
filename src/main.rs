@@ -312,7 +312,8 @@ impl Invocation {
             return Err("oversample must be between 1 and 100".into());
         }
         if cmd == "query"
-            && let Err(error) = search::parse_databases(self.flag("databases").unwrap_or_default())
+            && let Some(raw) = self.flag("databases")
+            && let Err(error) = search::explicit_databases(raw)
         {
             if !ro {
                 self.args = self.local_args[1..].to_vec();
