@@ -307,3 +307,7 @@ impl Batch<'_> {
         Ok(())
     }
 }
+#[cfg(test)]
+#[allow(non_snake_case)]
+#[path = "../../../tests/ingesta/ledger.rs"]
+mod tests;
