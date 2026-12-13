@@ -530,100 +530,10 @@ fn describe(c: &Invocation, p: &Paths, ro: bool) -> Result<(), String> {
     }
     Ok(())
 }
-fn support(p: &Paths) -> Result<Value, String> {
-    let mut plugins = vec![];
-    for entry in fs::read_dir(&p.plugins).into_iter().flatten().flatten() {
-        let Ok(raw) = fs::read(entry.path().join(".roca-plugin.json")) else {
-            continue;
-        };
-        let m: Value = serde_json::from_slice(&raw).map_err(err)?;
-        plugins.push(json!({"name":m["name"],"version":m["version"],"origin":if m["source"]=="bundled:roca"{"bundled"}else{"external"},"source":m["source"],"checksum":m["checksum"],"manifest_status":"ok","state_directory_present":entry.path().join("state").is_dir()}));
-    }
-    plugins.sort_by(|a, b| a["name"].as_str().cmp(&b["name"].as_str()));
-    let mut stores = vec![];
-    for (name, path, tables) in [
-        (
-            "core",
-            &p.db,
-            "exchanges ingest_file_state memories sessions thinking_blocks tool_uses",
-        ),
-        (
-            "plugin-corpus",
-            &p.corpus,
-            "exchange_versions exchanges ingest_file_state ingest_file_state_versions memories session_versions sessions thinking_block_versions thinking_blocks tool_use_versions tool_uses",
-        ),
-        ("plugin-ops", &p.ops, "memories memory_records"),
-        (
-            "plugin-cron",
-            &p.cron,
-            "journeys legacy_run_logs legacy_runs",
-        ),
-    ] {
-        let mut store = json!({"name":name,"present":path.exists(),"readable":false});
-        if let Ok(con) = db::connect(path, true) {
-            let mut counts = BTreeMap::new();
-            for table in tables.split_whitespace() {
-                if let Ok(n) = con.query_row(&format!("SELECT count(*) FROM {table}"), [], |r| {
-                    r.get::<_, i64>(0)
-                }) {
-                    counts.insert(table, n);
-                }
-            }
-            store["readable"] = json!(true);
-            store["families"] = json!(counts)
-        }
-        stores.push(store);
-    }
-    let report = health::report(p, true, 0).unwrap_or_default();
-    let health: Vec<_> = [
-        "orphan_supersedes",
-        "test_metadata_rows",
-        "test_source_agent_rows",
-        "runtime_layers_not_in_registry",
-        "physical_alias_layer_rows",
-        "ghost_sessions",
-        "memory_created_at_formats",
-    ]
-    .iter()
-    .map(|k| json!({"name":k,"status":report["checks"][k]["status"].as_str().unwrap_or("skipped")}))
-    .collect();
-    let cfg = db::config_toml(p)?;
-    let mut flags = BTreeMap::new();
-    for name in [
-        "strict_input",
-        "ask_missing_referent",
-        "plugins",
-        "vector",
-        "cron",
-        "artifact_refresh",
-        "roca_ops",
-        "release_redirects",
-    ] {
-        flags.insert(
-            name,
-            cfg.get("features")
-                .and_then(|s| s.get(name))
-                .and_then(|v| v.as_bool())
-                .unwrap_or(matches!(name, "strict_input" | "ask_missing_referent")),
-        );
-    }
-    let serving = cfg
-        .get("layout")
-        .and_then(|t| t.get("serving"))
-        .and_then(|s| s.as_str())
-        .unwrap_or("legacy-serving");
-    let data = stores[1]["families"]["sessions"].as_i64().unwrap_or(0) > 0;
-    let (agents, _) = ingest::agents(p)?;
-    Ok(
-        json!({"kind":"roca-support-report","generated_at":Utc::now().format("%Y-%m-%dT%H:%M:%SZ").to_string(),
-    "identity":{"version":VERSION,"commit":COMMIT,"os":if cfg!(target_os="macos"){"darwin"}else{std::env::consts::OS},"arch":if cfg!(target_arch="aarch64"){"arm64"}else{"amd64"},"install_layout":if p.data==p.home.join(".roca"){"default-home"}else{"custom"},"binary_shape":"other"},
-    "plugins":plugins,"plugin_inventory":if p.plugins.is_dir(){"readable"}else{"absent"},"features":flags,
-    "federation":{"mode":if !p.db.is_file()&&!p.ops.is_file(){"uninitialized"}else if serving=="cutover"{"cutover"}else{"fresh"},"serving":serving,"corpus_custody":if data{"unverified"}else{"empty"},"cutover_eligible":false,"stores":stores,"migrations":[],"migrations_status":"complete"},
-    "health":health,"ingest":{"detected_agents":agents}}),
-    )
-}
+mod support;
+use support::support;
 fn text(v: &Value) {
-    let t = |x: &Value| x.as_str().unwrap_or("").to_string();
+    let t = support::escaped;
     let id = &v["identity"];
     let f = &v["federation"];
     println!(
@@ -634,6 +544,9 @@ fn text(v: &Value) {
         t(&id["install_layout"]),
         t(&id["binary_shape"])
     );
+    if v["plugin_inventory"] == "unreadable" {
+        println!("inventory: unreadable");
+    }
     for x in v["plugins"].as_array().unwrap() {
         println!(
             "{} {} origin={} source={} checksum={} state_dir={}",
@@ -683,6 +596,8 @@ fn text(v: &Value) {
                     .collect::<Vec<_>>()
                     .join(" ")
             )
+        } else if x["present"] == true {
+            println!("unreadable")
         } else {
             println!("absent")
         }
@@ -705,8 +620,13 @@ fn text(v: &Value) {
         .collect::<Vec<_>>()
         .join(", ");
     println!(
-        "summary: {counts}\n\nVECTOR\nabsent\n\nINGEST\ndetected_agents: {}\nlast_ingest_at: none\n```",
-        if agents.is_empty() { "none" } else { &agents }
+        "summary: {counts}\n\nVECTOR\nabsent\n\nINGEST\ndetected_agents: {}\nlast_ingest_at: {}\n```",
+        if agents.is_empty() { "none" } else { &agents },
+        if v["ingest"]["last_ingest_at"].is_string() {
+            t(&v["ingest"]["last_ingest_at"])
+        } else {
+            "none".into()
+        }
     );
 }
 pub fn run(c: &Invocation, p: &Paths, ro: bool) -> Result<(), String> {
