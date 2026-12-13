@@ -60,3 +60,6 @@ mod removal;
 
 #[path = "port/release.rs"]
 mod release;
+
+#[path = "port/installer.rs"]
+mod installer;
