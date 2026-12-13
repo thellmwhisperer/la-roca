@@ -56,6 +56,20 @@ pub fn key(s: &str) -> String {
     }
 }
 pub fn rows(cols: &[String], rows: &[Value]) -> String {
+    // Use the shared memory-evidence shape regardless of SQL projection order.
+    let evidence = ["source", "id", "created_at", "text"];
+    let mut ordered = Vec::new();
+    let cols = if evidence.iter().all(|name| cols.iter().any(|c| c == name)) {
+        ordered.extend(evidence.map(String::from));
+        ordered.extend(
+            cols.iter()
+                .filter(|c| !evidence.contains(&c.as_str()))
+                .cloned(),
+        );
+        ordered.as_slice()
+    } else {
+        cols
+    };
     let mut out = format!(
         "rows[{}]{{{}}}:",
         rows.len(),

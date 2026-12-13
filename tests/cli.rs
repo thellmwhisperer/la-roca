@@ -261,3 +261,10 @@ impl Home {
         self.json(&["exec", q])
     }
 }
+#[path = "cli/output.rs"]
+mod output;
+const CORE_FEATURES: &str = "[features]\nplugins=true\nroca_ops=false\ncron=true\nvector=false\n";
+const VERSION: &str = match option_env!("ROCA_BUILD_VERSION") {
+    Some(v) => v,
+    None => env!("CARGO_PKG_VERSION"),
+};

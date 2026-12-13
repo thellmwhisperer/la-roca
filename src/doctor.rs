@@ -1,4 +1,6 @@
 pub(crate) mod capabilities;
+#[cfg(unix)]
+pub(crate) mod ownership;
 use crate::{
     COMMIT, Invocation, VERSION,
     db::{self, Paths},
@@ -246,7 +248,76 @@ fn show_vector(report: &Value) {
         println!("      remedy: {line}");
     }
 }
-fn describe(c: &Invocation, p: &Paths, ro: bool) -> Result<(), String> {
+fn add_ownership(v: &mut Value, owners: &[Value], support: bool) {
+    if owners.is_empty() {
+        return;
+    }
+    if support {
+        v["foreign_owned_count"] = json!(owners.len());
+    } else {
+        v["foreign_owned"] = json!(owners);
+    }
+}
+fn ownership_details(owners: &[Value], support: bool) -> String {
+    if owners.is_empty() {
+        return String::new();
+    }
+    if support {
+        return format!(
+            "state ownership findings: {} (run \x60roca doctor\x60 locally for exact repair commands)\n",
+            owners.len()
+        );
+    }
+    let mut out = String::new();
+    for owner in owners {
+        let s = |field: &str| owner[field].as_str().unwrap_or_default();
+        out.push_str(&format!(
+            "state file owned by {}: {}\n      remedy: {}\n",
+            s("owner"),
+            s("path"),
+            s("chown")
+        ));
+    }
+    out
+}
+fn layer_repairs(p: &Paths, db: &rusqlite::Connection) -> Result<Vec<String>, String> {
+    let ops = db::ops_enabled(p);
+    let table = if ops {
+        "plugin_roca_ops.memories"
+    } else {
+        "main.memories"
+    };
+    let Some(name) = p.ops.is_file().then_some(&p.ops) else {
+        return Ok(vec![]);
+    };
+    let registry = db::connect(name, true)?;
+    let mut known = registry
+        .prepare("SELECT EXISTS(SELECT 1 FROM layers WHERE name=?)")
+        .map_err(err)?;
+    let mut stmt = db
+        .prepare(&format!(
+            "SELECT DISTINCT layer FROM {table} ORDER BY layer"
+        ))
+        .map_err(err)?;
+    let rows = stmt.query_map([], |r| r.get::<_, String>(0)).map_err(err)?;
+    let quoted = |s: &str| format!("'{}'", s.replace('\'', "'\\''"));
+    let mut repairs = vec![];
+    for layer in rows {
+        let layer = layer.map_err(err)?;
+        if !known
+            .query_row([&layer], |r| r.get::<_, bool>(0))
+            .map_err(err)?
+        {
+            repairs.push(format!(
+                "roca layers add {} --db-path {}",
+                quoted(&layer),
+                quoted(&p.db.to_string_lossy())
+            ));
+        }
+    }
+    Ok(repairs)
+}
+fn describe(c: &Invocation, p: &Paths, ro: bool, owners: &[Value]) -> Result<(), String> {
     let db = db::open(p, ro, false)?;
     let floor = db::bedrock(&db).unwrap_or(Value::Null);
     let (cfg, mut warnings) = db::config::load(p)?;
@@ -272,6 +343,11 @@ fn describe(c: &Invocation, p: &Paths, ro: bool) -> Result<(), String> {
     let count = count_memory(&db);
     let mut v = json!({"version":VERSION,"source_sha":COMMIT,"config_path":p.config,"config_exists":p.config.exists(),"memories":count,"bedrock":floor,
         "detected_agents":agents,"detected_model_binaries":null,"missing_model_binaries":null,"factory_default":false,"providers":null});
+    add_ownership(&mut v, owners, false);
+    let repairs = layer_repairs(p, &db)?;
+    if !repairs.is_empty() {
+        v["layer_repairs"] = json!(repairs);
+    }
     let plugin = p.plugins.join("roca-playground/roca-playground");
     if plugin.is_file() {
         let mut cmd = std::process::Command::new(plugin);
@@ -465,6 +541,12 @@ fn describe(c: &Invocation, p: &Paths, ro: bool) -> Result<(), String> {
     for w in warnings {
         println!("warning: {w}")
     }
+    if !repairs.is_empty() {
+        println!("runtime_layers_not_in_registry: failed");
+        for command in repairs {
+            println!("      remedy: run \x60{command}\x60");
+        }
+    }
     println!("playground: optional plugin not installed or no provider declared");
     if prompt.exists() {
         println!(
@@ -510,6 +592,7 @@ fn describe(c: &Invocation, p: &Paths, ro: bool) -> Result<(), String> {
             item["cause"].as_str().unwrap_or_default()
         )
     }
+    print!("{}", ownership_details(owners, false));
     println!(
         "query failures (last 24h): {}",
         v["query_failures"]["count"]
@@ -523,6 +606,16 @@ fn describe(c: &Invocation, p: &Paths, ro: bool) -> Result<(), String> {
                 &rows
             )
         );
+        if entries.iter().any(|e| {
+            let msg = format!("{} {}", e["error_type"], e["error"]).to_ascii_lowercase();
+            ["time limit", "timeout", "exceeded"]
+                .iter()
+                .any(|word| msg.contains(word))
+        }) {
+            println!(
+                "Run roca vector query for the semantic leg alone; raise query.timeout_ms if the hybrid path is required"
+            );
+        }
     }
     if !ro {
         capabilities::offer(p, &proposals)?;
@@ -629,16 +722,23 @@ fn text(v: &Value) {
     );
 }
 pub fn run(c: &Invocation, p: &Paths, ro: bool) -> Result<(), String> {
+    #[cfg(unix)]
+    let owners = ownership::inspect(p);
+    #[cfg(not(unix))]
+    let owners: Vec<Value> = Vec::new();
     if c.has("report") {
-        let v = support(p)?;
+        let mut v = support(p)?;
+        add_ownership(&mut v, &owners, true);
         if c.has("json") {
             print_json(&v)
         } else {
-            text(&v)
+            text(&v);
+            print!("{}", ownership_details(&owners, true));
         };
         Ok(())
     } else {
-        describe(c, p, ro)
+        describe(c, p, ro, &owners)
+            .inspect_err(|_| eprint!("{}", ownership_details(&owners, false)))
     }
 }
 

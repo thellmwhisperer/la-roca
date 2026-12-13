@@ -416,6 +416,11 @@ fn main() {
             std::process::exit(1)
         }
     };
+    #[cfg(unix)]
+    if let Err(e) = doctor::ownership::guard(&p, &raw) {
+        eprintln!("error: {e} (correlation_id: {})", audit::id());
+        std::process::exit(1);
+    }
     let ro = cli.has("read-only") || db::read_only();
     let skip = cli.has("read-only")
         || cli.name == "compact" && cli.args.len() <= 1 && cli.error.is_none()
