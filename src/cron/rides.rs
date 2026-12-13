@@ -89,7 +89,7 @@ pub(crate) fn inspect_rides(dir: &Path, plugin: &str) -> Result<Vec<Value>> {
     }
     read(dir, plugin, &fs::read_to_string(source).map_err(err)?)
 }
-fn installed(dir: &Path, name: &str) -> Result<Option<String>> {
+pub(crate) fn installed(dir: &Path, name: &str) -> Result<Option<String>> {
     match name {
         "core" => {
             return Err("plugin name \"core\" is reserved for the built-in ride namespace".into());
@@ -131,9 +131,10 @@ fn installed(dir: &Path, name: &str) -> Result<Option<String>> {
     let mut raw = Vec::new();
     for (file, digest) in &files {
         let db = m["database"] == file.as_str()
-            || m["databases"]
-                .as_array()
-                .is_some_and(|dbs| dbs.iter().any(|d| d["file"] == file.as_str()));
+            || m["databases"].as_array().is_some_and(|dbs| {
+                dbs.iter()
+                    .any(|d| d["file"] == file.as_str() || d == file.as_str())
+            });
         if db {
             if !dir.join(file).symlink_metadata().is_ok_and(|m| m.is_file()) {
                 return Err(format!("installed database {file} is not a regular file"));

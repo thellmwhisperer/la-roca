@@ -251,7 +251,7 @@ pub fn run(c: &Invocation, p: &Paths, _ro: bool) -> Result<(), String> {
         _ => Err(format!("{}: not implemented", c.name)),
     }
 }
-fn uninstall_plugin(c: &Invocation, p: &Paths, ro: bool) -> Result<(), String> {
+pub(crate) fn uninstall_plugin(c: &Invocation, p: &Paths, ro: bool) -> Result<(), String> {
     if c.args.len() != 1 {
         return Err(format!("accepts 1 arg(s), received {}", c.args.len()));
     }

@@ -222,6 +222,9 @@ impl Package {
         if legacy {
             required.push("semantic.yaml".into())
         }
+        if source.join("rides.toml").exists() {
+            required.push("rides.toml".to_owned());
+        }
         required.sort();
         if !required.iter().eq(files.keys()) {
             let declared = files.keys().cloned().collect::<Vec<_>>().join(" ");
@@ -233,6 +236,9 @@ impl Package {
         let mut receipt = json!({"schema":1,"name":name,"source":source,"version":version,"checksum":checksum,"kind":"data","risk":"data-only","custody":custody});
         if !program.is_empty() && databases.is_empty() {
             receipt["kind"] = json!("executable");
+            if meta["state_directory"].is_string() {
+                receipt["state_directory"] = meta["state_directory"].clone();
+            }
         }
         if databases.len() == 1 {
             receipt["database"] = json!(databases[0])
@@ -243,6 +249,9 @@ impl Package {
             receipt["risk"] = json!("executable");
             receipt["executable"] = json!(companion::destination(paths, program)?);
             receipt["executable_file"] = json!(program);
+        }
+        if files.contains_key("rides.toml") {
+            receipt["risk"] = json!("executable");
         }
         receipt["files"] = json!(files);
         Ok(Self {
@@ -262,12 +271,11 @@ impl Package {
                 old["name"]
             ));
         }
-        if self.receipt["kind"] == "executable" {
-            return Err("updating executable plugins is unsupported".into());
-        }
-        if old["kind"] == "executable" {
+        if (old["kind"] == "executable") != (self.receipt["kind"] == "executable") {
             return Err(format!(
-                "plugin {name} changed its package kind from executable to data; update refused"
+                "plugin {name} changed its package kind from {} to {}; update refused",
+                text(old, "kind"),
+                text(&self.receipt, "kind")
             ));
         }
         let previous = manifest::databases(old);
@@ -283,7 +291,7 @@ impl Package {
             ));
         }
         let state = text(old, "state_directory");
-        if !state.is_empty() {
+        if state != text(&self.receipt, "state_directory") {
             return Err(format!(
                 "plugin {name} changed its state directory from {state} to ; update refused to protect data"
             ));
@@ -352,7 +360,8 @@ impl Package {
         db::save(&dir.join(RECEIPT), escape(format!("{:#}\n", self.receipt)))
     }
 
-    fn apply(&self, root: &Path, target: &Path, old: Option<&Value>) -> Result<()> {
+    fn apply(&self, paths: &Paths, target: &Path, old: Option<&Value>) -> Result<()> {
+        let root = &paths.plugins;
         let name = text(&self.receipt, "name");
         db::mkdir(root)?;
         let lock = File::open(root).map_err(err)?;
@@ -372,7 +381,7 @@ impl Package {
         }
         let executable = self.receipt["executable"].as_str().map(Path::new);
         let previous = if let Some(manifest) = old {
-            companion::owned_executable(&Paths::resolve(None)?, manifest)?
+            companion::owned_executable(paths, manifest)?
         } else {
             None
         };
@@ -391,7 +400,11 @@ impl Package {
             .create(&dir)
             .map_err(err)?;
         let result = self.stage(&dir, old.map(|_| target)).and_then(|_| {
+            let state = text(&self.receipt, "state_directory");
             if old.is_none() {
+                if !state.is_empty() {
+                    db::mkdir(&dir.join(state))?;
+                }
                 fs::rename(&dir, target).map_err(|e| format!("install plugin directory: {e}"))?;
                 if let Some(path) = executable {
                     let name = text(&self.receipt, "executable_file");
@@ -404,7 +417,27 @@ impl Package {
             }
             let backup = root.join(format!(".{name}.previous"));
             fs::rename(target, &backup).map_err(|e| format!("preserve previous plugin: {e}"))?;
+            let transfer = !state.is_empty() && backup.join(state).exists();
+            if transfer {
+                let from = backup.join(state);
+                if !from.symlink_metadata().is_ok_and(|m| m.is_dir()) {
+                    fs::rename(&backup, target).map_err(err)?;
+                    return Err("unsafe plugin state directory".into());
+                }
+                if let Err(e) = fs::rename(from, dir.join(state)) {
+                    fs::rename(&backup, target).map_err(err)?;
+                    return Err(err(e));
+                }
+            } else if !state.is_empty()
+                && let Err(e) = db::mkdir(&dir.join(state))
+            {
+                fs::rename(&backup, target).map_err(err)?;
+                return Err(e);
+            }
             if let Err(e) = fs::rename(&dir, target) {
+                if transfer {
+                    fs::rename(dir.join(state), backup.join(state)).map_err(err)?;
+                }
                 fs::rename(&backup, target).map_err(|rollback| {
                     format!("activate plugin update: {e}; rollback: {rollback}")
                 })?;
@@ -428,13 +461,17 @@ impl Package {
             if let Err(e) = replace() {
                 fs::rename(target, &dir)
                     .map_err(|r| format!("{e}; preserve staged update: {r}"))?;
+                if transfer {
+                    fs::rename(dir.join(state), backup.join(state)).map_err(err)?;
+                }
                 fs::rename(&backup, target).map_err(|r| format!("{e}; rollback: {r}"))?;
                 return Err(e);
             }
             fs::remove_dir_all(backup)
                 .map_err(|e| format!("remove previous plugin after update: {e}"))
         });
-        if result.is_err() {
+        let state = text(&self.receipt, "state_directory");
+        if result.is_err() && (state.is_empty() || !dir.join(state).exists()) {
             let _ = fs::remove_dir_all(dir);
         }
         result
@@ -589,7 +626,7 @@ pub fn run(c: &Invocation, p: &Paths, ro: bool) -> Result<()> {
         ));
     }
     let target = p.plugins.join(name);
-    package.apply(&p.plugins, &target, old.as_ref())?;
+    package.apply(p, &target, old.as_ref())?;
     refresh(p);
     let result = if update { "updated" } else { "installed" };
     if c.has("json") {
@@ -604,3 +641,7 @@ pub fn run(c: &Invocation, p: &Paths, ro: bool) -> Result<()> {
     }
     Ok(())
 }
+
+#[cfg(all(test, unix))]
+#[path = "../tests/port/packages.rs"]
+mod contract;

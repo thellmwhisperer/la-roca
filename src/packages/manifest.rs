@@ -36,6 +36,9 @@ pub(super) fn sidecar(name: &str) -> String {
     format!("{stem}.vector.{ext}")
 }
 pub(super) fn databases(old: &Value) -> Vec<String> {
+    if old["kind"] == "executable" {
+        return vec![];
+    }
     let dbs = array(&old["databases"]);
     if dbs.is_empty() {
         vec![text(old, "database").into()]
@@ -126,23 +129,25 @@ pub(super) fn inspect(dir: &Path, m: &Value) -> Result<(Vec<String>, bool, bool)
         if info.is_file() && info.permissions().mode() & 0o111 == 0 {
             return Err(format!("plugin executable {program} is not executable"));
         }
-        if legacy
-            && m["kind"] == "executable"
-            && info.is_file()
-            && !rides
-            && text(m, "state_directory").is_empty()
-        {
+        if legacy && m["kind"] == "executable" && info.is_file() {
+            let state = text(m, "state_directory");
+            if !state.is_empty() && (!safe_name(state) || state == program) {
+                return Err("invalid executable state directory".into());
+            }
+            if rides {
+                crate::cron::inspect_rides(dir, name)?;
+            }
             if !m["companion"].is_null() {
                 companion_args(m, &program)?;
             }
             return Ok((vec![], m["custody"] == true, false));
         }
-        if legacy || !info.is_file() {
+        if !info.is_file() {
             return Err(
                 "only local data plugins and standalone session companions are supported".into(),
             );
         }
-        if m["binary"] != "roca" && m["binary"] != program {
+        if !legacy && m["binary"] != "roca" && m["binary"] != program {
             return Err(format!(
                 "{META} declares binary {} but the package supplies {program:?}",
                 m["binary"]
@@ -158,8 +163,11 @@ pub(super) fn inspect(dir: &Path, m: &Value) -> Result<(Vec<String>, bool, bool)
     if rides {
         crate::cron::inspect_rides(dir, name)?;
     }
-    if rides || !m["companion"].is_null() {
-        return Err("only local data-only plugins are supported".into());
+    if !m["companion"].is_null() {
+        if !dir.join(&program).is_file() {
+            return Err("companion executable is missing".into());
+        }
+        companion_args(m, &program)?;
     }
     if legacy {
         match text(m, "kind") {

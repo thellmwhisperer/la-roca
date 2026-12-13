@@ -15,7 +15,7 @@ use std::{
     process::{Command, Stdio},
 };
 type Result<T> = std::result::Result<T, String>;
-mod rides;
+pub(crate) mod rides;
 use chrono::DateTime;
 pub(crate) use rides::inspect_rides;
 use rides::load;
