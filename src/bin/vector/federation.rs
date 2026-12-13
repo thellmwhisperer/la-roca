@@ -311,6 +311,19 @@ fn metadata(conn: &Connection, key: &str) -> Result<String> {
         .optional()?
         .unwrap_or_default())
 }
+// Read both fields before comparing the configured model. A malformed
+// dimensions value is a corrupt index, even when its model is also stale.
+pub(super) fn index_meta(conn: &Connection) -> Result<(String, usize)> {
+    let model = metadata(conn, "model").map_err(|e| format!("read index model: {e}"))?;
+    let text = metadata(conn, "dimensions").map_err(|e| format!("read index dimensions: {e}"))?;
+    let dimensions = if text.is_empty() {
+        0
+    } else {
+        text.parse()
+            .map_err(|e| format!("index dimensions {text:?} is not a number: {e}"))?
+    };
+    Ok((model, dimensions))
+}
 #[path = "legacy.rs"]
 mod legacy;
 #[path = "schedule.rs"]
@@ -378,7 +391,7 @@ fn scan(
     if saved != owner && (!saved.is_empty() || !metadata(&tx, "model")?.is_empty()) {
         return Err(format!("vector sidecar owner is {saved}, want {owner}").into());
     }
-    let configured = metadata(&tx, "model")?;
+    let (configured, _) = index_meta(&tx)?;
     if !configured.is_empty() && configured != model && !rebuild {
         return Err("configured vector model does not match the index".into());
     }

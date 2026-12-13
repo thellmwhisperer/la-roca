@@ -373,17 +373,12 @@ fn ingest(
     let mut dims = 0usize;
     let mut model = crate::option(args, "--model")?.unwrap_or_default();
     if !empty {
-        let saved: String =
-            conn.query_row("SELECT value FROM meta WHERE key='model'", [], |r| r.get(0))?;
+        let (saved, dimensions) = crate::federation::index_meta(&conn)?;
         if !model.is_empty() && model != saved {
             return Err("configured vector model does not match the index".into());
         }
         model = saved;
-        dims = conn
-            .query_row("SELECT value FROM meta WHERE key='dimensions'", [], |r| {
-                r.get::<_, String>(0)
-            })?
-            .parse()?;
+        dims = dimensions;
         let mut existing=conn.prepare("SELECT source_id,text_column,chunk_index,id,fingerprint FROM chunks WHERE source_kind='sessions'")?;
         for item in existing.query_map([], |r| {
             Ok(((r.get(0)?, r.get(1)?, r.get(2)?), (r.get(3)?, r.get(4)?)))
@@ -430,7 +425,7 @@ fn ingest(
         }
         if dims == 0 {
             dims = vectors[0].len();
-            if dims == 0 || dims > 8192 || dims % 8 != 0 {
+            if dims == 0 || dims > 8192 || !dims.is_multiple_of(8) {
                 return Err("invalid embedding dimensions".into());
             }
             create(&tx, &model, dims)?;

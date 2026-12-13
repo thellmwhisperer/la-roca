@@ -977,6 +977,19 @@ fn TestQueryNamesTheCauseWhenTheIndexHasNoMetaTable() {
 
 #[test]
 fn TestReadIndexMetaReadsAFreshIndexAsNoModelAndRejectsBadDimensions() {
+    let fresh = Connection::open_in_memory().unwrap();
+    fresh
+        .execute_batch("CREATE TABLE meta(key TEXT PRIMARY KEY, value TEXT)")
+        .unwrap();
+    assert_eq!(index_meta(&fresh).unwrap(), (String::new(), 0));
+    fresh
+        .execute_batch("INSERT INTO meta VALUES ('model', 'm'), ('dimensions', 'eight')")
+        .unwrap();
+    let cause = index_meta(&fresh).unwrap_err().to_string();
+    assert!(
+        cause.contains("index dimensions \"eight\" is not a number"),
+        "{cause}"
+    );
     let f = Store::new();
     f.scan("");
     for dim in ["bad", "0"] {
