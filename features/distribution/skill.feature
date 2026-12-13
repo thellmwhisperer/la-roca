@@ -27,6 +27,16 @@ Feature: Distribution agent teaching
     And the operator installs the skill for "claude"
     Then the operator's lines survive, the product zone is canonical, and the registry records the skill
 
+  Scenario: An artifact the operator deleted is forgotten after one update
+    Given the operator deleted a registered prompt and removed a registered Claude authorship hook
+    When the operator runs two updates at the current release
+    Then the first update reports both removals once and the second reports neither
+
+  Scenario: Two runtimes that share one skill file are both current after an update
+    Given two runtimes share one skill file that an earlier release refreshed for only one runtime
+    When the operator updates La Roca with the shared skill
+    Then the update reports no edits and records the shared skill as current for both runtimes
+
   Scenario: Nothing is ever installed into an agent without being asked
     When the operator requests a skill install without choosing an agent or all agents
     Then the request fails and every agent home remains without the skill
