@@ -123,8 +123,12 @@ fn report_for(p: &Paths, force: bool, exe: &str) -> Result<Value> {
         {
             match refresh_hook(&path, &mut entry, exe, enabled, force) {
                 Ok(out) if out["missing"] == true => {
-                    diverged.push(out);
-                    continue;
+                    // Keep the withdrawal even if the whole settings file is
+                    // gone. A later refresh must not offer to install it again.
+                    if entry["withdrawn"] != true {
+                        diverged.push(out);
+                        entry["withdrawn"] = json!(true);
+                    }
                 }
                 Ok(out) if out["diverged"] == true => {
                     diverged.push(json!({"path":path,"hook":true}));
@@ -266,6 +270,7 @@ fn refresh_hook(
     let Some(item) = hooks::signing(&mut doc) else {
         return Ok(missing());
     };
+    entry.as_object_mut().unwrap().remove("withdrawn");
     let desired = json!(hooks::signing_command(exe));
     let mut result = json!({});
     if item["command"] != desired {
