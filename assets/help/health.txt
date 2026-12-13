@@ -1,0 +1,13 @@
+Non-destructive checks over live data
+
+Usage:
+  roca health [flags]
+
+Flags:
+  -h, --help           help for health
+      --max-rows int   sample rows per check
+
+Global Flags:
+      --db-path string   database to use
+      --json             JSON output
+      --read-only        refuse database, audit, and reconciliation writes

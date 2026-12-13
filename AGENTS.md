@@ -131,6 +131,13 @@ else is adjacent until proven core.
 The [adjacent-feature registry](.slop/dragons/README.md) owns dragon records,
 removal rules, and cost-check guidance.
 
+### Rust checkout
+
+Use `make build` for the complete executable and `make check` before delivery.
+The [source map](docs/architecture.md#what-lives-where) identifies the owner
+of each command. Run tests in disposable homes with the model offline.
+Keep the existing CLI, MCP and release file contracts when changing internals.
+
 ### Issues
 
 - An issue answers three questions and nothing else: what breaks, with the

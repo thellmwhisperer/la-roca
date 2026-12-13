@@ -1,0 +1,20 @@
+Print a plan per sibling group without changing the corpus. Use --apply to keep the copy with the most exchanges, then the most text, then the lowest session ID. Groups with different non-empty copies are listed as different.
+
+Usage:
+  roca dedup sessions [database] [flags]
+
+Flags:
+      --undo                      restore this OpenCode run from its verified backup
+      --opencode                  merge legacy local OpenCode IDs by native message ID
+      --backup-out string         create and verify a new VACUUM INTO snapshot
+      --backup-sha256 string      check the complete snapshot file before apply or undo
+      --backup string             verified snapshot for --opencode --apply
+      --expected-manifest string  SHA-256 from the OpenCode dry run
+      --run-id string             record the OpenCode merge under this unique ID
+      --apply   remove the listed copies in one transaction
+  -h, --help    help for sessions
+
+Global Flags:
+      --db-path string   database to use
+      --json             JSON output
+      --read-only        refuse database, audit, and reconciliation writes

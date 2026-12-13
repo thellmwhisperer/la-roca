@@ -1,0 +1,12 @@
+Classify the database by structure without touching it
+
+Usage:
+  roca schema status [flags]
+
+Flags:
+  -h, --help   help for status
+
+Global Flags:
+      --db-path string   database to use
+      --json             JSON output
+      --read-only        refuse database, audit, and reconciliation writes

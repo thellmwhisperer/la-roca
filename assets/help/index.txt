@@ -1,0 +1,15 @@
+Builds the full-text index.
+It is incremental: on an already indexed database it costs nothing, and
+`roca init` calls it on its own. Run it by hand to pick up memory that
+another process wrote.
+
+Usage:
+  roca index [flags]
+
+Flags:
+  -h, --help   help for index
+
+Global Flags:
+      --db-path string   database to use
+      --json             JSON output
+      --read-only        refuse database, audit, and reconciliation writes

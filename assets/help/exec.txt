@@ -1,0 +1,15 @@
+Natural companion of `playground --sql-only`: runs the SQL that command
+printed, under the same gate. What does not pass the gate does not touch the database.
+
+Usage:
+  roca exec <SELECT> [flags]
+
+Flags:
+  -h, --help             help for exec
+      --max-chars int    character budget per text field (default 500)
+      --timeout-ms int   statement budget in milliseconds; 0 uses the default 5s bound (default -1)
+
+Global Flags:
+      --db-path string   database to use
+      --json             JSON output
+      --read-only        refuse database, audit, and reconciliation writes

@@ -1,0 +1,6 @@
+
+{"type":"user","timestamp":"2026-08-01T10:00:00Z","cwd":"/w/demo","message":{"content":"how many adapters are there"}}
+{"type":"assistant","timestamp":"2026-08-01T10:00:02Z","message":{"model":"fixture-claude-model","usage":{"input_tokens":10,"cache_creation_input_tokens":5,"cache_read_input_tokens":20,"output_tokens":7},"content":[{"type":"thinking","thinking":"there are nine"},{"type":"text","text":"nine"},{"type":"tool_use","id":"t1","name":"Grep","input":{"pattern":"adapter"}}]}}
+{"type":"user","timestamp":"2026-08-01T10:00:03Z","message":{"content":[{"type":"tool_result","tool_use_id":"t1","is_error":false}]}}
+{"type":"user","timestamp":"2026-08-01T10:00:20Z","message":{"content":[{"type":"text","text":"and none is lost"}]}}
+{"type":"assistant","timestamp":"2026-08-01T10:00:21Z","message":{"content":[{"type":"text","text":"none"}]}}

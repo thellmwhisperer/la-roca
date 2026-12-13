@@ -1,112 +1,97 @@
-# What the slop gate measures in this repository.
-#
-# Two duplication scopes, measured independently so production code cannot
-# hide inside the test scope. Both sweep from the repository root because the
-# product's code lives in several roots (`cmd/`, `internal/`, `pkg/`, `plugins/`,
-# and for tests also `scripts/` and `test/`) and a clone copied from a command
-# into a package, or from the core into a plugin, is exactly the kind the gate
-# exists to catch: scoping per directory would make it invisible.
-#
-# `features/` is the frozen Gherkin contract and is not duplication input;
-# `bin/`, `dist/` and `.tmp/` are build output and gate caches. Embedded data
-# stays visible to the public-surface census even though the Go scopes do not
-# select it.
 schema: 1
-
 detector:
   name: jscpd
-  version: "4.2.5" # must match the detector linked into the binary
-
+  version: 4.2.5
 defaults:
-  format: go
+  format: rust
   mode: mild
   min_lines: 5
   min_tokens: 50
-
 global_ignore:
-  - "**/.git/**"
-  - "**/.tmp/**"
-  - "**/.worktrees/**"
-  # Agent-runtime state a coding agent drops in a checkout. `.gitignore` calls it
-  # "never product content", and a census that walks it measures somebody's
-  # node_modules: 31 vendored READMEs counted as orphaned public markdown.
-  - "**/.opencode/**"
-  - "**/.claude/**"
-  - "**/.agents/**"
-  - "bin/**"
-  - "dist/**"
-  - "features/**"
-
+- '**/.git/**'
+- '**/.tmp/**'
+- '**/.worktrees/**'
+- '**/.opencode/**'
+- '**/.claude/**'
+- '**/.agents/**'
+- bin/**
+- dist/**
+- features/**
+- '**/target/**'
+- '**/.scratch/**'
 scopes:
-  # Everything the shipped binary is made of.
-  go_production:
+  rust_production:
     scan_path: .
-    pattern: "{cmd,internal,pkg,plugins}/**/*.go"
+    pattern: '{build.rs,src/**/*.rs}'
     ignore:
-      - "**/*_test.go"
-
-  # The suites and the Gherkin step harness. Fixture-shaped repetition is
-  # cheaper here than in production, so it gets its own ceiling and never
-  # subsidises the production one.
-  go_tests:
+    - src/**/tests.rs
+  rust_tests:
     scan_path: .
-    pattern: "{cmd/**/*_test.go,internal/**/*_test.go,pkg/**/*_test.go,plugins/**/*_test.go,scripts/**/*_test.go,test/**/*.go}"
-
-# Orphan scopes are repository surfaces, not language scans. A new public
-# surface starts as active debt until something outside itself consumes it;
-# the committed ceiling makes that addition fail closed.
+    pattern: '{tests/**/*.rs,src/**/tests.rs}'
 orphan_scopes:
   markdown:
-    files: ["**/*.md"]
-    # `plugins/vector/` is an independent module whose README is that module's
-    # own entry point, and the kernel's public documentation deliberately does
-    # not advertise it. The exemption names that one file: every other plugin
-    # README is a new public surface and stays active debt until something
-    # outside itself consumes it.
-    ignore: ["plugins/vector/README.md"]
-
+    files:
+    - '**/*.md'
   public_surfaces:
     files:
-      - "internal/distribution/cli/*.go"
-      - "internal/distribution/mcpplug/tools.go"
-      - "data/*.{sql,yaml}"
-      - "internal/distribution/skill/agents.md"
-    ignore:
-      - "**/*_test.go"
-      # Internal doctor helpers; models.go owns the command registration.
-      - "internal/distribution/cli/doctor_snapshots.go"
-      - "internal/distribution/cli/doctor_vector.go"
-      - "internal/distribution/cli/execution_log.go"
-      - "internal/distribution/cli/ingest_progress.go"
-      - "internal/distribution/cli/reconcile.go"
-      - "internal/distribution/cli/render.go"
-      - "internal/distribution/cli/style.go"
-      # Internal resident dispatch helpers; cli.go owns the public seam.
-      - "internal/distribution/cli/resident.go"
-      - "internal/distribution/cli/vector_query_resident.go"
-
-# Claims select the same registered capability files. Any new registrator or
-# embedded asset is therefore rejected until it points at a surviving scenario.
+    - src/main.rs
+    - src/session/skills/artifacts.rs
+    - src/usage.rs
+    - src/ingest.rs
+    - src/session/hooks.rs
+    - src/session.rs
+    - src/session/hooks/roca-session.js
+    - src/runtime.rs
+    - src/session/hooks/roca-session.ts
+    - src/session/hooks/zcode.rs
+    - src/mcp.rs
+    - src/memory.rs
+    - src/doctor.rs
+    - src/db/migration.rs
+    - src/packages/playground.rs
+    - src/mcp/resident.rs
+    - src/mcp/config.rs
+    - src/session/skills.rs
+    - src/uninstall.rs
+    - src/update.rs
+    - src/mcp/tools.json
+    - src/db/schema/layers.sql
+    - src/db/schema/schema.sql
+    - src/db/schema/search.sql
+    - src/db/schema/vector_changes.sql
+    - src/ingest/skills/agents.md
 claims:
   file: .slop/claims.yml
   surfaces:
     commands_and_flags:
-      files: ["internal/distribution/cli/*.go", "internal/distribution/cli/hooks/*.go"]
-      ignore:
-        - "**/*_test.go"
-        - "internal/distribution/cli/doctor_snapshots.go"
-        - "internal/distribution/cli/doctor_vector.go"
-        - "internal/distribution/cli/execution_log.go"
-        - "internal/distribution/cli/ingest_progress.go"
-        - "internal/distribution/cli/reconcile.go"
-        - "internal/distribution/cli/render.go"
-        - "internal/distribution/cli/style.go"
-        # Internal resident dispatch helpers; cli.go owns the public seam.
-        - "internal/distribution/cli/resident.go"
-        - "internal/distribution/cli/vector_query_resident.go"
+      files:
+      - src/main.rs
+      - src/session/skills/artifacts.rs
+      - src/usage.rs
+      - src/ingest.rs
+      - src/session/hooks.rs
+      - src/session.rs
+      - src/session/hooks/roca-session.js
+      - src/runtime.rs
+      - src/session/hooks/roca-session.ts
+      - src/session/hooks/zcode.rs
+      - src/mcp.rs
+      - src/memory.rs
+      - src/doctor.rs
+      - src/db/migration.rs
+      - src/packages/playground.rs
+      - src/mcp/resident.rs
+      - src/mcp/config.rs
+      - src/session/skills.rs
+      - src/uninstall.rs
+      - src/update.rs
     mcp_tools:
-      files: ["internal/distribution/mcpplug/tools.go"]
+      files:
+      - src/mcp/tools.json
     embedded_assets:
       files:
-        - "data/*.{sql,yaml}"
-        - "internal/distribution/skill/agents.md"
+      - src/db/schema/layers.sql
+      - src/db/schema/schema.sql
+      - src/db/schema/search.sql
+      - src/db/schema/vector_changes.sql
+      - src/ingest/skills/agents.md

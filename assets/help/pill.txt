@@ -1,0 +1,20 @@
+Load active pills for the current project
+
+Usage:
+  roca pill [flags]
+  roca pill [command]
+
+Available Commands:
+  delete      Delete every stored version of a pill slug
+  show        Load one complete pill by slug
+
+Flags:
+  -h, --help             help for pill
+      --project string   project scope (default: basename of the working directory)
+
+Global Flags:
+      --db-path string   database to use
+      --json             JSON output
+      --read-only        refuse database, audit, and reconciliation writes
+
+Use "roca pill [command] --help" for more information about a command.

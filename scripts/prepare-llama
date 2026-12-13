@@ -1,0 +1,12 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")/.."
+dir=${ROCA_LLAMA_DIR:-.scratch/llama.cpp}
+rev=$(cat native/revision)
+if [ ! -d "$dir/.git" ]; then
+  mkdir -p "$dir"
+  git init "$dir"
+  git -C "$dir" fetch --depth=1 https://github.com/ggml-org/llama.cpp "$rev"
+  git -C "$dir" checkout --detach FETCH_HEAD
+fi
+test "$(git -C "$dir" rev-parse HEAD)" = "$rev"

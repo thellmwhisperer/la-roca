@@ -1,0 +1,12 @@
+Withdraw a runtime's La Roca hooks, leaving its other settings in place
+
+Usage:
+  roca hooks uninstall [runtime] [flags]
+
+Flags:
+  -h, --help   help for uninstall
+
+Global Flags:
+      --db-path string   database to use
+      --json             JSON output
+      --read-only        refuse database, audit, and reconciliation writes

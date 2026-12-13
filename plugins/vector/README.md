@@ -1,8 +1,7 @@
 # roca-vector
 
 `roca-vector` is the optional executable plugin for local semantic retrieval.
-Its implementation is a separate Go module and binary: core has no import of
-that module, built-in vector command, or index dependency. The plugin reads
+It is a separate Rust executable in the same Cargo package. The plugin reads
 kernel-registered database surfaces through one read-only core reader process
 per ingest or query operation, under the same SQL gate as `roca exec`, and keeps only
 embeddings, fingerprints, and stable source locators in adjacent
@@ -24,9 +23,9 @@ release artefacts for explicit plugin-package workflows.
 Contributors can still exercise the package locally:
 
 ```sh
-make -C plugins/vector check
-make -C plugins/vector package
-roca plugin install .tmp/vector-package
+make vector-plugin
+make build
+bin/roca-vector --version
 ```
 
 ## Use
@@ -78,15 +77,5 @@ after dispatch: `roca vector --db-path /path/to/roca.db query "..."`.
 
 ## Retrieval gate
 
-The withdrawn laboratory implementation established the minimum useful bar
-over five paired runs with `qwen3-embedding:4b`: hit@5 rose from 50.0% to 87.5%
-and zero-result rate fell from 33.3% to 0.0%. The opt-in live test repeats a
-synthetic vocabulary-gap suite against the configured local model:
-
-```sh
-ROCA_VECTOR_LIVE_EVAL=1 go test ./internal/vector -run TestLiveRetrievalQuality -v
-```
-
-On 2026-08-14 the isolated plugin scored hit@5 100.0% (8/8) with 0.0%
-zero-result queries (0/8) using its default `nomic-embed-text-v2-moe` model,
-above the laboratory bar.
+The [native test instructions](../../CONTRIBUTING.md#build-and-test) describe
+the local public equivalence fixture and the synthetic deadline checks.

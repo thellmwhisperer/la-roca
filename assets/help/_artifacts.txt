@@ -1,0 +1,12 @@
+Usage:
+  roca _artifacts [flags]
+
+Flags:
+      --executable string   absolute roca binary path
+      --force               replace edited SYSTEM zones
+  -h, --help                help for _artifacts
+
+Global Flags:
+      --db-path string   database to use
+      --json             JSON output
+      --read-only        refuse database, audit, and reconciliation writes

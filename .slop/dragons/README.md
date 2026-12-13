@@ -16,13 +16,13 @@ documented and still in the product; later wave tickets flip them to
 matching paths; `**` crosses directory boundaries (D1 scopes published-binary
 lookups to internal test files). Unscoped literals keep their global scope.
 
-The gate uses the existing Go YAML decoder, including quoted escapes and inline
+The gate uses the Ruby safe YAML decoder, including quoted escapes and inline
 lists. Every removed record must have a non-empty forbid. It scans Git-tracked
-files in the source/fixture roots declared once in `check_test.go`, including
+files in the source/fixture roots declared once in `scripts/check-dragons.rb`, including
 Makefile and extensionless sources. The register and dive evidence documents
 are outside that product scope; a source directory named `dragons` is still
 checked. There is no scan-root argument. The synthetic test executes the same
-gate on versioned clean and reintroduced fixtures.
+gate on clean and reintroduced content.
 
 Mark `removed` only when the forbid is absent from the tree being checked.
 [CONTRIBUTING.md](../../CONTRIBUTING.md#build-and-test) owns cost-check

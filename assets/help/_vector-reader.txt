@@ -1,0 +1,10 @@
+Usage:
+  roca _vector-reader [flags]
+
+Flags:
+  -h, --help   help for _vector-reader
+
+Global Flags:
+      --db-path string   database to use
+      --json             JSON output
+      --read-only        refuse database, audit, and reconciliation writes

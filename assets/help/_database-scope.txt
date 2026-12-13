@@ -1,0 +1,11 @@
+Usage:
+  roca _database-scope [flags]
+
+Flags:
+      --databases string   comma list of attached database names to narrow the default federation, or all
+  -h, --help               help for _database-scope
+
+Global Flags:
+      --db-path string   database to use
+      --json             JSON output
+      --read-only        refuse database, audit, and reconciliation writes

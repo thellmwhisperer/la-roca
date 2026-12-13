@@ -1,0 +1,13 @@
+Run one train or preview its gates
+
+Usage:
+  roca cron run [train] [flags]
+
+Flags:
+      --dry-run   preview ride order and gate status without executing or recording
+  -h, --help      help for run
+
+Global Flags:
+      --db-path string   database to use
+      --json             JSON output
+      --read-only        refuse database, audit, and reconciliation writes

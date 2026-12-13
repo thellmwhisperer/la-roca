@@ -1,0 +1,21 @@
+Write one memory
+
+Usage:
+  roca store [flags]
+
+Flags:
+      --agent string      writing agent harness (primary CLI identity path)
+      --content string    the content of the memory
+  -h, --help              help for store
+      --layer string      the layer the memory belongs to
+      --metadata string   structured tags, as a JSON object
+      --model string      writing model (primary CLI identity path)
+      --origin string     who creates it: human, agent, cron or plugin:<name>
+      --project string    project scope (omit for global)
+      --status string     active, pending or resolved
+      --supersedes int    id of the memory this one replaces
+
+Global Flags:
+      --db-path string   database to use
+      --json             JSON output
+      --read-only        refuse database, audit, and reconciliation writes

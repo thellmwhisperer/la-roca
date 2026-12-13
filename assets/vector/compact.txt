@@ -1,0 +1,11 @@
+Repack live embeddings into dense storage pages
+
+Usage:
+  roca-vector compact [flags]
+
+Flags:
+  -h, --help   help for compact
+
+Global Flags:
+      --db-path string   La Roca database selected by the core CLI
+      --json             JSON output

@@ -1,0 +1,13 @@
+Load one complete pill by slug
+
+Usage:
+  roca pill show <slug> [flags]
+
+Flags:
+  -h, --help             help for show
+      --project string   project scope (default: basename of the working directory)
+
+Global Flags:
+      --db-path string   database to use
+      --json             JSON output
+      --read-only        refuse database, audit, and reconciliation writes

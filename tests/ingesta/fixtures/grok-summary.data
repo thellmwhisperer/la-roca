@@ -1,0 +1,20 @@
+{
+  "info": {"id": "22222222-3333-4444-5555-666666666666", "cwd": "/w/demo"},
+  "session_summary": "Synthetic Grok fixture.",
+  "created_at": "2026-08-01T14:00:00.123456Z",
+  "updated_at": "2026-08-01T14:00:30Z",
+  "last_active_at": "2026-08-01T14:00:30Z",
+  "num_messages": 6,
+  "num_chat_messages": 6,
+  "current_model_id": "grok-fixture-model",
+  "git_root_dir": "/w/demo",
+  "git_remotes": ["https://synthetic.example/la-roca"],
+  "head_commit": "0123456789abcdef",
+  "head_branch": "main",
+  "agent_name": "grok-build",
+  "sandbox_profile": "off",
+  "reasoning_effort": "high",
+  "request_id": "req-fixture",
+  "chat_format_version": 1,
+  "generated_title": "the ninth fixture"
+}

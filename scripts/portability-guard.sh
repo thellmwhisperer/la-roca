@@ -3,7 +3,7 @@
 # it. The roots are configuration, never constants.
 #
 # Fails the build when an absolute user, mounted-volume or specific-home path
-# shows up in cmd/ or internal/. The tests are left out on purpose: a fixture
+# shows up in src/ or native/. The tests are left out on purpose: a fixture
 # may name paths, a binary may not.
 set -euo pipefail
 
@@ -18,10 +18,7 @@ patterns=(
 
 failures=0
 for pattern in "${patterns[@]}"; do
-  # The _test.go files are excluded: the guard protects the product, not the
-  # scaffolding.
-  found=$(grep -rnE "$pattern" cmd internal --include='*.go' \
-    | grep -v '_test\.go:' || true)
+  found=$(grep -rnE --include='*.rs' --include='*.cpp' "$pattern" src native || true)
   if [ -n "$found" ]; then
     echo "portability guard: absolute machine path in production"
     echo "$found"

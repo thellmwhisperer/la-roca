@@ -1,0 +1,8 @@
+{"method":"session/update","params":{"sessionId":"33333333-4444-5555-6666-777777777777","update":{"sessionUpdate":"tool_call_update"}},"timestamp":1785596399}
+{"params":{"sessionId":"33333333-4444-5555-6666-777777777777","update":{}},"timestamp":1785596399}
+{"method":"session/update","params":{"sessionId":"33333333-4444-5555-6666-777777777777","update":{"sessionUpdate":"user_message_chunk","content":{"type":"image","mimeType":"image/png"},"_meta":{"promptIndex":1}}},"timestamp":1785596400}
+{"method":"session/update","params":{"sessionId":"33333333-4444-5555-6666-777777777777","update":{"sessionUpdate":"user_message_chunk","content":{"type":"text","text":"question"},"_meta":{"promptIndex":1}}},"timestamp":1785596400}
+{"method":"session/update","params":{"sessionId":"33333333-4444-5555-6666-777777777777","update":{"sessionUpdate":"tool_call","toolCallId":"t1","title":"Read a file"}},"timestamp":1785596401}
+{"method":"session/update","params":{"sessionId":"33333333-4444-5555-6666-777777777777","update":{"sessionUpdate":"mystery"}},"timestamp":1785596401}
+{"method":"session/update","params":{"sessionId":"33333333-4444-5555-6666-777777777777","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"image","mimeType":"image/png"}}},"timestamp":1785596402}
+{"method":"session/update","params":{"sessionId":"33333333-4444-5555-6666-777777777777","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"answer"}}},"timestamp":1785596403}

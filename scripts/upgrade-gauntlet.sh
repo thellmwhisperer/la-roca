@@ -4,7 +4,7 @@ set -euo pipefail
 
 cd "$(dirname "$0")/.."
 
-versions_file="internal/distribution/release/testdata/upgrade/versions.txt"
+versions_file="testdata/upgrade/versions.txt"
 
 versions=()
 while IFS= read -r listed || [ -n "$listed" ]; do
@@ -69,13 +69,13 @@ run_roca() {
   home="$1"
   shift
   env -i HOME="$home" PATH=/usr/bin:/bin ROCA_MODELS_ORDER=none \
-    ROCA_ALLOW_HOME_MIGRATE=1 \
+    ${LLVM_PROFILE_FILE:+LLVM_PROFILE_FILE="$LLVM_PROFILE_FILE"} ROCA_ALLOW_HOME_MIGRATE=1 \
     "$binary" --db-path "$home/.roca/roca.db" --json "$@"
 }
 
 run_fixture() {
   version="$1"
-  fixture="internal/distribution/release/testdata/upgrade/homes/$version.tar.gz"
+  fixture="testdata/upgrade/homes/$version.tar.gz"
   mkdir -p .tmp
   work="$(mktemp -d ".tmp/upgrade-gauntlet.${version}.XXXXXX")"
   workdirs+=("$work")

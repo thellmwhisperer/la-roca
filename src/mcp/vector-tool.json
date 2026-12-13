@@ -1,0 +1,38 @@
+{
+  "description": "Fast semantic search over local memory. Pass a short first-person phrase or a bare word, and how many hits (default 10, max 100). This is the semantic leg alone: no full-text scan and no fusion. Use roca_query only when exact terms matter.",
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "query": {
+        "type": "string",
+        "description": "short first-person phrase or bare word"
+      },
+      "question": {
+        "type": "string",
+        "description": "alias of query"
+      },
+      "text": {
+        "type": "string",
+        "description": "alias of query"
+      },
+      "k": {
+        "type": "integer",
+        "description": "number of nearest results, default 10, max 100"
+      },
+      "limit": {
+        "type": "integer",
+        "description": "alias of k"
+      },
+      "top": {
+        "type": "integer",
+        "description": "alias of k"
+      },
+      "databases": {
+        "type": "string",
+        "description": "comma list of attached database names (corpus,ops), or all"
+      }
+    },
+    "additionalProperties": false
+  },
+  "name": "roca_vector_query"
+}

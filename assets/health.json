@@ -1,0 +1,32 @@
+{
+  "ghost_sessions": {
+    "count": "SELECT COUNT(*) FROM sessions WHERE started_at IS NULL AND ended_at IS NULL AND (EXISTS (SELECT 1 FROM exchanges e WHERE e.session_id = sessions.session_id) OR EXISTS (SELECT 1 FROM tool_uses t WHERE t.session_id = sessions.session_id))",
+    "sample": "SELECT session_id, source_agent, project FROM sessions WHERE started_at IS NULL AND ended_at IS NULL AND (EXISTS (SELECT 1 FROM exchanges e WHERE e.session_id = sessions.session_id) OR EXISTS (SELECT 1 FROM tool_uses t WHERE t.session_id = sessions.session_id)) ORDER BY session_id LIMIT ?",
+    "summary": "Sessions with activity and no start or end timestamp."
+  },
+  "orphan_supersedes": {
+    "count": "SELECT COUNT(*) FROM memories WHERE supersedes IS NOT NULL AND supersedes NOT IN (SELECT id FROM memories)",
+    "sample": "SELECT id, supersedes FROM memories WHERE supersedes IS NOT NULL AND supersedes NOT IN (SELECT id FROM memories) ORDER BY id LIMIT ?",
+    "summary": "Memories whose supersedes pointer references a memory that is not there."
+  },
+  "physical_alias_layer_rows": {
+    "count": "SELECT COUNT(*) FROM memories m JOIN layers l ON l.name = m.layer WHERE l.alias_of IS NOT NULL",
+    "sample": "SELECT m.layer, l.alias_of, COUNT(*) AS count FROM memories m JOIN layers l ON l.name = m.layer WHERE l.alias_of IS NOT NULL GROUP BY m.layer, l.alias_of ORDER BY count DESC, m.layer ASC LIMIT ?",
+    "summary": "Memories stored under an alias layer instead of the physical one."
+  },
+  "runtime_layers_not_in_registry": {
+    "count": "SELECT COUNT(*) FROM ( SELECT m.layer FROM memories m LEFT JOIN layers l ON l.name = m.layer WHERE l.name IS NULL GROUP BY m.layer)",
+    "sample": "SELECT m.layer, COUNT(*) AS count FROM memories m LEFT JOIN layers l ON l.name = m.layer WHERE l.name IS NULL GROUP BY m.layer ORDER BY count DESC, m.layer ASC LIMIT ?",
+    "summary": "Layers present in the data and absent from the layer registry."
+  },
+  "test_metadata_rows": {
+    "count": "SELECT COUNT(*) FROM memories WHERE json_valid(metadata) AND json_extract(metadata, '$._test') IN (1, 'true', 'True')",
+    "sample": "SELECT id, layer, source_agent FROM memories WHERE json_valid(metadata) AND json_extract(metadata, '$._test') IN (1, 'true', 'True') ORDER BY id LIMIT ?",
+    "summary": "Live memories carrying the metadata a test leaves behind."
+  },
+  "test_source_agent_rows": {
+    "count": "SELECT COUNT(*) FROM memories WHERE source_agent IN ('test-agent', 'test')",
+    "sample": "SELECT source_agent, COUNT(*) AS count FROM memories WHERE source_agent IN ('test-agent', 'test') GROUP BY source_agent ORDER BY source_agent LIMIT ?",
+    "summary": "Live memories written by a test agent."
+  }
+}

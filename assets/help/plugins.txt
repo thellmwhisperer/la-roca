@@ -1,0 +1,12 @@
+List neighbor plugin executables on PATH
+
+Usage:
+  roca plugins [flags]
+
+Flags:
+  -h, --help   help for plugins
+
+Global Flags:
+      --db-path string   database to use
+      --json             JSON output
+      --read-only        refuse database, audit, and reconciliation writes

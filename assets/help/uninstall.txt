@@ -1,0 +1,20 @@
+Unlinks the binary, withdraws La Roca's entry from every agent
+configuration it was declared in, and asks whether to keep the database.
+
+The purge converges over the state it finds: it runs on a machine a
+previous attempt left halfway, it can be run twice, and it deletes nothing
+La Roca did not create. Whatever it refuses to delete is named, with the
+reason, so the operator can finish the job themselves.
+
+Usage:
+  roca uninstall [flags]
+
+Flags:
+  -h, --help        help for uninstall
+      --keep-data   remove the binary and keep the database
+      --purge       remove the binary and the data
+
+Global Flags:
+      --db-path string   database to use
+      --json             JSON output
+      --read-only        refuse database, audit, and reconciliation writes

@@ -31,8 +31,8 @@ init_home() {
   mkdir -p "$home/.roca" "$home/tmp" "$home/bin"
   cp "$roca" "$home/bin/roca"
   chmod +x "$home/bin/roca"
-  if [ -x .tmp/roca-vector-native ]; then
-    cp .tmp/roca-vector-native "$home/bin/roca-vector"
+  if [ -x target/release/roca-vector ]; then
+    cp target/release/roca-vector "$home/bin/roca-vector"
     chmod +x "$home/bin/roca-vector"
   fi
   env -i HOME="$home" PATH="$home/bin:/usr/bin:/bin" TMPDIR="$home/tmp" ROCA_MODELS_ORDER=none \
@@ -67,7 +67,7 @@ copy_sources() {
 apply_sql() {
   local db="$1"
   local sql="$2"
-  go run scripts/e2e-federation-sql.go "$db" "$sql"
+  cargo run --locked --bin fixture -- seed "$db" "$sql"
 }
 
 run_roca() {
@@ -188,7 +188,7 @@ for path in root.rglob("*"):
         path.write_text(normalize(path.read_text()))
 dbs = [str(p) for p in root.rglob("*.db")]
 if dbs:
-    subprocess.run(["go", "run", "scripts/freeze-upgrade-vacuum.go", *dbs], check=True)
+    subprocess.run(["cargo", "run", "--locked", "--bin", "fixture", "--", "compact", *dbs], check=True)
 
 dest = pathlib.Path("testdata/e2e-federation/frozen")
 if dest.exists():

@@ -1,0 +1,13 @@
+Resume and verify DATA SPLIT custody migration
+
+Usage:
+  roca migrate [flags]
+
+Flags:
+  -h, --help     help for migrate
+      --status   report the DATA SPLIT custody ledger read-only and exit
+
+Global Flags:
+      --db-path string   database to use
+      --json             JSON output
+      --read-only        refuse database, audit, and reconciliation writes
