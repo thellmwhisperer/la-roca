@@ -1,6 +1,6 @@
 [package]
 name = "roca"
-version = "1.97.0"
+version = "1.97.1"
 edition = "2024"
 license = "MIT"
 default-run = "roca"
