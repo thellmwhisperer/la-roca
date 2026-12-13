@@ -197,7 +197,7 @@ pub(super) fn inspect(dir: &Path, m: &Value) -> Result<(Vec<String>, bool, bool)
     ))
 }
 
-fn validate(m: &Value) -> Result<()> {
+pub(crate) fn validate(m: &Value) -> Result<()> {
     keys(
         m,
         "schema name version binary databases semantic vector verbs capabilities companion",
@@ -223,6 +223,9 @@ fn validate(m: &Value) -> Result<()> {
     }
     if !safe_file(binary) {
         return Err(format!("{META} has invalid binary {binary:?}"));
+    }
+    if !m["companion"].is_null() {
+        companion_args(m, binary)?;
     }
     let databases = array(&m["databases"]);
     if databases.is_empty() {
@@ -564,6 +567,8 @@ pub(crate) fn legacy_semantics(dir: &Path) -> Result<Value> {
     }
     if let Some(a) = doc["attachment"].as_str() {
         attachment(a, "semantic.yaml")?
+    } else {
+        doc["attachment"] = json!("on-demand");
     }
     semantic(&doc, "semantic.yaml")?;
     Ok(doc)
@@ -586,3 +591,7 @@ fn legacy_data(dir: &Path) -> Result<(String, bool)> {
     }
     Ok((dbs.remove(0), doc["custody"] == true))
 }
+
+#[cfg(test)]
+#[path = "../../tests/service/declarations.rs"]
+mod declarations_tests;
