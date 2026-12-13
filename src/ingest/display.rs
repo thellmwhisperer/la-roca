@@ -282,9 +282,7 @@ fn outcome_lines(report: &Value, verbose: bool) -> Vec<String> {
             ));
         }
     } else if !discards.is_empty() {
-        lines.push(format!(
-            "  detail: run `roca ingest --verbose` for up to 100 records and paths; the ingest log has the full run report"
-        ));
+        lines.push("  detail: run `roca ingest --verbose` for up to 100 records and paths; the ingest log has the full run report".to_owned());
     }
     lines
 }

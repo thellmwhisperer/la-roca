@@ -201,13 +201,11 @@ pub fn update(root: &Path, cmd: &str, install: bool) -> Result<Value> {
         if install && !present {
             groups.push(json!({"hooks":[hook]}))
         }
-        if !install && present {
-            if groups.is_empty() && owner.owns("hooks.events.SessionStart") {
-                v["hooks"]["events"]
-                    .as_object_mut()
-                    .unwrap()
-                    .shift_remove("SessionStart");
-            }
+        if !install && present && groups.is_empty() && owner.owns("hooks.events.SessionStart") {
+            v["hooks"]["events"]
+                .as_object_mut()
+                .unwrap()
+                .shift_remove("SessionStart");
         }
     }
     if install {

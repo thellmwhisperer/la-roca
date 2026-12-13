@@ -4,12 +4,12 @@ use crate::Invocation;
 
 #[test]
 fn TestSkillTeachesOnlyCommandsTheCLIHas() {
+    let inline = regex::Regex::new(r"\x60(roca [^\x60]+)\x60").unwrap();
     for body in [
         include_str!("../../src/ingest/skills/agents.md"),
         include_str!("../../src/ingest/skills/OPERATIONS.md"),
         include_str!("../../src/ingest/skills/VECTOR.md"),
     ] {
-        let inline = regex::Regex::new(r"\x60(roca [^\x60]+)\x60").unwrap();
         let mut lines = body
             .lines()
             .filter(|x| x.starts_with("roca "))

@@ -388,10 +388,7 @@ impl Report {
                 if matches!(
                     e.kind(),
                     io::ErrorKind::NotFound | io::ErrorKind::DirectoryNotEmpty
-                ) =>
-            {
-                ()
-            }
+                ) => {}
             Err(e) => self.errors.push(
                 format!("delete {file:?}: remove {file:?}: {}", system_error(&e)).replace('"', ""),
             ),

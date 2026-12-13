@@ -317,7 +317,8 @@ pub(super) fn render(v: &Value, explore: bool, mcp: bool) -> String {
             v["max_chars"].as_u64().unwrap_or_default() as usize,
         ));
     }
-    if !explore && !(count == 1 && v["columns"].as_array().is_some_and(|c| c.len() == 1)) {
+    let scalar = count == 1 && v["columns"].as_array().is_some_and(|c| c.len() == 1);
+    if !explore && !scalar {
         let help = match (mcp, count == 0) {
             (true, true) => toon::help(&[
                 "Call roca_query again with shorter keywords to broaden the search",

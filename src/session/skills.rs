@@ -143,7 +143,7 @@ pub(super) fn run(c: &Invocation, p: &Paths) -> Result<()> {
             ));
         }
         let names = runtimes.join(", ");
-        if c.has("all") == (!c.args.is_empty()) {
+        if c.has("all") != c.args.is_empty() {
             return Err(format!("name one runtime ({names}) or ask for --all"));
         }
         let _ = db::config_toml(p)?;
