@@ -684,3 +684,5 @@ mod companion;
 mod playground;
 #[path = "resident.rs"]
 mod resident;
+#[path = "vectors.rs"]
+mod vectors;

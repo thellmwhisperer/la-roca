@@ -8,12 +8,6 @@ use super::{
 };
 
 use roca::platform::fs::OpenOptionsExt;
-#[cfg(unix)]
-use roca::platform::fs::PermissionsExt;
-use roca::platform::{
-    fs::{DirBuilderExt, MetadataExt},
-    net::{UnixListener, UnixStream},
-};
 use serde_json::{Value, json};
 use std::{
     env, fs,
@@ -22,7 +16,6 @@ use std::{
     process::{Command, Stdio},
     time::Instant,
 };
-use std::{sync::Mutex, thread, time::Duration};
 #[path = "../../vector_client.rs"]
 pub(super) mod wire;
 
@@ -182,82 +175,22 @@ impl<'a> Session<'a> {
         Ok(())
     }
 }
-fn duration(value: &str) -> Option<Duration> {
-    for (suffix, scale) in [("ms", 0.001), ("s", 1.), ("m", 60.), ("h", 3600.)] {
-        if let Some(n) = value.strip_suffix(suffix) {
-            let d = Duration::try_from_secs_f64(n.parse::<f64>().ok()? * scale).ok()?;
-            return (!d.is_zero()).then_some(d);
-        }
-    }
-    None
-}
-struct Socket<'a>(&'a Path, u64);
-impl Drop for Socket<'_> {
-    fn drop(&mut self) {
-        if fs::symlink_metadata(self.0).is_ok_and(|m| m.ino() == self.1) {
-            let _ = fs::remove_file(self.0);
-        }
-    }
-}
+#[path = "../../vector_listener.rs"]
+mod listener;
 pub fn serve(dir: &Directories, db: &str, args: &mut Vec<String>) -> Result<()> {
     let path = super::option(args, "--listen")?.unwrap_or_default();
     if path.is_empty() {
         return Session::native(dir, db, true)?.serve(io::stdin().lock(), io::stdout().lock());
     }
-    let idle = super::option(args, "--idle")?
-        .or_else(|| env::var("ROCA_VECTOR_RESIDENT_IDLE").ok())
-        .and_then(|s| duration(&s))
-        .unwrap_or(Duration::from_secs(300));
-    let path = Path::new(&path);
-    if UnixStream::connect(path).is_ok() {
-        return Ok(());
-    }
-    if let Some(parent) = path.parent() {
-        fs::DirBuilder::new()
-            .recursive(true)
-            .mode(0o700)
-            .create(parent)
-            .map_err(err)?;
-    }
-    if wire::private(path, true) {
-        fs::remove_file(path).map_err(err)?
-    }
-    let listener = UnixListener::bind(path).map_err(err)?;
-    let _socket = Socket(path, fs::symlink_metadata(path).map_err(err)?.ino());
-    #[cfg(unix)]
-    fs::set_permissions(path, fs::Permissions::from_mode(0o600)).map_err(err)?;
-    listener.set_nonblocking(true).map_err(err)?;
-    let session = Session::native(dir, db, true)?;
-    let activity = Mutex::new((0usize, Instant::now()));
-    thread::scope(|scope| {
-        loop {
-            match listener.accept() {
-                Ok((stream, _)) => {
-                    // Darwin can inherit O_NONBLOCK from the listener. A
-                    // connection must wait for the next request between turns.
-                    stream.set_nonblocking(false).map_err(err)?;
-                    activity.lock().unwrap().0 += 1;
-                    let (session, activity) = (&session, &activity);
-                    scope.spawn(move || {
-                        if let Ok(reader) = stream.try_clone() {
-                            let _ = session.serve(io::BufReader::new(reader), stream);
-                        }
-                        let mut a = activity.lock().unwrap();
-                        a.0 -= 1;
-                        a.1 = Instant::now();
-                    });
-                }
-                Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
-                    let (active, last) = *activity.lock().unwrap();
-                    if active == 0 && last.elapsed() >= idle {
-                        break Ok(());
-                    }
-                    thread::sleep(Duration::from_millis(10))
-                }
-                Err(e) => break Err(err(e)),
-            }
-        }
-    })
+    listener::listen(
+        Path::new(&path),
+        super::option(args, "--idle")?,
+        |p| wire::private(p, true),
+        || Session::native(dir, db, true),
+        |session, input, output| {
+            let _ = session.serve(input, output);
+        },
+    )
 }
 
 pub(super) fn query(
