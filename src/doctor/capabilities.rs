@@ -113,7 +113,7 @@ pub(super) fn offer(p: &Paths, entries: &[Value]) -> Result<()> {
     reconcile(p, entries, None, Some(stdin.lock()), &mut io::stderr())
 }
 
-pub(crate) fn after(c: &Invocation, p: &Paths) -> Result<()> {
+pub(crate) fn after(c: &Invocation, p: &Paths, success: bool) -> Result<()> {
     if matches!(c.name.as_str(), "init" | "doctor" | "update" | "uninstall")
         || c.name.starts_with('_')
         || !p.data.is_dir()
@@ -129,7 +129,7 @@ pub(crate) fn after(c: &Invocation, p: &Paths) -> Result<()> {
         p,
         &entries,
         Some(VERSION),
-        (stdin.is_terminal() && !c.has("json")).then(|| stdin.lock()),
+        (success && stdin.is_terminal() && !c.has("json")).then(|| stdin.lock()),
         &mut io::stderr(),
     )
 }

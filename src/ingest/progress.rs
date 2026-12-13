@@ -15,7 +15,7 @@ pub(super) fn label(agent: &str) -> &str {
         agent
     }
 }
-pub(super) struct Rows<W: Write> {
+pub(super) struct Rows<W: Write + 'static> {
     output: W,
     active: bool,
     rows: BTreeMap<String, String>,
@@ -23,7 +23,7 @@ pub(super) struct Rows<W: Write> {
     frame: usize,
     last: Option<Instant>,
 }
-impl<W: Write> Rows<W> {
+impl<W: Write + 'static> Rows<W> {
     pub(super) fn new(output: W, active: bool) -> Self {
         Self {
             output,
@@ -52,6 +52,7 @@ impl<W: Write> Rows<W> {
         } else {
             ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"][self.frame % 10]
         };
+        let symbol = crate::style::paint(&self.output, "\x1b[36m", symbol);
         let mut line = format!(
             "{symbol} {} · {}/{} files · {} discarded",
             label(agent),
@@ -98,17 +99,17 @@ impl<W: Write> Rows<W> {
         let _ = self.output.flush();
     }
 }
-impl<W: Write> Drop for Rows<W> {
+impl<W: Write + 'static> Drop for Rows<W> {
     fn drop(&mut self) {
         self.finish()
     }
 }
-pub(super) struct Step<'a, W: Write> {
+pub(super) struct Step<'a, W: Write + 'static> {
     rows: &'a mut Rows<W>,
     agent: &'a str,
     pub(super) stats: &'a mut Stats,
 }
-impl<W: Write> Drop for Step<'_, W> {
+impl<W: Write + 'static> Drop for Step<'_, W> {
     fn drop(&mut self) {
         self.stats.processed += 1;
         self.rows.update(self.agent, self.stats);

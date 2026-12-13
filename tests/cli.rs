@@ -282,3 +282,5 @@ mod init;
 mod hybrid;
 #[path = "cli/ingest.rs"]
 mod ingest;
+#[path = "cli/reconcile.rs"]
+mod reconcile;

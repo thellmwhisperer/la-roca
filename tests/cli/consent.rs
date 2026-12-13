@@ -302,3 +302,50 @@ fn TestIneligibleInitNeverOffersOrPlacesSemanticSearch() {
         assert!(!f.0.home.join("calls").exists(), "{case}");
     }
 }
+#[test]
+fn TestRocaOpsServedFollowsTheRoute() {
+    for (content, expected) in [
+        ("[features]\nvector = true\n", false),
+        (
+            "[features]\nroca_ops = false\n[layout]\nserving = \"legacy-serving\"\n",
+            false,
+        ),
+        ("[features]\nroca_ops = true\n", true),
+        (
+            "[features]\nroca_ops = false\n[layout]\nserving = \"cutover\"\n",
+            true,
+        ),
+    ] {
+        let f = home(content);
+        let cfg = config_toml(&f.0).unwrap();
+        assert_eq!(ops_served(&f.0, &cfg).unwrap(), expected, "{content}");
+        assert!(!f.0.ops.exists());
+    }
+}
+#[test]
+fn TestBundledInstallAuthorizesSchemaUpgradeWithoutUpdaterOverride() {
+    let f = home(BEFORE);
+    let p = &f.0;
+    bundles::ensure(p, bundles::OPS).unwrap();
+    let version = || {
+        connect(&p.ops, true)
+            .unwrap()
+            .query_row("SELECT schema_version FROM plugin_schema", [], |r| {
+                r.get::<_, i64>(0)
+            })
+            .unwrap()
+    };
+    let current = version();
+    connect(&p.ops, false)
+        .unwrap()
+        .execute(
+            "UPDATE plugin_schema SET schema_version=schema_version-1",
+            [],
+        )
+        .unwrap();
+    assert_eq!(version(), current - 1);
+    let before = std::env::var_os("ROCA_ALLOW_HOME_MIGRATE");
+    place(p, &p.home.join("bin"), b"#!/bin/sh\nexit 0\n".to_vec()).unwrap();
+    assert_eq!(version(), current);
+    assert_eq!(std::env::var_os("ROCA_ALLOW_HOME_MIGRATE"), before);
+}

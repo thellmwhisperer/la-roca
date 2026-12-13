@@ -3,7 +3,7 @@ const DEFAULTS: &str = "[features]\nplugins = true\nroca_ops = true\ncron = true
 
 // Exercise the real terminal check without inheriting the test runner's stdin.
 #[cfg(unix)]
-fn terminal(cmd: &mut Command, input: &str) -> Output {
+pub(super) fn terminal(cmd: &mut Command, input: &str) -> Output {
     use std::{io::Write, os::fd::FromRawFd, process::Stdio, ptr::null_mut};
     let (mut master, mut slave) = (-1, -1);
     // Both descriptor slots are initialized on success and each is owned once.

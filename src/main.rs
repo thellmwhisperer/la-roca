@@ -17,6 +17,7 @@ mod runtime;
 mod search;
 mod session;
 mod sql;
+mod style;
 mod toon;
 mod uninstall;
 mod update;
@@ -441,13 +442,15 @@ fn main() {
     } else {
         cli.execute(&p, ro)
     };
-    let result = result.and_then(|_| {
-        if !skip && !ro {
-            doctor::capabilities::after(&cli, &p)
-        } else {
-            Ok(())
-        }
-    });
+    // Record pending capabilities once per build even if the requested
+    // command failed. Preserve its original error and never block on input
+    // for a failed command.
+    let result = if !skip && !ro {
+        let after = doctor::capabilities::after(&cli, &p, result.is_ok());
+        result.and(after)
+    } else {
+        result
+    };
     let id = audit::id();
     let reported = matches!(cli.name.as_str(), "ingest" | "cron run")
         && result

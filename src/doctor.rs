@@ -362,6 +362,7 @@ fn describe(c: &Invocation, p: &Paths, ro: bool, owners: &[Value]) -> Result<(),
         }) {
             Ok(report) => {
                 for field in [
+                    "provider_narration",
                     "providers",
                     "titular_provider",
                     "interpreters",
@@ -517,7 +518,11 @@ fn describe(c: &Invocation, p: &Paths, ro: bool, owners: &[Value]) -> Result<(),
             println!("      remedy: run \x60{command}\x60");
         }
     }
-    println!("playground: optional plugin not installed or no provider declared");
+    let narration = v["provider_narration"]
+        .as_str()
+        .filter(|s| !s.is_empty())
+        .unwrap_or("playground: optional plugin not installed or no provider declared");
+    println!("{}", crate::style::diagnosis(&std::io::stdout(), narration));
     if prompt.exists() {
         println!(
             "agent prompt: {} (paste it into agent instructions)",
