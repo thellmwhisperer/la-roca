@@ -1,0 +1,60 @@
+[
+  {
+    "description": "Investigate one concept with the same full output as roca explore: grounded prose, deterministic terrain, next trail hints, and the generated SQL. Set deep for the full terrain map and 2-3 next probes.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "query": {
+          "type": "string",
+          "description": "one non-empty concept, preferably a single bare word, maximum 1000 characters"
+        },
+        "layer": {
+          "type": "string",
+          "description": "restrict the investigation to one memory layer"
+        },
+        "max_chars": {
+          "type": "integer",
+          "description": "character budget per text field"
+        },
+        "deep": {
+          "type": "boolean",
+          "description": "use the full terrain map and propose 2-3 next probes"
+        },
+        "databases": {
+          "type": "string",
+          "description": "comma list of attached database names (corpus,ops), or all"
+        }
+      },
+      "required": [
+        "query"
+      ],
+      "additionalProperties": false
+    },
+    "name": "roca_explore"
+  },
+  {
+    "description": "Turn a natural-language question into the SQL the model would run, without running it. For agents that would rather run it themselves (`roca exec` runs it under the same read-only gate).",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "query": {
+          "type": "string",
+          "description": "non-empty natural-language question, preferably under 15 words, maximum 1000 characters"
+        },
+        "layer": {
+          "type": "string",
+          "description": "restrict the answer to one memory layer"
+        },
+        "databases": {
+          "type": "string",
+          "description": "comma list of attached database names (corpus,ops), or all"
+        }
+      },
+      "required": [
+        "query"
+      ],
+      "additionalProperties": false
+    },
+    "name": "roca_sql"
+  }
+]

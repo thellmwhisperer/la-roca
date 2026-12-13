@@ -1,6 +1,7 @@
 //! MCP protocol and the built-in tools. A Session belongs to one client,
 //! including either per-request identity or the initialize handshake.
 mod cli;
+use crate::packages::playground;
 mod companion;
 pub(crate) mod config;
 mod resident;
@@ -163,12 +164,16 @@ fn capabilities() -> Value {
 }
 
 impl Session<'_> {
-    fn tools(&self) -> Vec<&Value> {
-        self.vector
-            .iter()
-            .map(|_| &*vector::TOOL)
-            .chain(TOOLS.iter())
-            .collect()
+    fn tools(&self) -> Vec<&'static Value> {
+        let mut available = TOOLS.iter().collect::<Vec<_>>();
+        if self.vector.is_some() {
+            available.push(&*vector::TOOL);
+        }
+        if playground::available(self.paths) {
+            available.extend(playground::TOOLS.iter());
+        }
+        available.sort_by_key(|tool| string(&tool["name"]));
+        available
     }
     fn respond(&mut self, req: &Value) -> Option<Value> {
         let id = req.get("id")?;
@@ -233,11 +238,7 @@ impl Session<'_> {
         let name = string(&params["name"]);
         let empty = json!({});
         let args = params.get("arguments").unwrap_or(&empty);
-        let def = if self.vector.is_some() && name == "roca_vector_query" {
-            Some(&*vector::TOOL)
-        } else {
-            TOOLS.iter().find(|tool| tool["name"] == name)
-        };
+        let def = self.tools().into_iter().find(|tool| tool["name"] == name);
         let outcome = match def {
             None => Err(format!("unknown tool {name:?}")),
             Some(def) => validate(&def["inputSchema"], args)
@@ -274,6 +275,20 @@ impl Session<'_> {
                 }
             }
             _ => (),
+        }
+        if matches!(name, "roca_explore" | "roca_sql")
+            && let Ok(result) = &outcome
+        {
+            if let Some(meta) = result["_meta"].as_object() {
+                for (key, value) in meta {
+                    if !value.is_null() && value != "" && value != false {
+                        record[key] = value.clone();
+                    }
+                }
+            }
+            if result["isError"] == true {
+                record["ok"] = false.into();
+            }
         }
         let mut correlation = String::new();
         if let Err(e) = &outcome {
@@ -334,6 +349,7 @@ impl Session<'_> {
                     .ok_or("semantic search is not ready")?
                     .query(p, args);
             }
+            "roca_explore" | "roca_sql" => return playground::call(p, ro, name, args),
             "roca_store" => return memory::store_mcp(p, args, &self.agent, "unknown", ro),
             "roca_handoff_latest" => return memory::handoff_mcp(p, project),
             "roca_pill_show" => return memory::pill_mcp(p, project, string(&args["slug"])),

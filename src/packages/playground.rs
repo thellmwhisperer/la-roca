@@ -17,18 +17,14 @@ pub(crate) fn verb(name: &str) -> bool {
 }
 
 fn resolve(paths: &Paths) -> Option<PathBuf> {
-    let current = env::current_dir().ok();
-    let path = env::var_os("PATH").unwrap_or_default();
-    std::iter::once(paths.plugins.join("roca-playground"))
-        .chain(
-            env::split_paths(&path)
-                .filter(|dir| dir.is_absolute() && dir.canonicalize().ok() != current),
-        )
-        .map(|dir| dir.join("roca-playground"))
-        .find(|p| {
-            p.metadata()
-                .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
-        })
+    let file = paths
+        .plugins
+        .join("roca-playground")
+        .join(format!("roca-playground{}", env::consts::EXE_SUFFIX));
+    file.metadata()
+        .ok()
+        .filter(|m| m.is_file() && (cfg!(windows) || m.permissions().mode() & 0o111 != 0))
+        .map(|_| file)
 }
 
 pub(crate) fn run(c: &mut Invocation, p: &Paths, read_only: bool) -> Result<()> {
@@ -206,3 +202,10 @@ pub(crate) fn audit(data: &mut Value, sql: &str) {
         .unwrap()
         .append(fields.as_object_mut().unwrap());
 }
+
+mod answer;
+pub(crate) use answer::{TOOLS, available, call};
+
+#[cfg(test)]
+#[path = "../../tests/cli/answers.rs"]
+mod answer_tests;
