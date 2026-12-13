@@ -1058,6 +1058,9 @@ fn TestArtifactRefreshReportsDeletedAndUnreadableApartFromEdits() {
             &["roca hooks install claude", "roca skill install claude"],
         );
         assert!(find(&h, deleted).is_none());
+        for removed in [settings, SKILL] {
+            assert_eq!(find(&h, removed).unwrap()["withdrawn"], true, "{removed}");
+        }
         assert_ne!(find(&h, CODEX).unwrap()["withdrawn"], true);
         assert!(!h.path(deleted).exists() && !h.path(SKILL).exists());
         assert_eq!(h.read(settings), keep);
@@ -1096,4 +1099,29 @@ fn TestRefreshLeavesScriptSessionHooksUntouched() {
     assert_eq!(report["failed"], json!([]));
     assert_eq!(report["outdated"], 0);
     assert_eq!(h.read(name), body);
+}
+
+#[test]
+fn deleted_claude_settings_stay_withdrawn_even_on_forced_refresh() {
+    let h = refreshable();
+    let settings = ".claude/settings.json";
+    let install = ["hooks", "install", "claude"];
+    h.ok(&install);
+    let registered = find(&h, settings).unwrap();
+    fs::remove_file(h.path(settings)).unwrap();
+    for first in [true, false] {
+        let report = h.json(&["_artifacts", "--executable", "roca", "--force"]);
+        let (messages, warnings) = summary(&report);
+        assert_eq!(
+            warnings.matches("was removed").count(),
+            usize::from(first),
+            "{report}"
+        );
+        lacks(&messages, &["roca hooks install claude"]);
+        assert!(!h.path(settings).exists());
+    }
+    assert_eq!(find(&h, settings).unwrap()["withdrawn"], true);
+    h.ok(&install);
+    assert_eq!(find(&h, settings).unwrap(), registered);
+    has(&h.read(settings), &["hooks run claude"]);
 }

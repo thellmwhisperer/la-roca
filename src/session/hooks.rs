@@ -325,11 +325,14 @@ fn standard(
         let mut entries = skills::load(&registry)?;
         let matches = |item: &Value| item["kind"] == "hook" && item["path"] == json!(path);
         let current = signing(&mut doc).map(|item| checksum(item));
-        let diverged = entries.iter().find(|v| matches(v)).is_some_and(|v| {
-            current
-                .as_ref()
-                .is_some_and(|hash| &v["system_sha256"] != hash)
-        });
+        let diverged = entries
+            .iter()
+            .find(|v| matches(v) && v["withdrawn"] != true)
+            .is_some_and(|v| {
+                current
+                    .as_ref()
+                    .is_some_and(|hash| &v["system_sha256"] != hash)
+            });
         if install && !force && diverged {
             eprintln!(
                 "warning: {} contains an edited signing hook; run \x60roca hooks install claude --force\x60 to replace it",

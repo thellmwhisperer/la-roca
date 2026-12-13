@@ -36,6 +36,17 @@ Feature: The full installation cycle
     And no resident process has been started
 
   @fast @acceptance
+  Scenario: Read-only init refuses to reinitialize and keeps the database
+    Given plugins are disabled
+    And La Roca is installed and initialized with data
+    When I run "roca --read-only init" in a terminal and answer "reinitialize"
+    Then the command exits with a code other than 0
+    And the output contains "read-only mode"
+    When I exec the SQL "SELECT count(*) AS n FROM main.memories WHERE content = 'the installation cycle anchor'" as json
+    Then the command exits with code 0
+    And the JSON output has "rows[0].n" equal to "1"
+
+  @fast @acceptance
   Scenario: A half installation converges on the next one
     Given La Roca is installed and initialized
     When I launch the installer of a new version and kill it with SIGKILL halfway
@@ -59,6 +70,15 @@ Feature: The full installation cycle
     Given a clean HOME with no trace of Roca
     And there is a regular file named "roca" in the binaries directory
     When I run the installer for the current platform
+    Then the command exits with a code other than 0
+    And the output names the file it refuses to overwrite
+    And that file keeps its original content
+
+  @fast
+  Scenario: The installer never overwrites a file that is not its own, even with --force
+    Given a clean HOME with no trace of Roca
+    And there is a regular file named "roca" in the binaries directory
+    When I run the installer for the current platform with --force
     Then the command exits with a code other than 0
     And the output names the file it refuses to overwrite
     And that file keeps its original content
