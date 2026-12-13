@@ -39,27 +39,69 @@ pub(super) fn parse(t: &Target, bytes: &[u8]) -> Result<Records, String> {
     let mut result = Records::default();
     match t.kind {
         "claude_web_conversations" => {
+            let mut offset = 0;
             for item in list(&file) {
-                claude(item, false, &mut result);
+                claude(item, false, offset, &mut result);
+                offset += list(&item["chat_messages"]).len();
             }
         }
         "claude_web_memories" => memories(t, list(&file), &mut result),
         "claude_web_projects" => projects(t, &file, &mut result),
-        "claude_web_design_chats" => claude(&file, true, &mut result),
+        "claude_web_design_chats" => claude(&file, true, 0, &mut result),
         "chatgpt_web_conversations" => {
             let mut offset = 0;
-            for item in list(&file) {
+            for (i, item) in list(&file).iter().enumerate() {
+                if !item.is_object()
+                    || ["create_time", "update_time"]
+                        .iter()
+                        .any(|&k| !item[k].is_null() && !item[k].is_number())
+                {
+                    let ty = if item.is_object() {
+                        "string"
+                    } else {
+                        json_type(item)
+                    };
+                    result.discards.push(Discard::new(offset+1,format!("conversation {} is unreadable: json: cannot unmarshal {ty} into a ChatGPT conversation",i+1),false).category("ChatGPT conversation is unreadable"));
+                    continue;
+                }
                 offset += chatgpt(item, offset, &mut result);
             }
         }
         "chatgpt_codex" => {
             for (i, item) in list(&file).iter().enumerate() {
+                if !cloud_shape(t.agent, item) {
+                    result.discards.push(
+                        Discard::new(
+                            i + 1,
+                            format!(
+                                "conversation {} is unreadable: expected Codex id and turns",
+                                i + 1
+                            ),
+                            false,
+                        )
+                        .category("ChatGPT Codex conversation is unreadable"),
+                    );
+                    continue;
+                }
                 cloud(item, i + 1, &mut result);
             }
         }
         _ => return Err(format!("unsupported export {}", t.kind)),
     }
     Ok(result)
+}
+fn cloud_shape(agent: &str, doc: &Value) -> bool {
+    agent == "codex-cloud" && doc.get("id").is_some() && doc.get("turns").is_some()
+}
+fn json_type(value: &Value) -> &'static str {
+    match value {
+        Value::Number(_) => "number",
+        Value::Object(_) => "object",
+        Value::Array(_) => "array",
+        Value::Bool(_) => "bool",
+        Value::String(_) => "string",
+        Value::Null => "null",
+    }
 }
 fn chatgpt(doc: &Value, offset: usize, r: &mut Records) -> usize {
     let mut ses = Session::new(s(&doc["conversation_id"]).trim(), "chatgpt-web");
@@ -136,6 +178,33 @@ fn chatgpt(doc: &Value, offset: usize, r: &mut Records) -> usize {
                     false,
                 )
                 .category("message id is duplicated"),
+            )
+        } else if !node["children"].is_null()
+            && (!node["children"].is_array()
+                || list(&node["children"]).iter().any(|item| !item.is_string()))
+        {
+            Some(
+                Discard::new(
+                    record,
+                    format!(
+                        "node {id} has unreadable children: json: cannot unmarshal {}",
+                        json_type(&node["children"])
+                    ),
+                    false,
+                )
+                .category("ChatGPT conversation node has unreadable children"),
+            )
+        } else if !msg.is_null() && !msg.is_object() {
+            Some(
+                Discard::new(
+                    record,
+                    format!(
+                        "message {id} is unreadable: json: cannot unmarshal {}",
+                        json_type(msg)
+                    ),
+                    false,
+                )
+                .category("ChatGPT message is unreadable"),
             )
         } else if msg.is_null() {
             Some(Discard::new(
@@ -242,7 +311,7 @@ fn cloud(doc: &Value, record: usize, r: &mut Records) {
     let turns = list(&doc["turns"]);
     let users = turns
         .iter()
-        .filter(|u| u["role"] == "user")
+        .filter(|u| u["role"] == "user" && !s(&u["id"]).trim().is_empty())
         .map(|u| (s(&u["id"]), u))
         .collect::<HashMap<_, _>>();
     let body = |items: &Value| {
@@ -298,29 +367,25 @@ fn cloud(doc: &Value, record: usize, r: &mut Records) {
     }
     r.sessions.push(ses);
 }
-fn claude(doc: &Value, design: bool, r: &mut Records) {
+fn claude(doc: &Value, design: bool, offset: usize, r: &mut Records) {
     let mut ses = Session::new(s(&doc["uuid"]), "claude-web");
     ses.scope = "claude_web".into();
     ses.title = s(&doc[if design { "title" } else { "name" }]).trim().into();
     ses.started = s(&doc["created_at"]).into();
     ses.ended = s(&doc["updated_at"]).into();
     ses.meta = json!({"created_at":ses.started,"updated_at":ses.ended});
+    ses.meta["name"] = json!(ses.title);
+    ses.meta["summary"] = json!(s(&doc["summary"]).trim());
     if design {
         ses.project = s(&doc["project"]["uuid"]).into();
         ses.meta["project_uuid"] = json!(ses.project);
         ses.meta["project_name"] = doc["project"]["name"].clone();
     } else {
-        ses.meta["name"] = json!(ses.title);
-        ses.meta["summary"] = json!(s(&doc["summary"]).trim());
     }
     ses.meta = clean(ses.meta);
     let messages = list(&doc[if design { "messages" } else { "chat_messages" }]);
     let sender = if design { "role" } else { "sender" };
     let human = if design { "user" } else { "human" };
-    let parents = messages
-        .iter()
-        .map(|m| (s(&m["uuid"]), m))
-        .collect::<HashMap<_, _>>();
     let body = |v: &Value| {
         if design {
             nullable(s(&v["content"]))
@@ -333,7 +398,81 @@ fn claude(doc: &Value, design: bool, r: &mut Records) {
                 .unwrap_or_else(|| text(&v["content"]))
         }
     };
+    let mut parents = HashMap::new();
+    let mut invalid = HashMap::new();
+    if !design {
+        for (i, m) in messages.iter().enumerate() {
+            let id = s(&m["uuid"]);
+            let role = s(&m[sender]);
+            let pos = offset + i + 1;
+            let problem = if id.is_empty() {
+                Some(Discard::new(pos, "message has no uuid", false))
+            } else if parents.contains_key(id) {
+                Some(
+                    Discard::new(pos, format!("message uuid {id} is duplicated"), false)
+                        .category("message uuid is duplicated"),
+                )
+            } else if !matches!(role, "human" | "assistant") {
+                Some(
+                    Discard::new(
+                        pos,
+                        format!("message {id} has unsupported sender {role:?}"),
+                        false,
+                    )
+                    .category("message has unsupported sender"),
+                )
+            } else if body(m).is_empty() {
+                Some(
+                    Discard::new(pos, format!("{role} message {id} has no text"), false)
+                        .category(format!("{role} message has no text")),
+                )
+            } else {
+                None
+            };
+            if let Some(d) = problem {
+                invalid.insert(i, d);
+            } else {
+                parents.insert(id, m);
+            }
+        }
+        // Finish each predecessor chain once. A node pointing into a cycle
+        // may still have readable descendants; only the loop itself is bad.
+        let mut seen = HashSet::new();
+        let mut cycles = HashSet::new();
+        for &root in parents.keys() {
+            let mut chain = vec![];
+            let mut cur = root;
+            while let Some(msg) = parents.get(cur) {
+                if !seen.insert(cur) {
+                    if let Some(start) = chain.iter().position(|&id| id == cur) {
+                        cycles.extend(chain[start..].iter().copied());
+                    }
+                    break;
+                }
+                chain.push(cur);
+                cur = s(&msg["parent_message_uuid"]);
+            }
+        }
+        for (i, m) in messages.iter().enumerate() {
+            let id = s(&m["uuid"]);
+            if cycles.contains(id) {
+                parents.remove(id);
+                invalid.entry(i).or_insert_with(|| {
+                    Discard::new(
+                        offset + i + 1,
+                        format!("message {id} has a cyclic parent chain"),
+                        false,
+                    )
+                    .category("message has a cyclic parent chain")
+                });
+            }
+        }
+    }
     for (i, m) in messages.iter().enumerate() {
+        if let Some(d) = invalid.remove(&i) {
+            r.discards.push(d);
+            continue;
+        }
         if m[sender] != "assistant" {
             continue;
         }
@@ -419,6 +558,13 @@ fn memories(t: &Target, docs: &[Value], r: &mut Records) {
                     json!({"account_uuid":account,"memory_kind":"conversations_memory"}),
                 ));
             }
+            let unreadable = |key: &str| {
+                let reason = format!("claude-web {key} is unreadable");
+                Discard::new(i + 1, reason.clone(), false).category(reason)
+            };
+            if !doc["project_memories"].is_null() && !doc["project_memories"].is_object() {
+                r.discards.push(unreadable("project_memories"));
+            }
             if let Some(obj) = doc["project_memories"].as_object() {
                 let mut keys = obj.keys().collect::<Vec<_>>();
                 keys.sort();
@@ -426,7 +572,14 @@ fn memories(t: &Target, docs: &[Value], r: &mut Records) {
                     r.memories.push(memory(t,format!("memory-project:{uuid}"),s(&obj[uuid]),uuid,"",json!({"account_uuid":account,"memory_kind":"project_memory","project_uuid":uuid})));
                 }
             }
+            if !doc["memory_files"].is_null() && !doc["memory_files"].is_array() {
+                r.discards.push(unreadable("memory_files"));
+            }
             for file in list(&doc["memory_files"]) {
+                if !file.is_object() {
+                    r.discards.push(unreadable("memory_files"));
+                    continue;
+                }
                 let name = s(&file["path"]);
                 r.memories.push(memory(t,format!("memory-file:{name}"),s(&file["content"]),"",s(&file["updated_at"]),
                     json!({"account_uuid":account,"memory_kind":"memory_file","memory_file_path":name,"updated_at":file["updated_at"]})));
@@ -481,3 +634,8 @@ fn projects(t: &Target, doc: &Value, r: &mut Records) {
         ));
     }
 }
+
+#[cfg(test)]
+#[allow(non_snake_case)]
+#[path = "../../tests/ingesta/exports.rs"]
+mod tests;

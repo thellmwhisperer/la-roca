@@ -163,6 +163,7 @@ struct Stats {
     ms: u128,
 }
 #[derive(Default)]
+#[cfg_attr(test, derive(Debug, PartialEq))]
 struct Discard {
     reason: String,
     category: String,

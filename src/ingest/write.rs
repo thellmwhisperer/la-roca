@@ -1,6 +1,7 @@
 use super::*;
 type WriteResult<T> = Result<T, Box<dyn std::error::Error>>;
 #[derive(Default)]
+#[cfg_attr(test, derive(Debug, PartialEq))]
 pub(super) struct Records {
     pub sessions: Vec<Session>,
     pub memories: Vec<Memory>,
@@ -10,6 +11,7 @@ pub(super) struct Records {
     pub append_only: bool,
 }
 #[derive(Default)]
+#[cfg_attr(test, derive(Debug, PartialEq))]
 pub(super) struct Session {
     pub id: String,
     pub agent: String,
@@ -25,6 +27,7 @@ pub(super) struct Session {
     pub owners: bool,
 }
 #[derive(Default)]
+#[cfg_attr(test, derive(Debug, PartialEq))]
 pub(super) struct Exchange {
     pub human: String,
     pub agent: String,
@@ -47,6 +50,7 @@ pub(super) struct Exchange {
     pub no_latency: bool,
 }
 #[derive(Default, PartialEq)]
+#[cfg_attr(test, derive(Debug))]
 pub(super) struct Tool {
     pub id: String,
     pub name: String,
@@ -55,6 +59,7 @@ pub(super) struct Tool {
     pub failed: bool,
 }
 #[derive(Default)]
+#[cfg_attr(test, derive(Debug, PartialEq))]
 pub(super) struct Memory {
     pub agent: String,
     pub layer: String,
