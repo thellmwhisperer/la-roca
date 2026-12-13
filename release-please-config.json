@@ -4,7 +4,7 @@
   "bump-patch-for-minor-pre-major": true,
   "packages": {
     ".": {
-      "release-type": "go",
+      "release-type": "rust",
       "package-name": "roca",
       "include-v-in-tag": true,
       "include-component-in-tag": false,

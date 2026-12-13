@@ -8,10 +8,11 @@ if [[ "$output" != /* ]]; then
   output="$root/$output"
 fi
 
-(
-  cd "$root/plugins/vector"
-  go run ./cmd/model-release --tag "$tag" --out "$output"
-)
+cd "$root"
+mkdir -p .scratch/tmp
+export TMPDIR="$root/.scratch/tmp"
+export ROCA_RELEASE_LICENSE="$root/native/LICENSE-model.txt"
+cargo run --release --locked --offline --bin model-release -- --tag "$tag" --out "$output"
 
 shopt -s nullglob
 models=("$output"/*.gguf)

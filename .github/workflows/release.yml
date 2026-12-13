@@ -50,10 +50,11 @@ jobs:
         with:
           persist-credentials: false
           ref: ${{ inputs.tag || github.ref_name }}
-      - uses: actions/setup-go@v5
+      - uses: dtolnay/rust-toolchain@1.93.1
         with:
-          go-version-file: go.mod
-          cache: true
+          components: rustfmt, clippy
+      - name: Prepare pinned native sources
+        run: make prepare
       - name: The frozen home upgrades cleanly
         env:
           UPGRADE_HOME: ${{ matrix.version }}
@@ -77,10 +78,11 @@ jobs:
           persist-credentials: false
           ref: ${{ inputs.tag || github.ref_name }}
           fetch-depth: 0
-      - uses: actions/setup-go@v5
+      - uses: dtolnay/rust-toolchain@1.93.1
         with:
-          go-version-file: go.mod
-          cache: true
+          components: rustfmt, clippy
+      - name: Prepare pinned native sources
+        run: make prepare
       - name: Build native release artifacts
         env:
           VERSION: ${{ inputs.tag || github.ref_name }}
@@ -119,10 +121,11 @@ jobs:
           ref: ${{ inputs.tag || github.ref_name }}
           fetch-depth: 0
 
-      - uses: actions/setup-go@v5
+      - uses: dtolnay/rust-toolchain@1.93.1
         with:
-          go-version-file: go.mod
-          cache: true
+          components: rustfmt, clippy
+      - name: Prepare pinned native sources
+        run: make prepare
 
       - name: Native build tools
         run: sudo apt-get update && sudo apt-get install -y cmake g++
@@ -130,16 +133,13 @@ jobs:
       # A release nobody could merge is a release nobody should install. The
       # same gate the pull request had to pass, run again over the tag, because a
       # tag can point anywhere. `make check` builds the binary and runs its
-      # acceptance-tagged suite through the `accept` prerequisite, so it is the
+      # acceptance suite through the `accept` prerequisite, so it is the
       # whole gate.
       - name: Build, format, vet, tests and slop gate
         run: make check
 
-      # The vector plugin module is outside the root module, so its own gate is
-      # replayed over the tag too: a release must not ship a source tree whose
-      # installable package no longer builds or passes its tests.
-      - name: Format, vet, tests and build of the vector module
-        run: make -C plugins/vector check
+      - name: Test and build the vector companion
+        run: make vector-plugin
 
       - uses: actions/download-artifact@v4
         with:
@@ -148,11 +148,7 @@ jobs:
           merge-multiple: true
 
       - name: Aggregate native release artifacts
-        run: |
-          mkdir -p bin
-          for archive in .tmp/release-lanes/release-*.tar.gz; do
-            tar -C bin -xzf "$archive"
-          done
+        run: ./scripts/release-aggregate.sh
 
       # The Linux core, its materialized vector companion and the standalone
       # vector archive all answer the tag, and the package manifest carries that
@@ -160,36 +156,7 @@ jobs:
       - name: The core and vector packages answer the tag they were built from
         env:
           VERSION: ${{ inputs.tag || github.ref_name }}
-        run: |
-          reported=$(./bin/roca-"$VERSION"-linux-x64 --version)
-          echo "$reported"
-          case "$reported" in
-            "roca $VERSION"*) ;;
-            *) echo "the binary reports '$reported' and the tag is $VERSION" >&2; exit 1 ;;
-          esac
-          bundle_home=$(mktemp -d)
-          mkdir -p "$bundle_home/bin"
-          HOME="$bundle_home" ROCA_PREFIX="$bundle_home/bin" \
-            ./bin/roca-"$VERSION"-linux-x64 _install-bundled-plugins --json
-          reported=$("$bundle_home/bin/roca-vector" --version)
-          echo "$reported"
-          case "$reported" in
-            *"$VERSION"*) ;;
-            *) echo "the bundled vector binary reports '$reported' and the tag is $VERSION" >&2; exit 1 ;;
-          esac
-          mkdir -p .tmp/release-vector
-          tar -C .tmp/release-vector -xzf bin/roca-vector-"$VERSION"-linux-x64.tar.gz
-          plugin_version=$(jq -r .version .tmp/release-vector/plugin.json)
-          test "$plugin_version" = "$VERSION" || {
-            echo "the vector manifest reports '$plugin_version' and the tag is $VERSION" >&2
-            exit 1
-          }
-          reported=$(.tmp/release-vector/roca-vector --version)
-          echo "$reported"
-          case "$reported" in
-            *"$VERSION"*) ;;
-            *) echo "the vector binary reports '$reported' and the tag is $VERSION" >&2; exit 1 ;;
-          esac
+        run: ./scripts/release-verify.sh
 
       # One `<sha256>  <name>` line per artefact, with bare names: it is what
       # `install.sh` and `roca update` both look their own artefact up by, and
@@ -197,10 +164,7 @@ jobs:
       - name: checksums.txt
         env:
           VERSION: ${{ inputs.tag || github.ref_name }}
-        run: |
-          cd bin
-          sha256sum roca-* > checksums.txt
-          cat checksums.txt
+        run: ./scripts/release-checksums.sh
 
       # The binaries first and checksums.txt last, in two commands, because the
       # order is the contract: a checksums.txt published before the artefacts is
@@ -210,12 +174,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ inputs.tag || github.ref_name }}
-        run: |
-          gh release view "$VERSION" >/dev/null 2>&1 || \
-            gh release create "$VERSION" --verify-tag \
-              --title "roca $VERSION" --generate-notes
-          gh release upload "$VERSION" --clobber bin/roca-*
-          gh release upload "$VERSION" --clobber bin/checksums.txt
+        run: ./scripts/release-publish.sh
 
   # The embeddings payload has its own stable tag but travels through the same
   # release control plane as binaries. The staging command owns the upstream
@@ -229,11 +188,11 @@ jobs:
         with:
           persist-credentials: false
           ref: ${{ inputs.tag || github.ref_name }}
-      - uses: actions/setup-go@v5
+      - uses: dtolnay/rust-toolchain@1.93.1
         with:
-          go-version-file: plugins/vector/go.mod
-          cache-dependency-path: plugins/vector/go.sum
-          cache: true
+          components: rustfmt, clippy
+      - name: Prepare pinned native sources
+        run: make prepare
       - name: Stage and publish the verified embedding model
         env:
           GH_TOKEN: ${{ github.token }}

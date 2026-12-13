@@ -26,7 +26,7 @@ jobs:
         run: echo "versions=$(./scripts/upgrade-gauntlet.sh --versions)" >> "$GITHUB_OUTPUT"
 
   upgrade-gauntlet:
-    needs: upgrade-homes
+    needs: [upgrade-homes, check]
     runs-on: ubuntu-latest
     strategy:
       # Every historical home is judged: the first red one must not hide which
@@ -36,71 +36,73 @@ jobs:
         version: ${{ fromJSON(needs.upgrade-homes.outputs.versions) }}
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/download-artifact@v4
         with:
-          go-version-file: go.mod
-          cache: true
+          name: upgrade-candidate
+      - run: chmod +x roca
       - name: The frozen home upgrades cleanly
         env:
           UPGRADE_HOME: ${{ matrix.version }}
-        run: make upgrade-gauntlet UPGRADE_HOME="$UPGRADE_HOME"
+        run: ./scripts/upgrade-gauntlet.sh ./roca "$UPGRADE_HOME"
 
-  # The vector plugin is its own Go module, so the root `make check` never sees
-  # it: `go vet ./...` and `go test ./...` stop at the module boundary. Its own
-  # gate is a job of its own, and a red one names the plugin and not the core.
+
   vector-plugin:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: dtolnay/rust-toolchain@1.93.1
         with:
-          go-version-file: plugins/vector/go.mod
-          cache-dependency-path: plugins/vector/go.sum
-          cache: true
+          components: rustfmt, clippy
+      - name: Prepare pinned native sources
+        run: make prepare
+      - run: make vector-plugin
 
-      - name: Format, vet, tests and build of the vector module
-        run: make -C plugins/vector check
-
-  # The release's own Linux legs, glibc floor included, so a regression is red
-  # before a tag exists. Its release-linux-amd64 artifact is the candidate an
-  # operator installs on a real Linux machine; nothing reaches GitHub Releases.
   linux-release-build:
     uses: ./.github/workflows/linux-release-build.yml
     with:
       ref: ${{ github.event.pull_request.head.sha || github.sha }}
       retention-days: "7"
 
+  windows-smoke:
+    needs: linux-release-build
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-linux-amd64
+      - shell: bash
+        run: ./scripts/ci-windows.sh
+
   vector-native-linux:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: dtolnay/rust-toolchain@1.93.1
         with:
-          go-version-file: plugins/vector/go.mod
-          cache-dependency-path: plugins/vector/go.sum
-          cache: true
-      - name: Native CPU embedding engine
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y cmake g++
-          make -C plugins/vector build-native
-          cd plugins/vector && CGO_ENABLED=1 go test ./internal/engine ./internal/model ./internal/telemetry ./internal/vector
-          CGO_ENABLED=1 go test -tags=native_equivalence ./internal/vector -run TestNativeEngineMatchesPublicEquivalenceFixture -count=1
+          components: rustfmt, clippy
+      - name: Prepare pinned native sources
+        run: make prepare
+      - run: make native-test
+      - name: Update a running release from a local channel
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: ./scripts/ci-upgrade.sh linux-x64
 
   vector-native-darwin:
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: dtolnay/rust-toolchain@1.93.1
         with:
-          go-version-file: plugins/vector/go.mod
-          cache-dependency-path: plugins/vector/go.sum
-          cache: true
-      - name: Native Metal embedding engine
-        run: |
-          make -C plugins/vector build-native
-          cd plugins/vector && CGO_ENABLED=1 go test ./internal/engine ./internal/model ./internal/telemetry ./internal/vector
-          CGO_ENABLED=1 go test -tags=native_equivalence ./internal/vector -run TestNativeEngineMatchesPublicEquivalenceFixture -count=1
+          components: rustfmt, clippy
+      - name: Prepare pinned native sources
+        run: make prepare
+      - run: make native-test
+      - name: Update a running release from a local channel
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: ./scripts/ci-upgrade.sh darwin-arm64
 
   check:
     runs-on: ubuntu-latest
@@ -108,43 +110,18 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      - uses: actions/setup-go@v5
+      - uses: dtolnay/rust-toolchain@1.93.1
         with:
-          go-version-file: go.mod
-          cache: true
-
-      # The slop gate. It is its own step, before `make check` runs it again as
-      # part of its chain, so a red build says "slop gate" in the job list
-      # instead of "format, vet and tests". CONTRIBUTING.md#build-and-test
-      # describes the gates included in this target.
+          components: rustfmt, clippy
+      - name: Prepare pinned native sources
+        run: make prepare
       - name: Slop gate (duplication, orphans and claims)
         run: make slop
-
-      # Native Linux vector payloads need a C++ toolchain. The core stays CGO-free.
-      - name: Native build tools
-        run: sudo apt-get update && sudo apt-get install -y cmake g++
-
-      # `make check` builds the binary itself and runs the acceptance-tagged
-      # suite through its `accept` prerequisite, so there is no separate build
-      # or acceptance step. Optional playground contracts use local fake
-      # executables; no external playground branch is checked out here.
-      # A green check is a green suite over the real binary,
-      # on a runner that had nothing an hour ago.
-      - name: Build, format, vet, tests and slop gate
-        run: |
-          snapshot_root="${TMPDIR:-/tmp}"
-          find "$snapshot_root" -maxdepth 1 -type d -name 'roca-read-only-snapshot-*' | sort > before-snapshots.txt
-          make check
-          find "$snapshot_root" -maxdepth 1 -type d -name 'roca-read-only-snapshot-*' | sort > after-snapshots.txt
-          diff -u before-snapshots.txt after-snapshots.txt
-
-      # The core stays a CGO-free cross-compile. Native embedding payloads are
-      # built on their own runners; this job still proves the Windows
-      # compatibility payload and the host Linux CPU payload.
-      - name: Host artefacts and the Windows compatibility payload
-        run: make dist
-
-      # The OSS portability guard: an absolute path with a machine name, a user
-      # name or a personal mount in production is a build failure.
-      - name: Portability guard
-        run: ./scripts/portability-guard.sh
+      - name: Build, format, lint, run tests and check read-only snapshots
+        run: ./scripts/ci-check.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: upgrade-candidate
+          path: bin/roca
+          retention-days: 1
+          if-no-files-found: error

@@ -57,122 +57,19 @@ parser:
 - labels every normalized record with the registry's canonical harness;
 - has exactly the registry entry named by the fixture.
 
-Run the red test before writing the parser:
+## 2. Parse and register the source
 
-```sh
-go test ./pkg/parsers -run TestRegisteredParsersConform
-```
+Start with a failing process test modeled on [the growing rollout](../tests/incremental_rollout.rs).
+Create a disposable home, write the fixture to its documented discovery
+path and run the built CLI. Compare the normalized session, exchange,
+reasoning and tool counts using qualified read-only queries.
 
-## 2. Add one parser file
+Add source discovery in `src/ingest/scan.rs` and dispatch in `src/ingest.rs`.
+Keep parsing separate from writes. Use `src/ingest/write.rs` for identity and
+persistence and `src/ingest/reconcile.rs` for incremental matching. Preserve
+native IDs as strings. Cover foreign input, malformed input, repeated
+scans and an appended message. Verify that unrelated sources stay unchanged.
 
-Add one Go file under `pkg/parsers/`. Implement the two-method
-`Parser` interface:
-
-```go
-type Parser interface {
-    Detect(File) bool
-    Parse(File) (Records, error)
-}
-```
-
-`Detect` answers only whether the candidate belongs to this agent. Prefer
-stable markers recorded by the source itself; a filename or `.json`, `.jsonl`,
-or `.md` suffix is not proof of ownership. The parser can use any encoding
-internally, but format must never become its public identity.
-
-`Parse` is deterministic normalization. It receives bytes plus `FileMeta` and
-returns `Records`: corpus-bound `Session` values with their exchanges and any
-tool calls outside completed exchanges in `OrphanedTools`, or store-bound
-`Memory` values. It must not read the database, consult the clock,
-contact a service, or invent missing provenance. A source that says nothing
-about a value leaves it absent. Report an independently unreadable source record
-as a `Discard`; do not lose the rest of a valid file.
-
-## 3. Add one registry line
-
-Add the parser to `registry` in `pkg/parsers/registry.go`. Declare
-where its normalized records belong:
-
-```go
-Registration{
-    Name: "nova", SourceAgent: "nova",
-    CanonicalHarness: "Nova CLI",
-    Locations: []string{".nova/sessions"},
-    Version: "nova-v1",
-    Destination: DestinationCorpus,
-    Parser: novaParser{},
-}
-```
-
-`Name` is the stable identifier the ingest fingerprint and the fixture manifest
-share. `SourceAgent` is the agent this source belongs to: it names the line in
-the ingest summary and rides in the scan metadata your parser receives, and it
-falls back to `Name` when left empty.
-
-`Destination` also controls remote discovery: only registrations including
-`DestinationCorpus` are scanned there. Mixed parsers may still return memories,
-but remote ingest discards `Memories` and `ObservedMemoryFiles` before writing.
-See the [remote source contract](ingest.md#remote-source-roots).
-
-`CanonicalHarness` is the product surface that opened the artifact, such as
-`Claude Code`, `Codex CLI`, `OpenCode`, or `Grok Build`. The registry knows this
-deterministically; never search for it in JSON or copy an incidental agent name
-from metadata. The conformance harness refuses an empty declaration and checks
-that the value lands on every normalized session or memory. A source-recorded
-model remains separate and stays empty when the artifact states none.
-
-`Locations` are narrow session-store directories relative to the operator's
-home (or absolute locations when the agent has one platform-independent path).
-The generic scanner walks only those roots, asks `Detect` about each regular
-file after the unchanged-file fingerprint gate, and routes claimed files
-through this registration. You do not add a filename extension, decoder, or
-second scanner switch anywhere else. An empty location, the home directory
-itself, and anything climbing out of it are refused: the harness fails the
-registry line and a shipped one warns the operator instead of walking the
-machine.
-
-`FileName`, when set, narrows a directory `Location` to the one store file that
-source owns, so a database directory that also holds WAL, SHM and manifest
-sidecars is scanned without admitting a foreign file the directory holds. A
-`Location` that is itself a file is always read literally, so one line can
-declare both a narrow directory and exact files; leave `FileName` empty to keep
-a directory walking every regular file beneath it.
-
-The same locations name what `TestRegisteredParsersHarvestPresentAgentStores`
-reads. That smoke is opt-in twice over: it runs only when you set
-`ROCA_REAL_HARVEST=1`, and then only for the declared stores that exist on the
-machine. It never runs inside `make check`, because the stores it walks are the
-operator's private conversation history and nobody else's work should be judged
-on what is in them. When you do ask for it, it walks the store read-only, runs
-`Detect` and `Parse`, and reports store bytes, detected files, sessions,
-exchanges, memories, thinking, tools and discards. A large store with a
-near-zero conversation or memory yield fails. Established source-specific
-scanners declare `HarvestLocations` for this smoke without entering the generic
-scan route.
-
-`Version` is the reading your parser currently gives that source. It rides
-inside the ingest watermark, so when a later change teaches `Detect` or `Parse`
-to read more, bump it. Files already synced under the poorer reading are then
-read again by a plain `roca ingest` instead of staying skipped forever behind
-the fingerprint they earned. Leave it empty only while the reading has never
-changed.
-
-Choose `DestinationCorpus` for raw conversations, `DestinationStore` for
-distilled memories, or `DestinationBoth` only when one agent source genuinely
-produces both. The registration never declares JSON, JSONL, Markdown, or any
-other encoding. Destination validation runs before normalized records reach a
-writer.
-
-Run the parser suite, then the repository gate:
-
-```sh
-ROCA_REAL_HARVEST=1 go test -v ./pkg/parsers \
-  -run TestRegisteredParsersHarvestPresentAgentStores
-go test ./pkg/parsers
-make check
-```
-
-Open a pull request containing the real-store aggregate measurements, fixture,
-parser, and registry line together. Include the smoke's yield summary. The
-existing fixture directories are the canonical worked examples; keep a new
-contribution as small and synthetic as they are.
+Run `cargo test --locked` and `make check`. Report only synthetic fixture
+results in public. Historical parser measurements belong with the private
+comparison harness.

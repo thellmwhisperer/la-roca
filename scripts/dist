@@ -1,0 +1,44 @@
+#!/bin/sh
+# Produce the two release assets for the current host. No publishing.
+set -eu
+cd "$(dirname "$0")/.."
+mkdir -p .scratch/tmp
+export TMPDIR="$PWD/.scratch/tmp"
+host=$(uname -s)-$(uname -m)
+case "$(uname -s)-$(uname -m)" in
+  Darwin-arm64) target=darwin-arm64; export ROCA_GGML_NATIVE=OFF;;
+  Linux-x86_64) target=linux-x64;;
+  Linux-aarch64) target=linux-arm64;;
+  *) echo "Unsupported native target" >&2; exit 1;;
+esac
+case "${1:-}" in "" ) out="$PWD/.scratch/dist";; /*) out="$1";; *) out="$PWD/$1";; esac
+version=${ROCA_BUILD_VERSION:-$(awk -F '"' '/^version =/ {print $2;exit}' Cargo.toml)}
+case "$version" in ""|*[!A-Za-z0-9._+-]*) exit 2;; esac
+case "${2:-}" in
+  ""|"$target"|linux-amd64) if test "${2:-}" = linux-amd64; then test "$target" = linux-x64; fi;;
+  windows-amd64) target=windows-x64;;
+  *) echo "Cannot build $2 on $host" >&2; exit 1;;
+esac
+export ROCA_BUILD_VERSION="$version"
+suffix=
+directory=target/release
+if test "$target" = windows-x64; then
+  suffix=.exe
+  directory=target/x86_64-pc-windows-gnu/release
+  cargo build --locked --offline --release --bin package --bin bundle-vector
+  cargo build --locked --offline --release --target x86_64-pc-windows-gnu --bin roca --bin roca-vector
+else
+  cargo build --locked --offline --release --bins
+fi
+stage=$(mktemp -d "$TMPDIR/release.XXXXXXXX")
+core=roca-$version-$target$suffix
+vector=roca-vector-$version-$target.tar.gz
+cp "$directory/roca$suffix" "$stage/$core"
+target/release/bundle-vector --binary "$stage/$core" --payload "$directory/roca-vector$suffix"
+target/release/package --binary "$directory/roca-vector$suffix" --out "$stage/plugin" --version "$version" --target-os "${target%%-*}"
+COPYFILE_DISABLE=1 tar -C "$stage/plugin" -czf "$stage/$vector" .
+(cd "$stage" && shasum -a 256 "$core" "$vector" >checksums.txt && shasum -a 256 -c checksums.txt)
+mkdir -p "$out"
+mv "$stage/$core" "$stage/$vector" "$stage/checksums.txt" "$out/"
+rm -r "$stage/plugin"
+rmdir "$stage"

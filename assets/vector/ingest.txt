@@ -1,0 +1,17 @@
+Embed only new or changed chunks from declared databases
+
+Usage:
+  roca-vector ingest --delta [flags]
+
+Flags:
+      --accelerate      run this indexing pass on the accelerator (--accelerate=false forces the cpu)
+      --delta           embed only new or changed chunks
+  -h, --help            help for ingest
+      --model string    embedding model identifier (default: indexed model)
+      --reembed         rebuild sidecar chunks under the current generation policy
+      --source string   limit the delta to one declared table
+      --verify          verify source content even when file metadata is unchanged
+
+Global Flags:
+      --db-path string   La Roca database selected by the core CLI
+      --json             JSON output

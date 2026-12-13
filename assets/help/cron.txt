@@ -1,0 +1,19 @@
+Run and inspect plugin ride trains
+
+Usage:
+  roca cron [flags]
+  roca cron [command]
+
+Available Commands:
+  list        List registered rides and their trains
+  run         Run one train or preview its gates
+
+Flags:
+  -h, --help   help for cron
+
+Global Flags:
+      --db-path string   database to use
+      --json             JSON output
+      --read-only        refuse database, audit, and reconciliation writes
+
+Use "roca cron [command] --help" for more information about a command.

@@ -1,0 +1,2 @@
+# Git Bash runs the same shell scripts on Windows release checks.
+*.sh text eol=lf

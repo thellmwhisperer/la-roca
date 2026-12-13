@@ -1,0 +1,13 @@
+Register an SSH target
+
+Usage:
+  roca remote add <name> [flags]
+
+Flags:
+  -h, --help         help for add
+      --ssh string   SSH target from ssh_config, such as user@host
+
+Global Flags:
+      --db-path string   database to use
+      --json             JSON output
+      --read-only        refuse database, audit, and reconciliation writes

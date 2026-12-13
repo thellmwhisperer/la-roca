@@ -1,0 +1,12 @@
+Version, source SHA and platform
+
+Usage:
+  roca version [flags]
+
+Flags:
+  -h, --help   help for version
+
+Global Flags:
+      --db-path string   database to use
+      --json             JSON output
+      --read-only        refuse database, audit, and reconciliation writes

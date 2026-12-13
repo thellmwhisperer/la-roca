@@ -1,0 +1,12 @@
+Resolve a memory id or exact-dedup alias to its canonical row
+
+Usage:
+  roca memory resolve <id> [flags]
+
+Flags:
+  -h, --help   help for resolve
+
+Global Flags:
+      --db-path string   database to use
+      --json             JSON output
+      --read-only        refuse database, audit, and reconciliation writes

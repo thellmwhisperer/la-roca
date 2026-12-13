@@ -1,0 +1,12 @@
+Apply the scoped repair a failing health check names
+
+Usage:
+  roca doctor repair <check> [flags]
+
+Flags:
+  -h, --help   help for repair
+
+Global Flags:
+      --db-path string   database to use
+      --json             JSON output
+      --read-only        refuse database, audit, and reconciliation writes

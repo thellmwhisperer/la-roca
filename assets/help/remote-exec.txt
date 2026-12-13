@@ -1,0 +1,12 @@
+Run a gate-approved SELECT on one remote
+
+Usage:
+  roca remote exec <name> <SELECT> [flags]
+
+Flags:
+  -h, --help   help for exec
+
+Global Flags:
+      --db-path string   database to use
+      --json             JSON output
+      --read-only        refuse database, audit, and reconciliation writes

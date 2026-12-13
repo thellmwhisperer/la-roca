@@ -46,6 +46,10 @@ $ roca
 $ roca vector query "what did we decide about the retention window" 20 --databases corpus,ops
 ```
 
+To build from this checkout, run `make build` and use `bin/roca`.
+The [contributor guide](CONTRIBUTING.md#build-and-test) covers Rust,
+the pinned native vector engine and `make check`.
+
 Federated vector results with a declared read shape teach the exact `roca exec`
 command for reading a hit in full. Use `roca query` when exact terms matter and
 you need the full-text leg fused with the semantic results.
@@ -92,7 +96,7 @@ finds the rest:
 > dropped in April after the token bug. Want the month-by-month arc?
 
 Underneath, the
-[hybrid loop](internal/distribution/skill/OPERATIONS.md#hybrid-loop): vectors
+[hybrid loop](src/ingest/skills/OPERATIONS.md#hybrid-loop): vectors
 find nearby rows, full text counts them, SQL frames them. No model invents a
 single row.
 

@@ -1,0 +1,19 @@
+Register layers and repair layer drift
+
+Usage:
+  roca layers [flags]
+  roca layers [command]
+
+Available Commands:
+  add         Register a memory layer intentionally
+  migrate     Move memories to a registered layer
+
+Flags:
+  -h, --help   help for layers
+
+Global Flags:
+      --db-path string   database to use
+      --json             JSON output
+      --read-only        refuse database, audit, and reconciliation writes
+
+Use "roca layers [command] --help" for more information about a command.

@@ -1,0 +1,13 @@
+Verify a source and install its plugin
+
+Usage:
+  roca plugin install <path|archive|url|owner/repo> [flags]
+
+Flags:
+  -h, --help   help for install
+
+Global Flags:
+      --db-path string   database to use
+      --json             JSON output
+      --read-only        refuse database, audit, and reconciliation writes
+      --yes              accept the displayed plugin risk without prompting

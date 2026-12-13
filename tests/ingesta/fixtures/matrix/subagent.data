@@ -1,0 +1,3 @@
+
+{"type":"user","sessionId":"11111111-2222-3333-4444-555555555555","agentId":"child-1","timestamp":"2026-08-01T10:00:05Z","message":{"content":[{"type":"text","text":"find the parsers"}]}}
+{"type":"assistant","sessionId":"11111111-2222-3333-4444-555555555555","agentId":"child-1","timestamp":"2026-08-01T10:00:06Z","message":{"model":"fixture-subagent-model","usage":{"input_tokens":4,"output_tokens":2},"content":[{"type":"text","text":"they are in parsers/"}]}}

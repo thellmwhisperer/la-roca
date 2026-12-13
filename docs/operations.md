@@ -155,17 +155,17 @@ separately, so an unreadable `PreToolUse` never holds the session entry hostage,
 and one unreadable file still produces exactly one warning line.
 
 The implementation is owned by the
-[`internal/distribution/cli/hooks`](../internal/distribution/cli/hooks) package:
-[`session.go`](../internal/distribution/cli/hooks/session.go)
+[`src/session/hooks.rs`](../src/session/hooks.rs) package:
+[session](../src/session/hooks.rs)
 (what an install and a withdrawal do per runtime),
-[`context.go`](../internal/distribution/cli/hooks/context.go) (the fixed
+[context](../src/session/hooks.rs) (the fixed
 fragment and the per-harness envelopes),
-[`runtimes.go`](../internal/distribution/cli/hooks/runtimes.go) (the table
+[runtimes](../src/session/hooks.rs) (the table
 of harnesses and their files),
-[`json.go`](../internal/distribution/cli/hooks/json.go) (Claude, Codex,
-Cursor and Antigravity), [`script.go`](../internal/distribution/cli/hooks/script.go) (pi
+[json](../src/session/hooks.rs) (Claude, Codex,
+Cursor and Antigravity), [script](../src/session/hooks.rs) (pi
 and OpenCode) and
-[`zcode.go`](../internal/distribution/cli/hooks/zcode.go) (ZCode). Claude
+[`src/session/hooks/zcode.rs`](../src/session/hooks.rs) (ZCode). Claude
 Desktop is not part of this installer.
 
 Other harnesses can use the same client-side pattern: intercept the shell tool,
@@ -488,7 +488,7 @@ Google `AIza*` credential shapes.
 
 Log directories and files are created with operator-only permissions.
 The public contract, JSONL adapter, rotation, retention, and redaction are owned
-by `internal/distribution/logfile`.
+by `src/audit.rs`.
 
 ## Read-only boundary
 
@@ -655,7 +655,7 @@ cleanup.
 
 ## Explicit DATA SPLIT migration
 
-[`roca migrate`](../internal/distribution/cli/migrate.go) resumes DATA-2 memory custody, DATA-3 corpus custody and DATA-4
+[`roca migrate`](../src/db/migration.rs) resumes DATA-2 memory custody, DATA-3 corpus custody and DATA-4
 legacy custody, then reports `migration: verified` (`{"verified":true}` with
 `--json`). It prepares the bundled destinations and resumes from committed
 batch receipts. An interrupted run can be invoked again; the

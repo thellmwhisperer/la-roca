@@ -86,6 +86,7 @@ elif [ ! -x "$binary" ]; then
       "--target=bun-${os}-${arch}" --outfile "${binary_absolute}.part"
   )
   chmod +x "${binary}.part"
+  if [ "$os" = darwin ]; then codesign --force --sign - "${binary}.part"; fi
   mv "${binary}.part" "$binary"
 fi
 

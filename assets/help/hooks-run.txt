@@ -1,0 +1,13 @@
+Usage:
+  roca hooks run [hook] [flags]
+
+Flags:
+      --handoff          include the latest handoff
+  -h, --help             help for run
+      --pills            include the active pills
+      --runtime string   the harness whose session-start envelope this hook writes
+
+Global Flags:
+      --db-path string   database to use
+      --json             JSON output
+      --read-only        refuse database, audit, and reconciliation writes

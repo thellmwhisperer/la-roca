@@ -1,0 +1,11 @@
+Report per-database vectorization without waiting for the model
+
+Usage:
+  roca-vector status [flags]
+
+Flags:
+  -h, --help   help for status
+
+Global Flags:
+      --db-path string   La Roca database selected by the core CLI
+      --json             JSON output

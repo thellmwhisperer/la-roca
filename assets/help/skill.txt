@@ -1,0 +1,23 @@
+Three embedded skills (roca, roca-operations, roca-vector) plus the
+generated semantic catalog of the installed plugins, each installed into
+a runtime's personal skills directory with separate SYSTEM and USER zones
+and a versioned registry.
+
+Supported runtimes: antigravity, claude, codex, cursor, grok, hermes, opencode, pi, qwen, zcode
+
+Usage:
+  roca skill [flags]
+  roca skill [command]
+
+Available Commands:
+  install     Write the roca skills into one runtime, or every supported one
+
+Flags:
+  -h, --help   help for skill
+
+Global Flags:
+      --db-path string   database to use
+      --json             JSON output
+      --read-only        refuse database, audit, and reconciliation writes
+
+Use "roca skill [command] --help" for more information about a command.

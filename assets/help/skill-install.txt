@@ -1,0 +1,14 @@
+Write the roca skills into one runtime, or every supported one
+
+Usage:
+  roca skill install [runtime] [flags]
+
+Flags:
+      --all     install into every supported runtime
+      --force   replace an edited SYSTEM zone, or rewrite a skill whose zone markers are broken, keeping a recovery copy
+  -h, --help    help for install
+
+Global Flags:
+      --db-path string   database to use
+      --json             JSON output
+      --read-only        refuse database, audit, and reconciliation writes

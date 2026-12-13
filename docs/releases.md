@@ -2,7 +2,7 @@
 
 First-time path: [install and initialize search](lifecycle.md#install).
 
-`.github/workflows/release-please.yml` maintains one release pull request from
+`.github/workflows/release-please.yml` uses the Rust release strategy and maintains one release pull request from
 the Conventional Commits merged into `main`; it does not build artefacts.
 Its explicit `target-branch: main` keeps release pull requests on `main`
 independently of the GitHub default branch.
@@ -46,7 +46,7 @@ fine-grained-token setup required to restore it.
 
 The same release workflow owns the separately versioned embedding payload.
 Tagging the exact model contract `models-v1` stages the upstream GGUF through
-`plugins/vector/cmd/model-release`, which verifies its pinned byte count and
+`src/bin/model-release.rs`, which verifies its pinned byte count and
 SHA-256 before publishing the model asset, its Apache-2.0 license, and then
 `checksums.txt`. Runtime downloads use that GitHub release asset; the upstream
 URL is consulted only by the release lane. Model releases are always marked
@@ -62,7 +62,7 @@ current published version. Release Please updates the plugin version through
 `extra-files`, so the plugin manifest has no independent version lifecycle and
 no permanently pinned release override. A bundled plugin's federation manifest,
 such as
-`internal/distribution/rocacorpus/plugin.json`, is not an `extra-files` target:
+`src/db/schema/corpus.json`, is not an `extra-files` target:
 the installer stamps it with the running build's version, so its checked-in
 placeholder never ships.
 
@@ -76,17 +76,17 @@ Normal Conventional Commits choose the next version:
 ## Schema migration definition of done
 
 A release that changes a shipped schema in a way an existing database must adopt
-also adds one new frozen upgrade home. That covers core's `data/schema.sql` and
+also adds one new frozen upgrade home. That covers core's `src/db/schema/schema.sql` and
 each bundled plugin's own
-`internal/distribution/{rocaops,rocacron,rocacorpus}/schema.sql`: a plugin
+`src/db/schema/{ops,cron,corpus}.sql`: a plugin
 schema change comes with a bump of that plugin's `SchemaVersion` or
 `IndexVersion` constant, which the next update adopts through
-`bundledplugin.ApplySchema`, reopening every named custody migration the
+`src/db/bundles.rs`, reopening every named custody migration the
 installed database hosts to the `prepared` state and clearing its verification.
 The steps are the same either way:
 
 1. Add the newest published pre-migration version to
-   `internal/distribution/release/testdata/upgrade/versions.txt`. That file is
+   `testdata/upgrade/versions.txt`. That file is
    the only list of frozen homes, and the helper refuses a version it does not
    already name.
 2. Run `scripts/freeze-upgrade-home.sh vX.Y.Z` and commit its single `tar.gz`

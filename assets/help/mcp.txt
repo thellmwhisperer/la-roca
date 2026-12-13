@@ -1,0 +1,21 @@
+Manage MCP configuration and serve the MCP over stdio
+
+Usage:
+  roca mcp [flags]
+  roca mcp [command]
+
+Available Commands:
+  install     Declare the stdio server in one runtime's configuration
+  serve       Serve the MCP over stdio, on demand and in the foreground
+  status      Which agents have La Roca configured, and which binary they launch
+  uninstall   Withdraw La Roca's entry, leaving the rest of the file as it was
+
+Flags:
+  -h, --help   help for mcp
+
+Global Flags:
+      --db-path string   database to use
+      --json             JSON output
+      --read-only        refuse database, audit, and reconciliation writes
+
+Use "roca mcp [command] --help" for more information about a command.

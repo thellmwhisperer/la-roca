@@ -1,0 +1,12 @@
+List registered SSH targets
+
+Usage:
+  roca remote list [flags]
+
+Flags:
+  -h, --help   help for list
+
+Global Flags:
+      --db-path string   database to use
+      --json             JSON output
+      --read-only        refuse database, audit, and reconciliation writes

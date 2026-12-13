@@ -1,0 +1,13 @@
+Refresh a plugin from its recorded source, or rebase it onto a new one
+
+Usage:
+  roca plugin update <name> [source] [flags]
+
+Flags:
+  -h, --help   help for update
+
+Global Flags:
+      --db-path string   database to use
+      --json             JSON output
+      --read-only        refuse database, audit, and reconciliation writes
+      --yes              accept the displayed plugin risk without prompting

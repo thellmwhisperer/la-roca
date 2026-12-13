@@ -1,0 +1,13 @@
+Download the embedding model and build declared sidecars in the background
+
+Usage:
+  roca-vector install [flags]
+
+Flags:
+      --accelerate     run this indexing pass on the accelerator (--accelerate=false forces the cpu) (default true)
+  -h, --help           help for install
+      --model string   embedding model identifier (default "nomic-embed-text-v2-moe")
+
+Global Flags:
+      --db-path string   La Roca database selected by the core CLI
+      --json             JSON output
