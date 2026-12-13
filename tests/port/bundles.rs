@@ -166,8 +166,13 @@ fn TestEnsureAllRejectsAReadOnlyDatabaseBeforeUpdatingAny() {
     let d = Lab::new();
     let p = paths(&d);
     pair(&p);
+    // A newer index needs a real migration, not just a new version label.
+    let bump = Bundle {
+        index: CRON.index + 1,
+        ..CRON
+    };
     fs::set_permissions(&p.cron, fs::Permissions::from_mode(0o400)).unwrap();
-    assert!(precheck(&p).is_err());
+    assert!(preflight(&p, &[OPS, bump]).is_err());
     assert_eq!(version(&p, OPS)["version"], "old");
 }
 
@@ -219,4 +224,60 @@ fn TestEnsureHoldsBothKindsOfStagingLock() {
         })
         .unwrap();
     }
+}
+
+#[test]
+fn TestPreflightFinishesOnAClosedWalDatabaseLargerThanOneBackupStep() {
+    let d = Lab::new();
+    let p = paths(&d);
+    pair(&p);
+    // A WAL database of more than 100 pages, no open connection, and an
+    // empty -wal left on disk. Opened with readonly_shm, an incremental
+    // backup restarted at every step and never ended.
+    let file = p.plugins.join(OPS.name).join(format!("{}.db", OPS.name));
+    Connection::open(&file)
+        .unwrap()
+        .execute_batch(
+            "PRAGMA journal_mode=WAL; CREATE TABLE filler(b BLOB);
+             WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<300)
+             INSERT INTO filler SELECT zeroblob(4000) FROM n;",
+        )
+        .unwrap();
+    fs::write(format!("{}-wal", file.display()), b"").unwrap();
+    let (tx, rx) = std::sync::mpsc::channel();
+    let q = p.clone();
+    std::thread::spawn(move || tx.send(precheck(&q)).unwrap());
+    rx.recv_timeout(std::time::Duration::from_secs(30))
+        .expect("preflight did not finish within 30 s")
+        .unwrap();
+    assert_eq!(count(&file, "SELECT count(*) FROM filler"), 300);
+}
+
+#[test]
+fn TestAVersionOnlyUpdateRelabelsTheManifestWithoutTouchingTheDatabase() {
+    let d = Lab::new();
+    let p = paths(&d);
+    pair(&p);
+    // Same schema and index, older version label. A read-only database file
+    // proves no write, copy or migration path is taken.
+    let files = [OPS, CRON].map(|b| p.plugins.join(b.name).join(format!("{}.db", b.name)));
+    let before = files.clone().map(|f| fs::read(f).unwrap());
+    for f in &files {
+        fs::set_permissions(f, fs::Permissions::from_mode(0o400)).unwrap();
+    }
+    precheck(&p).unwrap();
+    for (f, bytes) in files.iter().zip(before) {
+        assert_eq!(fs::read(f).unwrap(), bytes);
+    }
+    for b in [OPS, CRON] {
+        assert_eq!(version(&p, b)["version"], crate::VERSION);
+        let dir = p.plugins.join(b.name);
+        assert!(verified(&dir, b, false).unwrap());
+    }
+    assert!(fs::read_dir(&p.plugins).unwrap().all(|e| {
+        !e.unwrap()
+            .file_name()
+            .to_string_lossy()
+            .contains("schema-preflight")
+    }));
 }

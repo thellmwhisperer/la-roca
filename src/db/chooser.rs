@@ -71,9 +71,7 @@ impl Choice {
                     .mode(0o600)
                     .open(&temp)
                     .map_err(err)?;
-                let result = conn
-                    .backup("main", &temp, None)
-                    .map_err(err)
+                let result = super::copy_whole(&conn, &temp)
                     .and_then(|_| fs::hard_link(&temp, &p.db).map_err(err));
                 let _ = fs::remove_file(&temp);
                 result

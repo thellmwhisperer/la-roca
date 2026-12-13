@@ -232,6 +232,11 @@ pub(super) fn schema(path: &Path, b: Bundle) -> Res<()> {
     fs::set_permissions(path, fs::Permissions::from_mode(0o600)).map_err(err)
 }
 fn materialize(dir: &Path, bundle: Bundle) -> Res<()> {
+    let file = dir.join(format!("{}.db", bundle.name));
+    schema(&file, bundle)?;
+    write_manifest(dir, bundle, digest(fs::read(&file).map_err(err)?))
+}
+fn write_manifest(dir: &Path, bundle: Bundle, db_sum: String) -> Res<()> {
     let name = bundle.name;
     let file = format!("{name}.db");
     let meta = manifest(bundle)?;
@@ -241,11 +246,7 @@ fn materialize(dir: &Path, bundle: Bundle) -> Res<()> {
         format!("{meta:#}\n")
     };
     let mut files = BTreeMap::new();
-    schema(&dir.join(&file), bundle)?;
-    files.insert(
-        file.clone(),
-        digest(fs::read(dir.join(&file)).map_err(err)?),
-    );
+    files.insert(file.clone(), db_sum);
     files.insert("plugin.json".into(), digest(&text));
     save(&dir.join("plugin.json"), text)?;
     if name == CRON.name {
@@ -357,7 +358,25 @@ pub(super) fn verified(dir: &Path, b: Bundle, allow_upgrade: bool) -> Res<bool> 
         }
         return Ok(false);
     }
-    Ok(index == b.index && meta["version"] == crate::VERSION)
+    // A release that keeps the schema and index leaves the database alone:
+    // only the manifest is relabeled (see relabel).
+    Ok(index == b.index)
+}
+// Rewrite the package files for this release without opening, copying or
+// migrating the database. The database digest stays the one recorded when
+// its schema was last applied.
+fn relabel(dir: &Path, b: Bundle) -> Res<()> {
+    let meta: Value =
+        serde_json::from_slice(&fs::read(dir.join(".roca-plugin.json")).map_err(err)?)
+            .map_err(err)?;
+    if meta["version"] == crate::VERSION {
+        return Ok(());
+    }
+    let sum = meta["files"][format!("{}.db", b.name)]
+        .as_str()
+        .unwrap_or_default()
+        .to_owned();
+    write_manifest(dir, b, sum)
 }
 pub(super) fn ensure(paths: &Paths, b: Bundle) -> Res<()> {
     stage::sweep(&paths.plugins, b.name, true);
@@ -367,7 +386,7 @@ pub(super) fn ensure_for_install(paths: &Paths, b: Bundle, allow_upgrade: bool) 
     let dir = paths.plugins.join(b.name);
     if dir.exists() {
         if verified(&dir, b, allow_upgrade)? {
-            return Ok(());
+            return relabel(&dir, b);
         }
         return materialize(&dir, b);
     }
@@ -422,9 +441,7 @@ pub(super) fn preflight(paths: &Paths, data: &[Bundle]) -> Res<()> {
         staged(paths, b, "schema-preflight", |temp| {
             let copy = temp.join("candidate.db");
             if file.exists() {
-                connect(&file, true)?
-                    .backup("main", &copy, None)
-                    .map_err(err)?;
+                super::copy_whole(&connect(&file, true)?, &copy)?;
             }
             schema(&copy, b)
         })?;
