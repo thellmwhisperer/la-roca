@@ -260,21 +260,54 @@ fn TestZcodeHookOwnershipFailureRetainsWorkingHookWithoutFollowingSymlink() {
 #[cfg(unix)]
 #[test]
 fn TestZcodeHookInstallRollsBackWrapperAfterConfigEditFailure() {
+    use std::os::unix::fs::PermissionsExt;
     for prior in [false, true] {
-        let h = new(json!({}));
+        let h = Home::new();
+        h.file(FILE, "{}\n");
         if prior {
-            h.ok(ADD);
-            h.file(FILE, "{}");
+            let old = format!("#!/bin/sh\n{MARK}\nprintf 'earlier wrapper\\n'\n");
+            let file = h.file(WRAP, &old);
+            fs::set_permissions(file, fs::Permissions::from_mode(0o600)).unwrap();
+            h.file(OWNER,json!({"roca":"owned-containers-v1","claims":{"files.zcode-hook-wrapper":format!("sha256:{}",digest(&old))}}).to_string());
         }
+        h.file(".zcode/cli/config.json.roca-owned.lock", "");
         let initial = fs::read(h.path(WRAP)).ok();
-        // Block creation of the atomic staging file even under privileged CI.
-        let mut cmd = Command::new("/bin/sh");
-        let out=cmd.env_clear().env("HOME",&h.0).env("TMPDIR",h.path("tmp")).current_dir(&h.0)
-          .args(["-c",r#"/bin/mkdir ".zcode/cli/config.$$.tmp" && exec "$1" hooks install zcode --handoff"#,"sh"])
-          .arg(h.exe()).output().unwrap();
-        has(&failure(&out), &["exists"]);
-        assert_eq!(h.read(FILE), "{}");
+        let dir = h.path(".zcode/cli");
+        fs::set_permissions(&dir, fs::Permissions::from_mode(0o500)).unwrap();
+        // Mode bits do not constrain a privileged runner. In that case cap
+        // the subprocess file size so its configuration backup cannot finish.
+        let privileged = fs::write(dir.join("probe"), "probe").is_ok();
+        if privileged {
+            h.file(FILE, json!({"operator":"x".repeat(20000)}).to_string());
+        }
+        let original = h.read(FILE);
+        let out = if privileged {
+            Command::new("/bin/sh")
+                .env_clear()
+                .env("HOME", &h.0)
+                .env("TMPDIR", h.path("tmp"))
+                .current_dir(&h.0)
+                .args([
+                    "-c",
+                    r#"trap '' XFSZ && ulimit -f 8 && exec "$1" hooks install zcode"#,
+                    "sh",
+                ])
+                .arg(h.exe())
+                .output()
+                .unwrap()
+        } else {
+            h.run(ADD)
+        };
+        fs::set_permissions(&dir, fs::Permissions::from_mode(0o700)).unwrap();
+        has(&failure(&out), &["config.json"]);
+        assert_eq!(h.read(FILE), original);
         assert_eq!(fs::read(h.path(WRAP)).ok(), initial);
+        if prior {
+            assert_eq!(
+                fs::metadata(h.path(WRAP)).unwrap().permissions().mode() & 0o777,
+                0o600
+            );
+        }
         assert!(!h.path(".zcode/hooks/roca-handoff.sh.roca.bak").exists());
     }
 }
