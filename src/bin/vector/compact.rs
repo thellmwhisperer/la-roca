@@ -188,7 +188,7 @@ fn repack(source: &Connection, target: &mut Connection, dims: usize) -> Result<(
     target.execute_batch("VACUUM")?;
     Ok(())
 }
-fn single(path: &Path) -> Result<[i64; 6]> {
+pub(crate) fn single(path: &Path) -> Result<[i64; 6]> {
     let _lock = lock(&suffixed(path, ".index.lock"), true)?;
     if !path.exists() {
         return Err(EMPTY.into());

@@ -40,69 +40,80 @@ fn register() {
         )));
     });
 }
-fn rows(db: &str, sql: String, cursor: bool) -> Result<Vec<V>> {
+pub(super) trait Reader {
+    fn pages(
+        &self,
+        sql: String,
+        cursor: bool,
+        visit: impl FnMut(Vec<V>) -> Result<()>,
+    ) -> Result<()>;
+}
+fn rows(db: &(impl Reader + ?Sized), sql: String, cursor: bool) -> Result<Vec<V>> {
     let mut rows = vec![];
-    read_pages(db, sql, cursor, |page| {
+    db.pages(sql, cursor, |page| {
         rows.extend(page);
         Ok(())
     })?;
     Ok(rows)
 }
-fn read_pages(
-    db: &str,
-    sql: String,
-    cursor: bool,
-    mut visit: impl FnMut(Vec<V>) -> Result<()>,
-) -> Result<()> {
-    let mut cmd = Command::new(setup::host());
-    cmd.arg("--json");
-    if !db.is_empty() {
-        cmd.args(["--db-path", db]);
-    }
-    let mut child = cmd
-        .arg("_vector-reader")
-        .env("ROCA_READ_ONLY", "1")
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .spawn()?;
-    let mut input = child.stdin.take().unwrap();
-    let mut output = BufReader::new(child.stdout.take().unwrap());
-    let result = (|| -> Result<()> {
-        let mut req = json!({"sql":sql});
-        if cursor {
-            req["cursor"] = "1".into()
+impl Reader for str {
+    fn pages(
+        &self,
+        sql: String,
+        cursor: bool,
+        mut visit: impl FnMut(Vec<V>) -> Result<()>,
+    ) -> Result<()> {
+        let db = self;
+        let mut cmd = Command::new(setup::host());
+        cmd.arg("--json");
+        if !db.is_empty() {
+            cmd.args(["--db-path", db]);
         }
-        loop {
-            writeln!(input, "{}", wire(&req))?;
-            input.flush()?;
-            let mut line = String::new();
-            output.read_line(&mut line)?;
-            let mut doc: V = serde_json::from_str(&line)?;
-            if let Some(msg) = doc["error"].as_str() {
-                return Err(msg.into());
+        let mut child = cmd
+            .arg("_vector-reader")
+            .env("ROCA_READ_ONLY", "1")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()?;
+        let mut input = child.stdin.take().unwrap();
+        let mut output = BufReader::new(child.stdout.take().unwrap());
+        let result = (|| -> Result<()> {
+            let mut req = json!({"sql":sql});
+            if cursor {
+                req["cursor"] = "1".into()
             }
-            let page = doc["result"]["rows"]
-                .as_array_mut()
-                .map(std::mem::take)
-                .unwrap_or_default();
-            let count = page.len();
-            visit(page)?;
-            if !cursor || count < 500 {
-                break;
+            loop {
+                writeln!(input, "{}", wire(&req))?;
+                input.flush()?;
+                let mut line = String::new();
+                output.read_line(&mut line)?;
+                let mut doc: V = serde_json::from_str(&line)?;
+                if let Some(msg) = doc["error"].as_str() {
+                    return Err(msg.into());
+                }
+                let page = doc["result"]["rows"]
+                    .as_array_mut()
+                    .map(std::mem::take)
+                    .unwrap_or_default();
+                let count = page.len();
+                visit(page)?;
+                if !cursor || count < 500 {
+                    break;
+                }
+                req = json!({"cursor":"1"});
             }
-            req = json!({"cursor":"1"});
+            Ok(())
+        })();
+        drop(input);
+        if result.is_err() {
+            let _ = child.kill();
         }
-        Ok(())
-    })();
-    drop(input);
-    if result.is_err() {
-        let _ = child.kill();
+        let status = child.wait()?;
+        if result.is_ok() && !status.success() {
+            return Err(format!("roca reader: {status}").into());
+        }
+        result
     }
-    let status = child.wait()?;
-    if result.is_ok() && !status.success() {
-        return Err(format!("roca reader: {status}").into());
-    }
-    result
 }
 fn select(db: &V, t: &V, ids: Option<&Vec<String>>) -> String {
     let id = q(s(&t["id_column"]));
@@ -230,18 +241,22 @@ fn windows<'a>(text: &'a str, t: &V) -> Vec<&'a str> {
                 .collect(),
         )
     };
-    if spans.is_empty() || size == 0 {
+    split_windows(
+        text,
+        spans,
+        size,
+        if chars && overlap >= size { 0 } else { overlap },
+    )
+}
+fn split_windows(text: &str, spans: Vec<(usize, usize)>, size: usize, overlap: usize) -> Vec<&str> {
+    if spans.is_empty() || size == 0 || overlap >= size {
         return vec![];
     }
     if spans.len() <= size {
         return vec![text];
     }
     let mut out = vec![];
-    let step = if overlap >= size {
-        size
-    } else {
-        size - overlap
-    };
+    let step = size - overlap;
     for start in (0..spans.len()).step_by(step) {
         let end = (start + size).min(spans.len());
         out.push(&text[spans[start].0..spans[end - 1].1]);
@@ -327,10 +342,10 @@ fn metadata(conn: &Connection, key: &str) -> Result<String> {
 }
 fn index(
     dir: &Directories,
-    db: &str,
+    db: &(impl Reader + ?Sized),
     row: &V,
     source: &str,
-    engine: &Native,
+    embed: impl Fn(&str, &[String]) -> std::result::Result<Vec<Vec<f32>>, String>,
     model: &str,
     rebuild: bool,
     install: bool,
@@ -455,7 +470,7 @@ fn index(
         if frontier.changed.is_some() && ids.is_none() {
             continue;
         }
-        read_pages(db, select(row, t, ids), true, |page| {
+        db.pages(select(row, t, ids), true, |page| {
             let mut todo = vec![];
             let mut records = vec![];
             for r in page {
@@ -520,7 +535,7 @@ fn index(
                     .iter()
                     .map(|v| format!("search_document: {}", v.4))
                     .collect::<Vec<_>>();
-                let vectors = engine.embed(model, &texts, "ingest")?;
+                let vectors = embed(model, &texts)?;
                 for (((kind, stable, col, pos), hash, src_hash, loc, _, prev), vector) in
                     batch.iter().zip(vectors)
                 {
@@ -637,7 +652,16 @@ pub fn ingest(
         if !source.is_empty() && !items(&row["tables"]).iter().any(|t| t["name"] == source) {
             continue;
         }
-        let stats = index(dir, db, &row, &source, &engine, &model, rebuild, install)?;
+        let stats = index(
+            dir,
+            db,
+            &row,
+            &source,
+            |m, t| engine.embed(m, t, "ingest"),
+            &model,
+            rebuild,
+            install,
+        )?;
         for (i, n) in stats.iter().enumerate() {
             sum[i] += n;
         }
@@ -665,7 +689,13 @@ pub fn ingest(
     }
     Ok(sum)
 }
-fn nearest(conn: &Connection, db: &str, row: &V, vector: &[f32], limit: usize) -> Result<Vec<V>> {
+fn nearest(
+    conn: &Connection,
+    db: &(impl Reader + ?Sized),
+    row: &V,
+    vector: &[f32],
+    limit: usize,
+) -> Result<Vec<V>> {
     let blob = vector
         .iter()
         .flat_map(|v| v.to_le_bytes())
@@ -786,7 +816,7 @@ fn finish(hits: &mut Vec<V>, k: usize, expand: bool) {
 }
 pub fn query(
     dir: &Directories,
-    db: &str,
+    db: &(impl Reader + ?Sized),
     req: &V,
     scope: V,
     embed: impl Fn(&str, &[String]) -> std::result::Result<Vec<Vec<f32>>, String>,
@@ -798,30 +828,8 @@ pub fn query(
         Some(n @ 1..=100) => n as usize,
         _ => return Err("k must be between 1 and 100".into()),
     };
-    let text = s(&req["query"]).trim();
-    if text.is_empty() {
-        return Err("semantic query is empty".into());
-    }
-    let mut inputs = vec![format!("search_query: {text}")];
     let expand = req["expand_templates"] == true;
-    if expand {
-        let mut templates = strings(req, "templates");
-        if templates.is_empty() {
-            templates = [
-                "qué se habló sobre: %s",
-                "cómo afectó %s",
-                "what was discussed about %s",
-            ]
-            .map(str::to_string)
-            .to_vec()
-        }
-        for t in templates {
-            let v = format!("search_query: {}", t.replace("%s", text).trim());
-            if !inputs.contains(&v) {
-                inputs.push(v)
-            }
-        }
-    }
+    let inputs = prompts(req)?;
     let mut notices = strings(&scope, "warnings");
     let mut groups = BTreeMap::new();
     let mut visited = HashSet::new();
@@ -915,3 +923,35 @@ pub fn query(
     out["notices"] = notices.into();
     Ok(out)
 }
+
+fn prompts(req: &V) -> Result<Vec<String>> {
+    let text = s(&req["query"]).trim();
+    if text.is_empty() {
+        return Err("semantic query is empty".into());
+    }
+    let mut inputs = vec![format!("search_query: {text}")];
+    let expand = req["expand_templates"] == true;
+    if expand {
+        let mut templates = strings(req, "templates");
+        if templates.is_empty() {
+            templates = [
+                "qué se habló sobre: %s",
+                "cómo afectó %s",
+                "what was discussed about %s",
+            ]
+            .map(str::to_string)
+            .to_vec()
+        }
+        for t in templates {
+            let v = format!("search_query: {}", t.replace("%s", text).trim());
+            if !inputs.contains(&v) {
+                inputs.push(v)
+            }
+        }
+    }
+    Ok(inputs)
+}
+
+#[cfg(test)]
+#[path = "../../../tests/port/federation.rs"]
+mod contract;
