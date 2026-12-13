@@ -66,3 +66,6 @@ mod installer;
 
 #[path = "port/coverage.rs"]
 mod coverage;
+
+#[path = "port/oracle.rs"]
+mod oracle;
