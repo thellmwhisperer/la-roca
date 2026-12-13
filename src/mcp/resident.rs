@@ -322,16 +322,29 @@ static STOP: AtomicBool = AtomicBool::new(false);
 extern "C" fn stop_signal(_: libc::c_int) {
     STOP.store(true, Ordering::Release);
 }
-fn run(p: &Paths, ro: bool, path: &Path) -> Result<()> {
-    let home = Home::read(p);
+fn initialize(p: &Paths, ro: bool, cancelled: &AtomicBool) -> Result<Vec<rusqlite::Connection>> {
+    let check = || {
+        if cancelled.load(Ordering::Acquire) {
+            Err("context canceled")
+        } else {
+            Ok(())
+        }
+    };
+    check()?;
     let mut handles = vec![db::open(p, ro, false)?];
     if !ro {
         for file in [&p.ops, &p.corpus] {
+            check()?;
             if file.is_file() {
                 handles.push(db::connect(file, false)?);
             }
         }
     }
+    check()?;
+    Ok(handles)
+}
+fn run(p: &Paths, ro: bool, path: &Path) -> Result<()> {
+    let home = Home::read(p);
     // SAFETY: this process runs only the resident. The handler performs a
     // single lock-free atomic store. Return normally to flush the CLI audit.
     #[cfg(unix)]
@@ -341,6 +354,7 @@ fn run(p: &Paths, ro: bool, path: &Path) -> Result<()> {
             stop_signal as *const () as libc::sighandler_t,
         );
     }
+    let handles = initialize(p, ro, &STOP)?;
     let dir = path.parent().unwrap_or(Path::new("."));
     private_dir(dir)?;
     if let Ok(meta) = fs::symlink_metadata(path) {

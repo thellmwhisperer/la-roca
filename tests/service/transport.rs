@@ -76,3 +76,12 @@ fn TestRetireStopsTheListeningProcess() {
     assert_eq!(child.wait().unwrap().signal(), Some(libc::SIGTERM));
     assert!(UnixStream::connect(path).is_err())
 }
+
+#[test]
+fn TestResidentInitializationHonorsItsContext() {
+    let p = Lab::empty();
+    let cancelled = AtomicBool::new(true);
+    let err = initialize(&p, false, &cancelled).unwrap_err();
+    assert!(err.contains("context canceled"), "{err}");
+    assert!(!p.db.exists() && !p.ops.exists() && !p.corpus.exists());
+}
