@@ -41,3 +41,26 @@ fi
     assert!(!err.is_empty());
     fs::remove_dir_all(home).unwrap();
 }
+#[allow(non_snake_case)]
+#[test]
+fn TestSessionHookStdoutSpeaksEachHarnessOwnEnvelope() {
+    for (r, want) in [
+        (
+            "claude",
+            r#"{"hookSpecificOutput":{"additionalContext":"context","hookEventName":"SessionStart"}}"#,
+        ),
+        (
+            "codex",
+            r#"{"hookSpecificOutput":{"additionalContext":"context","hookEventName":"SessionStart"}}"#,
+        ),
+        ("cursor", r#"{"additional_context":"context"}"#),
+        ("zcode", r#"{"additionalContext":"context"}"#),
+        ("pi", "context"),
+        ("opencode", "context"),
+    ] {
+        assert_eq!(session_output(r, "context").trim(), want);
+        if !matches!(r, "pi" | "opencode") {
+            assert_eq!(session_output(r, ""), "{}\n");
+        }
+    }
+}

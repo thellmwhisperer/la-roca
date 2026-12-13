@@ -36,11 +36,20 @@ fn proposals(p: &Paths, entries: &[Value]) -> Vec<String> {
 }
 
 pub(crate) fn refresh(c: &Invocation, p: &Paths) -> Result<()> {
-    print_json(&refresh_report(p, c.has("force"))?);
+    print_json(&report_for(
+        p,
+        c.has("force"),
+        &crate::runtime::executable(c)?,
+    )?);
     Ok(())
 }
 
 pub(crate) fn refresh_report(p: &Paths, force: bool) -> Result<Value> {
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    report_for(p, force, &exe.to_string_lossy())
+}
+
+fn report_for(p: &Paths, force: bool, exe: &str) -> Result<Value> {
     let config = db::config_toml(p)?;
     let enabled = config
         .get("features")
@@ -73,20 +82,25 @@ pub(crate) fn refresh_report(p: &Paths, force: bool) -> Result<Value> {
             && directory(p, &runtime)
                 .is_some_and(|dir| dir.parent().unwrap().join("settings.json") == path)
         {
-            match crate::runtime::read(&path) {
-                Ok(text)
-                    if text
-                        .as_ref()
-                        .is_some_and(|t| t.contains(" hooks run claude")) =>
-                {
-                    kept.push(entry)
+            match refresh_hook(&path, &mut entry, exe, enabled, force) {
+                Ok(out) if out["missing"] == true => {
+                    diverged.push(out);
+                    continue;
                 }
-                Ok(_) => diverged.push(json!({"path":path,"missing":true,"hook":true})),
-                Err(e) => {
-                    failures.push(json!({"path":path,"reason":e}));
-                    kept.push(entry);
+                Ok(out) if out["diverged"] == true => {
+                    diverged.push(json!({"path":path,"hook":true}));
+                    outdated += 1;
                 }
+                Ok(out) if out["outdated"] == true => outdated += 1,
+                Ok(out) => {
+                    if let Some(backup) = out["backup"].as_str() {
+                        backups.push(backup.to_owned());
+                        refreshed += 1;
+                    }
+                }
+                Err(reason) => failures.push(json!({"path":path,"reason":reason})),
             }
+            kept.push(entry);
             continue;
         }
         let body = match kind.as_str() {
@@ -188,4 +202,52 @@ pub(crate) fn refresh_report(p: &Paths, force: bool) -> Result<Value> {
     Ok(
         json!({"enabled":enabled,"outdated":outdated,"refreshed":refreshed,"diverged":diverged,"failed":failures,"backups":backups,"proposals":proposals}),
     )
+}
+
+// Match on the decoded PreToolUse fragment. A replacement must produce
+// exactly the intended document, including when another event has the same
+// command. The surrounding bytes never go through a serializer.
+fn refresh_hook(
+    path: &Path,
+    entry: &mut Value,
+    exe: &str,
+    enabled: bool,
+    force: bool,
+) -> Result<Value> {
+    use crate::{runtime, session::hooks};
+    let missing = || json!({"path":path,"missing":true,"hook":true});
+    let Some(raw) = runtime::read(path)? else {
+        return Ok(missing());
+    };
+    let mut doc: Value = serde_json::from_str(&raw).map_err(|e| e.to_string())?;
+    let Some(item) = hooks::signing(&mut doc) else {
+        return Ok(missing());
+    };
+    let desired = json!(hooks::signing_command(exe));
+    let mut result = json!({});
+    if item["command"] != desired {
+        if !force && entry["system_sha256"] != hooks::checksum(item) {
+            return Ok(json!({"diverged":true}));
+        }
+        if !enabled {
+            return Ok(json!({"outdated":true}));
+        }
+        let from = item["command"].to_string();
+        let to = desired.to_string();
+        item["command"] = desired;
+        let updated = raw
+            .match_indices(&from)
+            .find_map(|(i, _)| {
+                let mut changed = raw.clone();
+                changed.replace_range(i..i + from.len(), &to);
+                serde_json::from_str::<Value>(&changed)
+                    .is_ok_and(|d| d == doc)
+                    .then_some(changed)
+            })
+            .ok_or("cannot safely identify the registered signing command")?;
+        result["backup"] = json!(runtime::write(path, Some(&raw), &updated)?);
+    }
+    entry["installed_version"] = json!(VERSION);
+    entry["system_sha256"] = hooks::checksum(hooks::signing(&mut doc).unwrap()).into();
+    Ok(result)
 }

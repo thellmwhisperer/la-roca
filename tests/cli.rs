@@ -128,3 +128,32 @@ impl Home {
         p
     }
 }
+#[path = "cli/hooks.rs"]
+mod hooks;
+fn stderr(o: &Output) -> String {
+    String::from_utf8(o.stderr.clone()).unwrap()
+}
+impl Home {
+    fn warning(&self, args: &[&str]) -> String {
+        let o = self.run(args);
+        success(&o);
+        stderr(&o)
+    }
+    fn input(&self, args: &[&str], body: &str) -> Output {
+        use std::{io::Write, process::Stdio};
+        let mut child = self
+            .cmd(args)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(body.as_bytes())
+            .unwrap();
+        child.wait_with_output().unwrap()
+    }
+}

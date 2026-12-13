@@ -129,6 +129,7 @@ fn script(
     exe: &str,
     args: &[&str],
     install: bool,
+    force: bool,
 ) -> Result<Value> {
     let (name, template) = if r == "pi" {
         (
@@ -148,6 +149,21 @@ fn script(
         .is_some_and(|v| !v.contains("// ROCA_MANAGED_HOOK=session"))
     {
         return Err(format!("refuse to replace {}", file.display()));
+    }
+    let registry = p.home.join(".roca/artifacts.json");
+    let mut entries = skills::load(&registry)?;
+    if !force
+        && let Some(text) = &old
+        && entries
+            .iter()
+            .find(|v| v["kind"] == "hook" && v["path"] == json!(file))
+            .is_some_and(|v| v["system_sha256"] != skills::digest(text))
+    {
+        eprintln!(
+            "warning: {} was edited; run \x60roca hooks install {r} --force\x60 to replace it",
+            file.display()
+        );
+        return Ok(edit::report(r, &file, false, None));
     }
     let values = args
         .iter()
@@ -170,8 +186,6 @@ fn script(
         }
         None
     };
-    let registry = p.home.join(".roca/artifacts.json");
-    let mut entries = skills::load(&registry)?;
     let count = entries.len();
     entries.retain(|v| v["kind"] != "hook" || v["path"] != json!(file));
     if install {
@@ -211,6 +225,46 @@ fn grouped(doc: &mut Value, event: &str, hook: Value, install: bool, marker: &st
     }
     Ok(())
 }
+// The signing hook is the command in a Bash PreToolUse group, not every
+// occurrence of that text in a file. Compare normalized keys for ownership.
+pub(super) fn signing(doc: &mut Value) -> Option<&mut Value> {
+    doc.get_mut("hooks")?
+        .get_mut("PreToolUse")?
+        .as_array_mut()?
+        .iter_mut()
+        .filter(|g| g["matcher"] == "Bash")
+        .filter_map(|g| g["hooks"].as_array_mut())
+        .flatten()
+        .find(|e| {
+            e["type"] == "command"
+                && e["command"]
+                    .as_str()
+                    .is_some_and(|s| s.ends_with("' hooks run claude"))
+        })
+}
+pub(super) fn checksum(value: &Value) -> String {
+    let mut item = value.clone();
+    item.sort_all_objects();
+    skills::digest(&item.to_string())
+}
+pub(super) fn signing_command(exe: &str) -> String {
+    command(exe, &["hooks", "run", "claude"])
+}
+pub(crate) fn withdraw(p: &Paths, r: &str, root: &Path) -> Result<Value> {
+    standard(p, root, r, "", String::new(), false, false)
+}
+
+fn warning(path: &Path, r: &str, reason: &str) {
+    let legacy = if r == "claude" {
+        "PreToolUse hooks run claude, hooks run claude-pills, hooks run claude-handoff, "
+    } else {
+        ""
+    };
+    eprintln!(
+        "warning: {}: {reason}. Check {legacy}hooks.SessionStart hooks run session --runtime {r} manually",
+        path.display()
+    )
+}
 fn standard(
     p: &Paths,
     root: &Path,
@@ -218,103 +272,137 @@ fn standard(
     exe: &str,
     cmd: String,
     install: bool,
+    force: bool,
 ) -> Result<Value> {
     let path = root.join(if r == "claude" {
         "settings.json"
     } else {
         "hooks.json"
     });
-    let old = edit::read(&path)?;
-    let mut doc: Value =
-        serde_json::from_str(old.as_deref().unwrap_or("{}")).map_err(|e| e.to_string())?;
-    let before = doc.clone();
-    if !doc.is_object() || doc.get("hooks").is_some_and(|v| !v.is_object()) {
-        return Err("hooks must be an object".into());
-    }
-    if !install && doc.get("hooks").is_none() {
-        return Ok(edit::report(r, &path, false, None));
-    }
-    let mut backup = None;
-    if r == "cursor" {
-        let events = array(&mut doc["hooks"], "sessionStart")?;
-        events.retain(|v| {
-            !v["command"]
-                .as_str()
-                .is_some_and(|s| s.contains("' hooks run session --runtime cursor"))
-        });
-        if !install && events.is_empty() {
-            doc["hooks"]
-                .as_object_mut()
-                .unwrap()
-                .shift_remove("sessionStart");
-        } else if install {
-            events.push(json!({"command":cmd}));
-            if doc.get("version").is_none() {
-                doc["version"] = 1.into()
-            }
-        }
+    let target = if r == "claude" && path.is_symlink() {
+        path.canonicalize()
+            .map_err(|e| format!("read {}: {e}", path.display()))?
     } else {
-        let mut session = json!({"command":cmd,"type":"command"});
-        if r == "codex" {
-            session = json!({"command":cmd,"timeout":15,"type":"command"})
+        path.clone()
+    };
+    let old = edit::read(&target)?;
+    let unchanged = || edit::report(r, &path, false, None);
+    let mut doc: Value = match serde_json::from_str::<Value>(old.as_deref().unwrap_or("{}")) {
+        Ok(v) if v.is_object() && v.get("hooks").is_none_or(Value::is_object) => v,
+        _ if install => {
+            return Err(format!(
+                "{}: invalid JSON settings or hooks is not an object",
+                path.display()
+            ));
         }
-        if r == "claude" {
-            if !install {
-                grouped(
-                    &mut doc["hooks"],
-                    "SessionStart",
-                    session.clone(),
-                    false,
-                    "' hooks run session --runtime claude",
-                )?;
-                if doc != before && doc["hooks"] != json!({}) {
-                    backup = edit::write(&path, old.as_deref(), &format!("{doc:#}\n"))?;
-                }
-            }
-            let signing =
-                json!({"command":command(exe,&["hooks","run","claude"]),"type":"command"});
+        _ => {
+            warning(&path, r, "invalid settings");
+            return Ok(unchanged());
+        }
+    };
+    if !install && doc.get("hooks").is_none() {
+        return Ok(unchanged());
+    }
+    let before = doc.clone();
+    let event = if r == "cursor" {
+        "sessionStart"
+    } else {
+        "SessionStart"
+    };
+    let session_valid = doc["hooks"].get(event).is_none_or(Value::is_array);
+    let signing_valid = r != "claude" || doc["hooks"].get("PreToolUse").is_none_or(Value::is_array);
+    if !session_valid || !signing_valid {
+        let key = if !session_valid { event } else { "PreToolUse" };
+        let reason = format!("{key} must be an array");
+        if install {
+            return Err(format!("{}: {reason}", path.display()));
+        }
+        warning(&path, r, &reason);
+    }
+    let registry = p.home.join(".roca/artifacts.json");
+    let mut update = None;
+    if r == "claude" && signing_valid {
+        let mut entries = skills::load(&registry)?;
+        let matches = |item: &Value| item["kind"] == "hook" && item["path"] == json!(path);
+        let current = signing(&mut doc).map(|item| checksum(item));
+        let diverged = entries.iter().find(|v| matches(v)).is_some_and(|v| {
+            current
+                .as_ref()
+                .is_some_and(|hash| &v["system_sha256"] != hash)
+        });
+        if install && !force && diverged {
+            eprintln!(
+                "warning: {} contains an edited signing hook; run \x60roca hooks install claude --force\x60 to replace it",
+                path.display()
+            );
+        } else {
+            let item = json!({"command":signing_command(exe),"type":"command"});
             grouped(
                 &mut doc["hooks"],
                 "PreToolUse",
-                signing.clone(),
+                item.clone(),
                 install,
                 "' hooks run claude",
             )?;
-            if install && doc != before {
-                let first = format!("{doc:#}\n");
-                backup = edit::write(&path, old.as_deref(), &first)?;
-            }
-            let registry = p.home.join(".roca/artifacts.json");
-            let mut entries = skills::load(&registry)?;
-            entries.retain(|v| v["kind"] != "hook" || v["path"] != json!(path));
+            let size = entries.len();
+            entries.retain(|v| !matches(v));
             if install {
-                entries.push(json!({"kind":"hook","runtime":r,"path":path,"installed_version":VERSION,"available_version":VERSION,"system_sha256":skills::digest(&signing.to_string()),"format":"json-fragment-v1"}));
+                entries.push(json!({"kind":"hook","runtime":r,"path":path,"installed_version":VERSION,"available_version":VERSION,"system_sha256":checksum(&item),"format":"json-fragment-v1"}));
             }
-            skills::save(&registry, &mut entries)?;
+            if install || size != entries.len() {
+                update = Some(entries);
+            }
         }
-        grouped(
-            &mut doc["hooks"],
-            "SessionStart",
-            session,
-            install,
-            &format!("' hooks run session --runtime {r}"),
-        )?;
+    }
+    if session_valid {
+        if r == "cursor" {
+            let events = array(&mut doc["hooks"], event)?;
+            events.retain(|v| {
+                !v["command"]
+                    .as_str()
+                    .is_some_and(|s| s.contains("' hooks run session --runtime cursor"))
+            });
+            if install {
+                events.push(json!({"command":cmd}));
+                if doc.get("version").is_none() {
+                    doc["version"] = 1.into();
+                }
+            } else if events.is_empty() {
+                doc["hooks"].as_object_mut().unwrap().shift_remove(event);
+            }
+        } else {
+            let mut session = json!({"command":cmd,"type":"command"});
+            if r == "codex" {
+                session["timeout"] = 15.into();
+            }
+            if r == "claude" {
+                for legacy in ["' hooks run claude-pills", "' hooks run claude-handoff"] {
+                    grouped(&mut doc["hooks"], event, Value::Null, false, legacy)?;
+                }
+            }
+            grouped(
+                &mut doc["hooks"],
+                event,
+                session,
+                install,
+                &format!("' hooks run session --runtime {r}"),
+            )?;
+        }
     }
     if !install && doc["hooks"] == json!({}) && before["hooks"] != json!({}) {
         doc.as_object_mut().unwrap().shift_remove("hooks");
     }
+    let mut backup = None;
     if doc != before {
-        let current = if r == "claude" {
-            edit::read(&path)?
-        } else {
-            old
-        };
         let new = if r == "cursor" && doc.get("hooks").is_none() {
-            edit::remove_member(current.as_deref().unwrap(), "hooks")?
+            edit::remove_member(old.as_deref().unwrap(), "hooks")?
         } else {
             format!("{doc:#}\n")
         };
-        backup = edit::write(&path, current.as_deref(), &new)?.or(backup);
+        backup = edit::write(&target, old.as_deref(), &new)?;
+    }
+    if let Some(mut entries) = update {
+        skills::save(&registry, &mut entries)?;
     }
     Ok(edit::report(r, &path, doc != before, backup))
 }
@@ -348,9 +436,9 @@ pub(crate) fn run(c: &Invocation, p: &Paths) -> Result<()> {
     let cmd = command(&exe, &args);
     let row = match r {
         "antigravity" => antigravity(c, p, root, &cmd, install)?,
-        "pi" | "opencode" => script(p, root, r, &exe, &args, install)?,
+        "pi" | "opencode" => script(p, root, r, &exe, &args, install, c.has("force"))?,
         "zcode" => zcode::update(root, &cmd, install)?,
-        _ => standard(p, root, r, &exe, cmd, install)?,
+        _ => standard(p, root, r, &exe, cmd, install, c.has("force"))?,
     };
     if c.has("json") {
         print_json(&json!({"runtimes":[row]}))

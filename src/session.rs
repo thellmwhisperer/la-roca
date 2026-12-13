@@ -157,16 +157,25 @@ fn session(c: &Invocation, p: &Paths) -> Result<()> {
             body.push_str(text.trim_end());
         }
     }
-    match runtime {
-        "pi" | "opencode" => println!("{body}"),
-        "antigravity" => emit(json!({"injectSteps":[{"systemMessage":{"systemMessage":body}}]})),
-        "cursor" => emit(json!({"additional_context":body})),
-        "zcode" => emit(json!({"additionalContext":body})),
-        _ => emit(
-            json!({"hookSpecificOutput":{"additionalContext":body,"hookEventName":"SessionStart"}}),
-        ),
-    }
+    print!("{}", session_output(runtime, &body));
     Ok(())
+}
+fn session_output(runtime: &str, body: &str) -> String {
+    if matches!(runtime, "pi" | "opencode") {
+        return format!("{body}\n");
+    }
+    if body.is_empty() {
+        return "{}\n".into();
+    }
+    let v = match runtime {
+        "antigravity" => json!({"injectSteps":[{"systemMessage":{"systemMessage":body}}]}),
+        "cursor" => json!({"additional_context":body}),
+        "zcode" => json!({"additionalContext":body}),
+        _ => {
+            json!({"hookSpecificOutput":{"additionalContext":body,"hookEventName":"SessionStart"}})
+        }
+    };
+    format!("{}\n", escape(v.to_string()))
 }
 fn transcript(path: &str) -> String {
     let Ok(file) = fs::File::open(path) else {

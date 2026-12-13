@@ -466,6 +466,20 @@ impl Report {
                 p.home.join(file)
             };
             let metadata = path.symlink_metadata();
+            if hook
+                && metadata
+                    .as_ref()
+                    .is_ok_and(|m| m.is_file() || m.is_symlink())
+            {
+                match crate::session::hooks::withdraw(p, runtime, path.parent().unwrap()) {
+                    Ok(row) if row["changed"] == true => self.withdrawn.push(row),
+                    Ok(_) => (),
+                    Err(e) => self.errors.push(format!(
+                        "withdraw the {runtime} session hook from {}: {e}",
+                        path.display()
+                    )),
+                }
+            }
             if !hook
                 && runtime != "cursor"
                 && let Ok(info) = &metadata
