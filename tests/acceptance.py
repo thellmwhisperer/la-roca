@@ -30,6 +30,11 @@ with tempfile.TemporaryDirectory(dir=root / ".scratch", prefix="cli") as directo
     pages = re.findall(r'"([^"]+)" => include_str!\("../assets/help/([^"]+)"\)',
                        (root / "src/usage.rs").read_text())
     assert len(pages) > 40
+    # Cron is opt-in. Check the default as well as every enabled help page.
+    assert b'unknown command "cron"' in run("cron", "--help", fail=True)
+    config = home / ".roca/config.toml"
+    config.parent.mkdir(exist_ok=True)
+    config.write_text("[features]\nplugins=true\nroca_ops=true\ncron=true\n")
     for command, name in pages:
         args = command.split()
         assert run(*args, "--help") == (root / "assets/help" / name).read_bytes(), command
