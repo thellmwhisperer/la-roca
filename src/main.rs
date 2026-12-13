@@ -501,3 +501,7 @@ mod port_lab;
 #[cfg(test)]
 #[path = "../tests/cli/internal.rs"]
 mod cli_contracts;
+
+#[cfg(all(test, unix))]
+#[path = "../tests/port/home.rs"]
+mod port_home;

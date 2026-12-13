@@ -270,9 +270,15 @@ pub(super) fn verified(dir: &Path, b: Bundle, allow_upgrade: bool) -> Res<bool> 
     let db = connect(&file, true)?;
     let installed = db
         .query_row(
-            "SELECT schema_version FROM plugin_schema WHERE singleton=1",
+            "SELECT schema_version,index_version,plugin_name FROM plugin_schema WHERE singleton=1",
             [],
-            |r| r.get::<_, i64>(0),
+            |r| {
+                Ok((
+                    r.get::<_, i64>(0)?,
+                    r.get::<_, i64>(1)?,
+                    r.get::<_, String>(2)?,
+                ))
+            },
         )
         .optional()
         .map_err(|e| {
@@ -281,7 +287,21 @@ pub(super) fn verified(dir: &Path, b: Bundle, allow_upgrade: bool) -> Res<bool> 
                 migration::ledger_error(e)
             )
         })?;
-    if let Some(old) = installed.filter(|&v| v < b.schema) {
+    let Some((old, index, plugin)) = installed else {
+        return Ok(false);
+    };
+    if plugin != name {
+        return Err(format!(
+            "plugin database belongs to {plugin:?}, not {name:?}"
+        ));
+    }
+    if old > b.schema || index > b.index {
+        return Err(format!(
+            "plugin database schema/index {old}/{index} is newer than supported {}/{}",
+            b.schema, b.index
+        ));
+    }
+    if old < b.schema {
         if !allow_upgrade && env::var("ROCA_ALLOW_HOME_MIGRATE").as_deref() != Ok("1") {
             return Err(format!(
                 "refusing to migrate {name} from schema {old} to {}: this binary did not install this home (set ROCA_ALLOW_HOME_MIGRATE=1 to override)",
@@ -290,7 +310,7 @@ pub(super) fn verified(dir: &Path, b: Bundle, allow_upgrade: bool) -> Res<bool> 
         }
         return Ok(false);
     }
-    Ok(meta["version"] == crate::VERSION)
+    Ok(index == b.index && meta["version"] == crate::VERSION)
 }
 pub(super) fn ensure(paths: &Paths, b: Bundle) -> Res<()> {
     stage::sweep(&paths.plugins, b.name, true);
@@ -305,21 +325,69 @@ pub(super) fn ensure_for_install(paths: &Paths, b: Bundle, allow_upgrade: bool) 
         return materialize(&dir, b);
     }
     mkdir(&paths.plugins)?;
+    staged(paths, b, "bundle", |staging| {
+        materialize(staging, b)?;
+        match fs::rename(staging, &dir) {
+            Ok(()) => fs::remove_file(dir.join(".held")).map_err(err),
+            Err(_) if dir.is_dir() && verified(&dir, b, allow_upgrade)? => Ok(()),
+            Err(e) => Err(err(e)),
+        }
+    })
+}
+
+fn staged(paths: &Paths, b: Bundle, kind: &str, run: impl FnOnce(&Path) -> Res<()>) -> Res<()> {
     let staging = paths
         .plugins
-        .join(format!(".{}-bundle-{}", b.name, std::process::id()));
+        .join(format!(".{}-{kind}-{}", b.name, std::process::id()));
     fs::DirBuilder::new()
         .mode(0o700)
         .create(&staging)
         .map_err(err)?;
-    let result = materialize(&staging, b).and_then(|_| match fs::rename(&staging, &dir) {
-        Ok(()) => Ok(()),
-        Err(_) if dir.is_dir() && verified(&dir, b, allow_upgrade)? => Ok(()),
-        Err(e) => Err(err(e)),
-    });
+    let result = stage::lock_file(&staging.join(".held"), "plugin staging is held")
+        .and_then(|_guard| run(&staging));
     let _ = fs::remove_dir_all(&staging);
     result
 }
+
+// Snapshot the live database (including committed WAL frames) only when a
+// release needs to change its schema. A later failure must leave earlier
+// packages at their installed versions.
+pub(super) fn preflight(paths: &Paths, data: &[Bundle]) -> Res<()> {
+    for &b in data {
+        let dir = paths.plugins.join(b.name);
+        stage::sweep(&paths.plugins, b.name, true);
+        if dir.is_symlink() {
+            return Err(format!("unexpected symlink at {}", dir.display()));
+        }
+        let file = dir.join(format!("{}.db", b.name));
+        if dir.exists() {
+            if verified(&dir, b, true)? {
+                continue;
+            }
+            if file.is_symlink() || file.metadata().map_err(err)?.permissions().readonly() {
+                return Err(format!("cannot update {}", file.display()));
+            }
+            fs::OpenOptions::new()
+                .write(true)
+                .open(&file)
+                .map_err(err)?;
+        }
+        staged(paths, b, "schema-preflight", |temp| {
+            let copy = temp.join("candidate.db");
+            if file.exists() {
+                connect(&file, true)?
+                    .backup("main", &copy, None)
+                    .map_err(err)?;
+            }
+            schema(&copy, b)
+        })?;
+    }
+    Ok(())
+}
+
+#[cfg(all(test, unix))]
+#[path = "../../tests/port/bundles.rs"]
+mod contract;
 
 fn valid_identifier(name: &str) -> bool {
     let mut chars = name.chars();

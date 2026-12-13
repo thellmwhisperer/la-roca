@@ -141,8 +141,11 @@ pub fn plugin_staging(paths: &Paths, read_only: bool) -> Vec<Value> {
 }
 
 fn payload() -> Res<Vec<u8>> {
-    const MISSING: &str = "running roca binary does not carry a bundled vector executable";
     let mut file = File::open(env::current_exe().map_err(err)?).map_err(err)?;
+    read_payload(&mut file)
+}
+fn read_payload(file: &mut File) -> Res<Vec<u8>> {
+    const MISSING: &str = "running roca binary does not carry a bundled vector executable";
     let mut trailer = [0; 56];
     let end = file.seek(SeekFrom::End(-56)).map_err(|_| MISSING)?;
     file.read_exact(&mut trailer).map_err(err)?;
@@ -159,7 +162,7 @@ fn payload() -> Res<Vec<u8>> {
     Ok(body)
 }
 
-fn lock_file(path: &Path, busy: &str) -> Res<File> {
+pub(super) fn lock_file(path: &Path, busy: &str) -> Res<File> {
     let file = roca::index_lock::open(path).map_err(err)?;
     match file.try_lock() {
         Ok(()) if same(&file, path) => Ok(file),
@@ -336,7 +339,9 @@ fn existing_vector(dir: &Path) -> Res<Option<Value>> {
         .ok()
         .and_then(|raw| serde_json::from_slice(&raw).ok())
         .ok_or_else(unmanaged)?;
-    if manifest["name"] != VECTOR || manifest["source"] != "bundled:roca" {
+    if !matches!(manifest["name"].as_str(), Some(VECTOR | "vector"))
+        || manifest["source"] != "bundled:roca"
+    {
         return Err(format!(
             "the bundled {VECTOR} plugin collides with an installation from {}",
             manifest["source"]
@@ -351,6 +356,9 @@ fn existing_vector(dir: &Path) -> Res<Option<Value>> {
     }
     for name in ["plugin.json", "rides.toml", PROGRAM] {
         let path = dir.join(name);
+        if name == "rides.toml" && manifest["name"] == "vector" && !files.contains_key(name) {
+            continue;
+        }
         if path.is_symlink() {
             return Err(unmanaged());
         }
@@ -440,6 +448,13 @@ fn check_executable(bin: &Path, old: Option<&Value>, candidate: &Value) -> Res<(
 }
 
 fn place(paths: &Paths) -> Res<()> {
+    let bin_dir = env::var_os("ROCA_PREFIX")
+        .filter(|x| !x.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| paths.home.join(".local/bin"));
+    place_with(paths, &bin_dir, payload)
+}
+fn place_with(paths: &Paths, bin_dir: &Path, payload: impl FnOnce() -> Res<Vec<u8>>) -> Res<()> {
     let root = &paths.plugins;
     let recovery = root.join(".roca-ops.recovery");
     if let Err(e) = fs::symlink_metadata(&recovery)
@@ -460,28 +475,23 @@ fn place(paths: &Paths) -> Res<()> {
         .map_err(|e| format!("stage bundled plugin: {}", cause("mkdir", &probe, &e)))?;
     fs::remove_dir(&probe).map_err(err)?;
     let data = [bundles::OPS, bundles::CORPUS, bundles::CRON];
-    for bundle in data {
-        let dir = root.join(bundle.name);
-        sweep(root, bundle.name, true);
-        if dir.exists() {
-            bundles::verified(&dir, bundle, true)?;
-        }
-    }
+    bundles::preflight(paths, &data)?;
     sweep(root, VECTOR, true);
     let _relocation = lock_file(
         &root.join(".roca-vector.relocation.lock"),
         "vector state is active; retry the update after vector commands finish",
     )?;
-    let _workers = ["vector", VECTOR, ".roca-vector.previous"]
+    let mut workers = ["vector", VECTOR, ".roca-vector.previous"]
         .into_iter()
         .map(|name| reserve(&root.join(name).join("state")))
         .collect::<Res<Vec<_>>>()?;
     let vector = root.join(VECTOR);
-    let old = existing_vector(&vector)?;
-    let bin_dir = env::var_os("ROCA_PREFIX")
-        .filter(|x| !x.is_empty())
-        .map(PathBuf::from)
-        .unwrap_or_else(|| paths.home.join(".local/bin"));
+    let legacy = root.join("vector");
+    if legacy.exists() && vector.exists() {
+        return Err("both vector and roca-vector are installed".into());
+    }
+    let previous = if legacy.exists() { &legacy } else { &vector };
+    let old = existing_vector(previous)?;
     let bin = bin_dir.join(PROGRAM);
     let body = payload().map_err(|e| format!("read bundled {VECTOR} executable: {e}"))?;
     // Verify the envelope, worker ownership, and managed targets before
@@ -498,16 +508,30 @@ fn place(paths: &Paths) -> Res<()> {
         for bundle in data {
             bundles::ensure_for_install(paths, bundle, true)?;
         }
-        mkdir(&bin_dir)?;
+        mkdir(bin_dir)?;
         fs::remove_file(stage.join(".held")).map_err(err)?;
         let same_version = old.as_ref().is_some_and(|v| v["version"] == crate::VERSION);
-        if old.is_none() {
+        if legacy.exists() {
+            // Keep the old manifest and index together until publication succeeds.
+            if old.as_ref().is_none_or(|v| v["name"] != "vector") {
+                return Err("unexpected legacy vector manifest".into());
+            }
+            fs::rename(&legacy, &vector).map_err(err)?;
+            if let Err(e) = executable(&bin, &body) {
+                fs::rename(&vector, &legacy).map_err(err)?;
+                return Err(e);
+            }
+            if let Some(claim) = &mut workers[0] {
+                claim.path = vector.join("state/.worker");
+            }
+            install_vector(&vector, &bin, &body)?;
+        } else if old.is_none() {
             fs::rename(&stage, &vector).map_err(err)?;
         } else if !same_version {
             // Keep the installed state directory (including its index) intact.
             install_vector(&vector, &bin, &body)?;
         }
-        if !same_version || !bin.exists() {
+        if workers[0].is_none() && (!same_version || !bin.exists()) {
             executable(&bin, &body)?;
         }
         registry(paths).map_err(|e| format!("refresh vector declarations: {e}"))
@@ -541,3 +565,7 @@ pub fn install_bundles(paths: &Paths, _read_only: bool, as_json: bool) -> Res<()
     }
     Ok(())
 }
+
+#[cfg(all(test, unix))]
+#[path = "../../tests/port/staging.rs"]
+mod contract;
