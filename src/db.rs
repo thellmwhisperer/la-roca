@@ -285,7 +285,34 @@ fn open_for(
     statement: Option<&str>,
 ) -> Res<Connection> {
     let cfg = prepare_service(paths, read_only, store_only)?;
-    open_prepared(paths, read_only, store_only, statement, &cfg)
+    open_prepared(paths, read_only, store_only, statement, &cfg, &|_| {}).map(|(db, _)| db)
+}
+
+#[derive(Default, Debug)]
+pub(crate) struct Index {
+    pub lexical_built: bool,
+    pub elapsed_ms: u128,
+}
+pub(crate) fn prepare_core(db: &Connection, paths: &Paths, progress: &dyn Fn(&str)) -> Res<Index> {
+    adoption::adopt(db, paths)?;
+    let start = std::time::Instant::now();
+    let built = adoption::lexical_with_progress(db, true, progress)?;
+    Ok(Index {
+        lexical_built: built,
+        elapsed_ms: if built {
+            start.elapsed().as_millis()
+        } else {
+            0
+        },
+    })
+}
+pub(crate) fn prepare_ingest(
+    paths: &Paths,
+    read_only: bool,
+    progress: &dyn Fn(&str),
+) -> Res<Index> {
+    let cfg = prepare_service(paths, read_only, false)?;
+    open_prepared(paths, read_only, false, Some(""), &cfg, progress).map(|(_, index)| index)
 }
 fn open_prepared(
     paths: &Paths,
@@ -293,7 +320,9 @@ fn open_prepared(
     store_only: bool,
     statement: Option<&str>,
     cfg: &toml::Table,
-) -> Res<Connection> {
+    progress: &dyn Fn(&str),
+) -> Res<(Connection, Index)> {
+    let mut index = Index::default();
     let db = if layout(cfg) == "cutover" {
         let db = Connection::open_in_memory().map_err(err)?;
         sqlite_functions(&db).map_err(err)?;
@@ -301,8 +330,7 @@ fn open_prepared(
     } else {
         let db = connect(&paths.db, read_only)?;
         if !read_only {
-            adoption::adopt(&db, paths)?;
-            adoption::lexical(&db, true)?;
+            index = prepare_core(&db, paths, progress)?;
         }
         db
     };
@@ -345,10 +373,10 @@ fn open_prepared(
             if layout(&restored) != "legacy-serving" {
                 return Err(reason);
             }
-            return open_prepared(paths, read_only, store_only, statement, &restored);
+            return open_prepared(paths, read_only, store_only, statement, &restored, progress);
         }
     }
-    Ok(db)
+    Ok((db, index))
 }
 
 fn prepare(paths: &Paths, cfg: &toml::Table, read_only: bool, store_only: bool) -> Res<()> {

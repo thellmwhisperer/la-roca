@@ -326,6 +326,13 @@ fn adopt_inspected(db: &Connection, p: &Paths, mut status: Value) -> Res<Value> 
 }
 
 pub(super) fn lexical(db: &Connection, core: bool) -> Res<bool> {
+    lexical_with_progress(db, core, &|_| {})
+}
+pub(super) fn lexical_with_progress(
+    db: &Connection,
+    core: bool,
+    progress: &dyn Fn(&str),
+) -> Res<bool> {
     if core {
         db.execute_batch(SEARCH).map_err(err)?;
     }
@@ -367,6 +374,15 @@ pub(super) fn lexical(db: &Connection, core: bool) -> Res<bool> {
             }
             replace |= !ddl.contains("unicode61 remove_diacritics 2");
         }
+    }
+    if replace
+        || generation
+            .as_deref()
+            .is_some_and(|v| v.starts_with("rebuilding-"))
+    {
+        progress(
+            "index: rebuilding for accent-insensitive search; a large corpus can take a few minutes",
+        );
     }
     // A tokenizer replacement is all-or-nothing. A failed replacement must
     // leave the previous index answering until a successful retry.

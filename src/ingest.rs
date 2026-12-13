@@ -278,14 +278,14 @@ struct Report {
     stats: BTreeMap<String, Stats>,
     started: Instant,
 }
-fn perform(
-    paths: &Paths,
-    export: Option<&str>,
+struct Run<'a> {
     dry: bool,
-    lexical_built: bool,
     read_only: bool,
     interactive: bool,
-) -> Result<Report, String> {
+    index: db::Index,
+    progress: &'a dyn Fn(&str),
+}
+fn perform(paths: &Paths, export: Option<&str>, run: Run<'_>) -> Result<Report, String> {
     let started = Instant::now();
     let plan = match Plan::new(paths, export) {
         Ok(plan) => plan,
@@ -296,6 +296,18 @@ fn perform(
             return Err(err);
         }
     };
+
+    harvest(paths, plan, run, started)
+}
+
+fn harvest(paths: &Paths, plan: Plan, run: Run<'_>, started: Instant) -> Result<Report, String> {
+    let Run {
+        dry,
+        read_only,
+        interactive,
+        index,
+        progress,
+    } = run;
     let corpus = if paths.corpus.is_file() {
         &paths.corpus
     } else {
@@ -412,7 +424,11 @@ fn perform(
         }
     }
     let mut rows = progress::Rows::new(std::io::stderr(), interactive);
+    let mut announced = HashSet::new();
     for t in &plan.targets {
+        if announced.insert(t.agent) {
+            progress(&format!("ingest: reading {}", t.agent));
+        }
         let step = rows.track(t.agent, stats.get_mut(t.agent).unwrap());
         let st = &mut *step.stats;
         let start = Instant::now();
@@ -634,7 +650,22 @@ fn perform(
     omit_empty(&mut out);
     out["elapsed_ms"] = json!(started.elapsed().as_millis());
     if !dry {
-        out["index"] = json!({"lexical_built":lexical_built,"elapsed_ms":0});
+        out["index"] = json!({"lexical_built":index.lexical_built,"elapsed_ms":index.elapsed_ms});
+    }
+    for source in stats.keys() {
+        let counts = &out["sources"][source];
+        let skipped = n(&counts["sessions_skipped"]);
+        let extra = if skipped > 0 {
+            format!(" · sessions_skipped={skipped} (session_id already present)")
+        } else {
+            String::new()
+        };
+        progress(&format!(
+            "ingest: {source} complete · sessions={}{extra} · exchanges={} memories={}",
+            n(&counts["sessions"]),
+            n(&counts["exchanges"]),
+            n(&counts["memories_inserted"]) + n(&counts["memories_updated"])
+        ));
     }
     Ok(Report {
         data: out,
@@ -643,7 +674,20 @@ fn perform(
     })
 }
 pub fn initialize(paths: &Paths, lexical_built: bool) -> Result<(Value, Vec<String>), String> {
-    let report = perform(paths, None, false, lexical_built, false, false)?;
+    let report = perform(
+        paths,
+        None,
+        Run {
+            dry: false,
+            read_only: false,
+            interactive: false,
+            index: db::Index {
+                lexical_built,
+                elapsed_ms: 0,
+            },
+            progress: &|_| {},
+        },
+    )?;
     let sources = display::sources(&report.data, &report.stats);
     Ok((report.data, sources))
 }
@@ -683,7 +727,12 @@ pub fn run(args: &[String], paths: &Paths, json: bool, read_only: bool) -> Resul
             ));
         }
     }
-    drop(db::open(paths, read_only, false).map_err(str_err)?);
+    let progress = |line: &str| {
+        if !json && line.starts_with("index: rebuilding") {
+            eprintln!("{line}");
+        }
+    };
+    let index = db::prepare_ingest(paths, read_only, &progress).map_err(str_err)?;
     if read_only && !dry {
         return Err("La Roca is in read-only mode: this operation writes".into());
     }
@@ -691,10 +740,13 @@ pub fn run(args: &[String], paths: &Paths, json: bool, read_only: bool) -> Resul
     let report = perform(
         paths,
         export,
-        dry,
-        false,
-        read_only,
-        !json && std::io::stderr().is_terminal(),
+        Run {
+            dry,
+            read_only,
+            index,
+            interactive: !json && std::io::stderr().is_terminal(),
+            progress: &progress,
+        },
     )?;
     crate::capture(&report.data);
     if !dry {
@@ -744,3 +796,7 @@ fn record_written(out: &mut Value, t: &Target, counts: &Value, st: &mut Stats) {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "../tests/service/ordinary.rs"]
+mod ordinary_tests;

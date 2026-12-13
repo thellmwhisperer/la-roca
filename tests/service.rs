@@ -173,6 +173,8 @@ fn count(db: &Connection, sql: &str) -> i64 {
 mod health;
 #[path = "service/hybrid.rs"]
 mod hybrid;
+#[path = "service/ingestion.rs"]
+mod ingestion;
 #[path = "service/launch.rs"]
 mod launch;
 #[cfg(unix)]

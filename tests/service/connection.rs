@@ -355,10 +355,10 @@ fn TestCutoverReopenFailureRollsBackTheMarker() {
         .unwrap();
     let cfg = config_toml(&p).unwrap();
     assert_eq!(layout(&cfg), "cutover");
-    let e = open_prepared(&p, true, false, Some(""), &cfg).unwrap_err();
+    let e = open_prepared(&p, true, false, Some(""), &cfg, &|_| {}).unwrap_err();
     assert!(e.contains("compatibility route"), "{e}");
     assert_eq!(layout(&config_toml(&p).unwrap()), "cutover");
-    let reopened = open_prepared(&p, false, false, Some(""), &cfg).unwrap();
+    let (reopened, _) = open_prepared(&p, false, false, Some(""), &cfg, &|_| {}).unwrap();
     assert_eq!(layout(&config_toml(&p).unwrap()), "legacy-serving");
     assert_eq!(Path::new(reopened.path().unwrap()), p.db);
 }
