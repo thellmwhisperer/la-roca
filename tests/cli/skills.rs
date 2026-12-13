@@ -781,3 +781,319 @@ fn TestPluginRefreshWarnsWhenTheRegistryCannotBeRead() {
         &["the semantic catalog skill was not refreshed"],
     );
 }
+
+#[path = "../../src/update/summary.rs"]
+mod update_summary;
+const PROMPT: &str = ".roca/prompt.md";
+const SHIPPED: &str = include_str!("../../src/db/schema/prompt.md");
+const CODEX: &str = ".codex/skills/roca/SKILL.md";
+fn entry(h: &Home, runtime: &str, path: &str, system: &str) -> Value {
+    json!({"kind":"skill","runtime":runtime,"path":h.path(path),"system_sha256":digest(system),"installed_version":"v1.0.0"})
+}
+fn registry(h: &Home, entries: &[Value]) {
+    h.file(REG, json!({"schema":1,"artifacts":entries}).to_string());
+}
+fn find(h: &Home, path: &str) -> Option<Value> {
+    parse(&h.read(REG))["artifacts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|v| v["path"] == json!(h.path(path)))
+        .cloned()
+}
+fn purged(h: &Home) -> Value {
+    let v = h.json(&["uninstall", "--purge"]);
+    assert_eq!(v["purged"], true, "{v}");
+    v
+}
+#[test]
+fn TestThePurgeOwnsTheGeneratedAgentPrompt() {
+    let h = Home::new();
+    let path = h.file(PROMPT, SHIPPED);
+    let report = purged(&h);
+    assert!(!path.exists());
+    assert!(report["deleted"].as_array().unwrap().contains(&json!(path)));
+}
+#[test]
+fn TestThePurgeOwnsAnEarlierReleasesPrompt() {
+    let old = "## La Roca — local semantic memory\nwhat an older release said\n";
+    for body in [old.to_owned(), zoned(old, "")] {
+        let h = Home::new();
+        let path = h.file(PROMPT, body);
+        purged(&h);
+        assert!(!path.exists());
+    }
+}
+#[test]
+fn TestThePurgeDoesNotClaimAnOperatorPromptZone() {
+    let h = Home::new();
+    let text = zoned(SHIPPED, "keep me\n");
+    h.file(PROMPT, &text);
+    purged(&h);
+    assert_eq!(h.read(PROMPT), text);
+}
+#[test]
+fn TestThePurgeOwnsTheRecoveryCopiesItsOwnRefreshesLeft() {
+    let h = Home::new();
+    h.file(PROMPT, zoned(SHIPPED, ""));
+    let bak = h.file(".roca/prompt.md.roca.bak", "what the migration replaced\n");
+    purged(&h);
+    assert!(!bak.exists());
+}
+#[test]
+fn TestSkillWithdrawalAccountsForItsRecoveryCopies() {
+    for (purge, user) in [(false, ""), (true, ""), (true, "my own note\n")] {
+        let h = Home::new();
+        let path = h.file(SKILL, zoned(PAYLOAD, user));
+        let old = h.file(
+            &format!("{SKILL}.roca.bak"),
+            "what an earlier refresh replaced\n",
+        );
+        let report = if purge {
+            purged(&h)
+        } else {
+            h.json(&["uninstall", "--keep-data"])
+        };
+        assert_eq!(old.exists(), !purge);
+        if purge && user.is_empty() {
+            assert!(!path.parent().unwrap().exists());
+            continue;
+        }
+        let survivor = if user.is_empty() {
+            old
+        } else {
+            let rescue = h.path(&format!("{SKILL}.roca.bak.1"));
+            assert!(fs::read_to_string(&rescue).unwrap().contains(user));
+            rescue
+        };
+        assert!(
+            report["kept"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|item| item["path"] == json!(survivor)),
+            "{report}"
+        );
+    }
+}
+#[test]
+fn TestCentralOwnershipIncludesSafeRegistryArtifacts() {
+    let h = Home::new();
+    h.file(CODEX, zoned("system\n", ""));
+    registry(&h, &[entry(&h, "codex", CODEX, "system\n")]);
+    let report = purged(&h);
+    for name in [REG, CODEX] {
+        assert!(!h.path(name).exists());
+        assert!(
+            report["deleted"]
+                .as_array()
+                .unwrap()
+                .contains(&json!(h.path(name))),
+            "{report}"
+        );
+    }
+}
+#[test]
+fn TestInitRegistersTheVersionedPrompt() {
+    let h = Home::ready();
+    let e = find(&h, PROMPT).unwrap();
+    assert_eq!(e["kind"], "prompt");
+    assert_eq!(e["installed_version"], VERSION);
+}
+fn summary(r: &Value) -> (String, String) {
+    let (messages, warnings) = update_summary::artifacts(r);
+    (messages.join("\n"), warnings.join("\n"))
+}
+#[test]
+fn TestArtifactRefreshHonoursTheDefaultOffGateAndSystemDivergence() {
+    let off = "agent artifacts: automatic refresh is off (features.artifact_refresh); 1 outdated";
+    let changed = "agent artifacts: 1 refreshed; 0 outdated";
+    for (enabled, current, force, changed_now, edited, line) in [
+        (false, "shipped-v1\n", false, false, false, off),
+        (true, "shipped-v1\n", false, true, false, changed),
+        (
+            true,
+            PAYLOAD,
+            false,
+            false,
+            false,
+            "agent artifacts: 0 refreshed; 0 outdated",
+        ),
+        (
+            true,
+            "operator edit\n",
+            false,
+            false,
+            true,
+            "agent artifacts: 0 refreshed; 1 outdated",
+        ),
+        (true, "operator edit\n", true, true, false, changed),
+    ] {
+        let h = if enabled { refreshable() } else { Home::new() };
+        let mut before = zoned(current, "operator bytes\n");
+        if current == PAYLOAD {
+            before.pop();
+        }
+        h.file(CODEX, &before);
+        registry(&h, &[entry(&h, "codex", CODEX, "shipped-v1\n")]);
+        let report = if force {
+            h.json(&["_artifacts", "--executable", "roca", "--force"])
+        } else {
+            h.json(REFRESH)
+        };
+        let (lines, warnings) = summary(&report);
+        has(&lines, &[line]);
+        assert_eq!(warnings.contains("has edits in its SYSTEM zone"), edited);
+        assert_eq!(warnings.is_empty(), !edited);
+        if changed_now {
+            assert_eq!(h.read(CODEX), zoned(PAYLOAD, "operator bytes\n"));
+        } else {
+            assert_eq!(h.read(CODEX), before);
+        }
+        let item = find(&h, CODEX).unwrap();
+        assert_eq!(item["available_version"], VERSION);
+        if changed_now || current == PAYLOAD {
+            assert_eq!(item["installed_version"], VERSION);
+            assert_eq!(item["system_sha256"], digest(PAYLOAD));
+        } else {
+            assert_eq!(item["installed_version"], "v1.0.0");
+        }
+    }
+}
+#[test]
+fn TestLegacyAdoptionRequiresProofOfSkillOwnership() {
+    let h = Home::new();
+    let foreign = [
+        ".codex/skills/roca-operations/SKILL.md",
+        ".codex/skills/roca-vector/SKILL.md",
+        ".zcode/skills/roca/SKILL.md",
+    ];
+    for (path, name) in foreign
+        .iter()
+        .zip(["roca-operations", "roca-vector", "roca"])
+    {
+        h.file(path, format!("---\nname: {name}\n---\nforeign\n"));
+    }
+    h.file(CODEX, "---\nname: roca\n---\nlegacy\n");
+    let owned = [
+        ".claude/skills/roca-operations/SKILL.md",
+        ".zcode/skills/roca-operations/SKILL.md",
+    ];
+    for path in owned {
+        h.file(path, zoned(OPERATIONS, ""));
+    }
+    h.json(REFRESH);
+    for path in foreign {
+        assert!(find(&h, path).is_none(), "{path}");
+    }
+    for path in owned.into_iter().chain([CODEX]) {
+        assert!(find(&h, path).is_some(), "{path}");
+    }
+}
+#[test]
+fn TestArtifactRefreshReportsDeletedAndUnreadableApartFromEdits() {
+    let h = refreshable();
+    let bad = ".hermes/skills/roca/SKILL.md";
+    h.file(bad, zoned(PAYLOAD, "") + "appended after the last marker\n");
+    h.file(SKILL, zoned(PAYLOAD, ""));
+    registry(
+        &h,
+        &[
+            entry(&h, "codex", CODEX, PAYLOAD),
+            entry(&h, "hermes", bad, PAYLOAD),
+            entry(&h, "claude", SKILL, PAYLOAD),
+        ],
+    );
+    let report = h.json(REFRESH);
+    assert_eq!(
+        report["diverged"],
+        json!([{"path":h.path(CODEX),"missing":true}])
+    );
+    assert_eq!(report["failed"].as_array().unwrap().len(), 1);
+    assert_eq!(report["failed"][0]["path"], json!(h.path(bad)));
+    assert_eq!(report["failed"][0]["repairable"], true);
+    assert_eq!(find(&h, SKILL).unwrap()["installed_version"], VERSION);
+    let (_, warn) = summary(&report);
+    has(
+        &warn,
+        &[
+            "was removed after La Roca registered it",
+            bad,
+            "roca update --force-artifacts",
+        ],
+    );
+    let h = refreshable();
+    let deleted = "deleted-worktree/prompt.md";
+    let settings = ".claude/settings.json";
+    let keep = "{\"hooks\":{\"PreToolUse\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"other-tool\"}]}]}}\n";
+    h.file(settings, keep);
+    h.file(CODEX, zoned("operator edit\n", ""));
+    registry(
+        &h,
+        &[
+            json!({"kind":"prompt","path":h.path(deleted),"system_sha256":digest(SHIPPED)}),
+            json!({"kind":"hook","runtime":"claude","path":h.path(settings),"system_sha256":"old"}),
+            entry(&h, "codex", CODEX, PAYLOAD),
+            entry(&h, "claude", SKILL, PAYLOAD),
+        ],
+    );
+    for first in [true, false] {
+        let (proposals, warn) = summary(&h.json(REFRESH));
+        for name in [deleted, settings, SKILL] {
+            let full = h.path(name).display().to_string();
+            assert_eq!(warn.matches(&full).count(), usize::from(first), "{warn}");
+            if first {
+                has(
+                    &warn,
+                    &[&format!(
+                        "{full} was removed after La Roca registered it and is no longer tracked"
+                    )],
+                );
+            }
+        }
+        has(&warn, &["has edits in its SYSTEM zone"]);
+        assert_eq!(warn.matches("roca update --force-artifacts").count(), 1);
+        lacks(
+            &proposals,
+            &["roca hooks install claude", "roca skill install claude"],
+        );
+        assert!(find(&h, deleted).is_none());
+        assert_ne!(find(&h, CODEX).unwrap()["withdrawn"], true);
+        assert!(!h.path(deleted).exists() && !h.path(SKILL).exists());
+        assert_eq!(h.read(settings), keep);
+    }
+}
+#[cfg(unix)]
+#[test]
+fn TestARefreshFailureForceCannotFixIsNotAnsweredWithForce() {
+    use std::os::unix::fs::PermissionsExt;
+    let h = refreshable();
+    let path = h.file(CODEX, zoned("shipped-v1\n", ""));
+    let dir = path.parent().unwrap();
+    registry(&h, &[entry(&h, "codex", CODEX, "shipped-v1\n")]);
+    fs::set_permissions(dir, fs::Permissions::from_mode(0o500)).unwrap();
+    let report = h.json(REFRESH);
+    fs::set_permissions(dir, fs::Permissions::from_mode(0o700)).unwrap();
+    assert_eq!(report["failed"].as_array().unwrap().len(), 1, "{report}");
+    assert_ne!(report["failed"][0]["repairable"], true);
+    let (_, warnings) = summary(&report);
+    has(&warnings, &[path.to_str().unwrap()]);
+    lacks(&warnings, &["roca update --force-artifacts"]);
+}
+#[test]
+fn TestRefreshLeavesScriptSessionHooksUntouched() {
+    let h = refreshable();
+    let name = ".pi/agent/extensions/roca-session.ts";
+    let body = "export default function (pi) {}\n";
+    h.file(name, body);
+    registry(
+        &h,
+        &[
+            json!({"kind":"hook","runtime":"pi","path":h.path(name),"installed_version":"v1.0.0","system_sha256":digest(body)}),
+        ],
+    );
+    let report = h.json(REFRESH);
+    assert_eq!(report["failed"], json!([]));
+    assert_eq!(report["outdated"], 0);
+    assert_eq!(h.read(name), body);
+}

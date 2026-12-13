@@ -10,6 +10,7 @@ use std::{
     path::{Path, PathBuf},
     process::{Command, Stdio},
 };
+mod summary;
 type Result<T> = std::result::Result<T, String>;
 const MAX: usize = 256 << 20;
 fn err(e: impl std::fmt::Display) -> String {
@@ -203,6 +204,15 @@ pub(crate) fn verify(data: &[u8], sums: &[u8], file: &str) -> Result<()> {
     ))
 }
 fn replace(path: &Path, raw: &[u8], name: &str, tag: &str) -> Result<()> {
+    replace_with(path, raw, name, tag, |program| Command::new(program))
+}
+fn replace_with(
+    path: &Path,
+    raw: &[u8],
+    name: &str,
+    tag: &str,
+    command: impl Fn(&Path) -> Command,
+) -> Result<()> {
     let dir = path.parent().ok_or("no release directory")?;
     // Only collect known staging names. A failed rollback may have left
     // the operator's sole copy of the previous binary in this directory.
@@ -262,7 +272,7 @@ fn replace(path: &Path, raw: &[u8], name: &str, tag: &str) -> Result<()> {
             drop(f)
         }
         let version = |file: &Path| -> Result<()> {
-            let answer = Command::new(file).arg("--version").output().map_err(err)?;
+            let answer = command(file).arg("--version").output().map_err(err)?;
             if !answer.status.success() {
                 return Err(format!(
                     "exit status {}: {}",
@@ -279,7 +289,7 @@ fn replace(path: &Path, raw: &[u8], name: &str, tag: &str) -> Result<()> {
         let install = (|| {
             fs::rename(&staged, path).map_err(err)?;
             version(path)?;
-            let answer = Command::new(path)
+            let answer = command(path)
                 .args(["_install-bundled-plugins", "--json"])
                 .env("ROCA_PREFIX", dir)
                 .output()
@@ -313,13 +323,21 @@ fn replace(path: &Path, raw: &[u8], name: &str, tag: &str) -> Result<()> {
     let _ = fs::remove_file(staged);
     result
 }
-pub fn run(cli: &Invocation, p: &Paths) -> Result<()> {
-    let cfg = crate::db::config_toml(p)?;
+struct Source {
+    repo: String,
+    api: String,
+    bounded: bool,
+}
+fn source(
+    cli: &Invocation,
+    cfg: &toml::Table,
+    get: impl Fn(&str) -> Option<String>,
+) -> Result<Source> {
     let setting = |flag: &str, key: &str, base: &str| {
         cli.flag(flag)
             .map(str::to_owned)
             .filter(|s| !s.is_empty())
-            .or_else(|| env::var(key).ok().filter(|v| !v.is_empty()))
+            .or_else(|| get(key).filter(|v| !v.is_empty()))
             .unwrap_or_else(|| base.to_owned())
     };
     let repo = setting(
@@ -347,6 +365,48 @@ pub fn run(cli: &Invocation, p: &Paths) -> Result<()> {
     {
         return Err("the release API mirror must be an https base URL without credentials, query, or fragment".into());
     }
+    let bounded = cfg
+        .get("features")
+        .and_then(|f| f.get("release_redirects"))
+        .and_then(toml::Value::as_bool)
+        .unwrap_or(false);
+    Ok(Source { repo, api, bounded })
+}
+fn release_build(version: &str) -> bool {
+    regex::Regex::new(r"^v?[0-9]+\.[0-9]+\.[0-9]+$")
+        .unwrap()
+        .is_match(version)
+}
+fn replacement_allowed(version: &str, tag: &str) -> Result<()> {
+    if release_build(version) {
+        return Ok(());
+    }
+    Err(format!(
+        "this build is {version}, which is not a published release, so `roca update` will not replace it. {tag} is published: install it with install.sh, or build from a clean release tag"
+    ))
+}
+fn capability_command(installed: &Path, db: &Path) -> Command {
+    let mut cmd = Command::new(installed);
+    cmd.args(["_capabilities", "--json", "--db-path"]).arg(db);
+    cmd
+}
+fn count(v: &Value) -> Result<u64> {
+    v["pending"]
+        .as_u64()
+        .ok_or_else(|| "missing pending count in capability response".to_owned())
+}
+fn pending_line(n: u64) -> String {
+    let label = if n == 1 {
+        "capability needs"
+    } else {
+        "capabilities need"
+    };
+    format!("{n} new {label} a look: run `roca doctor`")
+}
+
+pub fn run(cli: &Invocation, p: &Paths) -> Result<()> {
+    let cfg = crate::db::config_toml(p)?;
+    let Source { repo, api, bounded } = source(cli, &cfg, |key| env::var(key).ok())?;
     let (spec, what) = if let Some(tag) = cli.flag("version").filter(|s| !s.is_empty()) {
         (format!("tags/{tag}"), format!("release {tag}"))
     } else {
@@ -378,14 +438,7 @@ pub fn run(cli: &Invocation, p: &Paths) -> Result<()> {
     };
     let mut report = json!({"updated":false,"version":VERSION,"latest":tag,"reason":if current{"already at the latest version"}else{"a newer version is published"}});
     if !check {
-        if !regex::Regex::new(r"^v?\d+\.\d+\.\d+$")
-            .unwrap()
-            .is_match(VERSION)
-        {
-            return Err(format!(
-                "this build is {VERSION}, which is not a published release, so `roca update` will not replace it. {tag} is published: install it with install.sh, or build from a clean release tag"
-            ));
-        }
+        replacement_allowed(VERSION, tag)?;
         let installed = match cli.flag("binary") {
             Some(path) => PathBuf::from(path),
             None => env::current_exe().map_err(err)?,
@@ -413,7 +466,7 @@ pub fn run(cli: &Invocation, p: &Paths) -> Result<()> {
                     );
                 }
             }
-            let channel = Channel::new(distribution::feature(p, "release_redirects"));
+            let channel = Channel::new(bounded);
             let payload = channel.download(&api, &repo, asset)?;
             let found = asset["name"].as_str().unwrap();
             verify(&payload, &channel.download(&api, &repo, sums)?, found)?;
@@ -456,11 +509,9 @@ pub fn run(cli: &Invocation, p: &Paths) -> Result<()> {
                     eprintln!("warning: the new binary could not refresh registered artifacts: {e}")
                 }
             }
-            let result = run(Command::new(&installed)
-                .args(["_capabilities", "--json", "--db-path"])
-                .arg(&p.db));
+            let result = run(&mut capability_command(&installed, &p.db)).and_then(|v| count(&v));
             match result {
-                Ok(info) => pending = info["pending"].as_u64(),
+                Ok(n) => pending = Some(n),
                 Err(e) => {
                     eprintln!("warning: the new binary could not count capability proposals: {e}")
                 }
@@ -476,70 +527,15 @@ pub fn run(cli: &Invocation, p: &Paths) -> Result<()> {
         if !cli.has("json") {
             println!("{line}");
             if let Some(info) = report.get("artifacts") {
-                if info["enabled"] == true {
-                    println!(
-                        "agent artifacts: {} refreshed; {} outdated",
-                        info["refreshed"], info["outdated"]
-                    )
-                } else {
-                    println!(
-                        "agent artifacts: automatic refresh is off (features.artifact_refresh); {} outdated",
-                        info["outdated"]
-                    )
+                let (lines, warnings) = summary::artifacts(info);
+                for line in lines {
+                    println!("{line}");
                 }
-                for item in info["diverged"].as_array().into_iter().flatten() {
-                    let path = item["path"].as_str().unwrap_or_default();
-                    if item["missing"] == true {
-                        let what = if item["hook"] == true {
-                            "the Claude authorship hook in "
-                        } else {
-                            ""
-                        };
-                        eprintln!(
-                            "warning: {what}{path} was removed after La Roca registered it and is no longer tracked"
-                        );
-                    } else {
-                        let why = if item["unregistered"] == true {
-                            "has no record in La Roca's artifact registry, so its SYSTEM zone cannot be proven to be ours"
-                        } else {
-                            "has edits in its SYSTEM zone"
-                        };
-                        eprintln!(
-                            "warning: {path} {why}; run `roca update --force-artifacts` to replace it"
-                        );
-                    }
-                }
-                for failure in info["failed"].as_array().into_iter().flatten() {
-                    let reason = failure["reason"].as_str().unwrap_or_default();
-                    let remedy = if failure["repairable"] == true {
-                        "; run `roca update --force-artifacts` to replace it, keeping the file in its recovery copy"
-                    } else {
-                        ""
-                    };
-                    eprintln!("warning: {reason}{remedy}");
-                }
-                for backup in info["backups"]
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .filter_map(Value::as_str)
-                {
-                    println!("agent artifact: replaced content kept at {backup}")
-                }
-                for proposal in info["proposals"]
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .filter_map(Value::as_str)
-                {
-                    println!("agent artifact available: run `{proposal}`")
+                for line in warnings {
+                    eprintln!("{line}");
                 }
             }
-            if n == 1 {
-                println!("1 new capability needs a look: run `roca doctor`")
-            } else {
-                println!("{n} new capabilities need a look: run `roca doctor`")
-            }
+            println!("{}", pending_line(n));
             return Ok(());
         }
     }
@@ -581,3 +577,7 @@ mod swap_contract;
 #[cfg(all(test, unix))]
 #[path = "../tests/port/channel.rs"]
 mod channel_contract;
+
+#[cfg(test)]
+#[path = "../tests/cli/update.rs"]
+mod cli_update;

@@ -545,6 +545,9 @@ impl Report {
                 if path.is_symlink() || root.is_symlink() || root.join(skill).is_symlink() {
                     continue;
                 }
+                // Snapshot recovery copies before withdrawal. A new copy
+                // contains operator-owned bytes and must never join this purge.
+                let backups = recovery(&path);
                 match fs::read_to_string(&path) {
                     Ok(raw) => {
                         let fallback = if body.is_empty() {
@@ -599,7 +602,7 @@ impl Report {
                     Err(_) => (),
                 }
                 if purge {
-                    for backup in recovery(&path) {
+                    for backup in backups {
                         self.remove(&backup)
                     }
                     if directory(&root.join(skill)) {
@@ -608,6 +611,12 @@ impl Report {
                             self.remove(&root)
                         }
                     }
+                } else {
+                    self.kept.extend(
+                        backups
+                            .into_iter()
+                            .map(|file| (file, "Recovery copy of the previous skill".to_owned())),
+                    );
                 }
             }
         }

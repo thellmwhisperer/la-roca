@@ -1,6 +1,44 @@
 //! Refresh registered skill and prompt files without installing agent hooks.
 use super::*;
 
+// Only files with valid ownership markers belong to the product.
+// The original skill predates those markers on automatically seeded seats.
+fn discover_skills(p: &Paths, entries: &mut Vec<Value>) {
+    for &(runtime, _, _) in RUNTIMES {
+        let Some(dir) = directory(p, runtime) else {
+            continue;
+        };
+        if dir.is_symlink() {
+            continue;
+        }
+        for &(name, _) in SKILLS.iter().filter(|(_, s)| !s.is_empty()) {
+            let path = dir.join(name).join("SKILL.md");
+            if path.is_symlink()
+                || dir.join(name).is_symlink()
+                || entries
+                    .iter()
+                    .any(|e| e["path"].as_str().is_some_and(|s| Path::new(s) == path))
+            {
+                continue;
+            }
+            let Ok(current) = fs::read_to_string(&path) else {
+                continue;
+            };
+            let (system, format) = match split_zones(&current) {
+                Ok((system, _)) => (system, "zoned-v1"),
+                Err(_)
+                    if name == "roca"
+                        && !matches!(runtime, "antigravity" | "zcode")
+                        && current.starts_with("---\nname: roca\n") =>
+                {
+                    (current, "legacy")
+                }
+                _ => continue,
+            };
+            entries.push(json!({"kind":"skill","path":path,"runtime":runtime,"system_sha256":digest(&system),"format":format,"installed_version":"legacy"}));
+        }
+    }
+}
 fn proposals(p: &Paths, entries: &[Value]) -> Vec<String> {
     let mut offer = Vec::new();
     let registered = |kind: &str, runtime: &str, path: &Path| {
@@ -65,7 +103,8 @@ fn report_for(p: &Paths, force: bool, exe: &str) -> Result<Value> {
     let mut failures = Vec::new();
     let mut backups = Vec::new();
     let force = enabled && force;
-    let entries = load(&registry)?;
+    let mut entries = load(&registry)?;
+    discover_skills(p, &mut entries);
     let proposals = proposals(p, &entries);
     for mut entry in entries {
         let kind = entry["kind"].as_str().unwrap_or_default().to_owned();
@@ -101,6 +140,10 @@ fn report_for(p: &Paths, force: bool, exe: &str) -> Result<Value> {
                 Err(reason) => failures.push(json!({"path":path,"reason":reason})),
             }
             kept.push(entry);
+            continue;
+        }
+        if kind == "prompt" && !path.try_exists().unwrap_or(true) {
+            diverged.push(json!({"path":path,"missing":true}));
             continue;
         }
         let body = match kind.as_str() {
