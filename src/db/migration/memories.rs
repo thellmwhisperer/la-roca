@@ -81,6 +81,7 @@ fn pending(ops: &Connection, source: &Snapshot) -> Res<Vec<Row>> {
 }
 
 const COLUMNS: &str = "canonical_digest,provenance,layer,content,metadata,origin,source_agent,source_model,source_surface,source_session,source_sequence,project,status,supersedes,created_at,expires_at";
+const ORPHANS: &str = "memory_records r WHERE NOT EXISTS (SELECT 1 FROM custody_memberships m WHERE m.migration='data2-memory-custody' AND m.destination_key=CAST(r.id AS TEXT))";
 const EXISTING:&str = "SELECT records.id FROM memory_records records JOIN custody_memberships m
                 ON m.migration=? AND m.destination_key=CAST(records.id AS TEXT)
                 WHERE records.canonical_digest=? AND m.source_database<>? AND NOT EXISTS (
@@ -197,10 +198,7 @@ pub(super) fn import(
     )?;
     let physical = count(ops, "memory_records")?;
     let fts = count(ops, "memory_records_fts_docsize")?;
-    let orphaned = count(
-        ops,
-        "memory_records r WHERE NOT EXISTS (SELECT 1 FROM custody_memberships m WHERE m.migration='data2-memory-custody' AND m.destination_key=CAST(r.id AS TEXT))",
-    )?;
+    let orphaned = count(ops, ORPHANS)?;
     let missing = count(
         ops,
         "custody_memberships m LEFT JOIN memory_records r ON r.id=CAST(m.destination_key AS INTEGER) AND m.destination_key=CAST(r.id AS TEXT) WHERE m.migration='data2-memory-custody' AND r.id IS NULL",
@@ -238,3 +236,7 @@ pub(super) fn import(
         memberships == 0,
     )
 }
+
+#[cfg(test)]
+#[path = "../../../tests/service/custody.rs"]
+mod custody_tests;

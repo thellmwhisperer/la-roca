@@ -164,6 +164,24 @@ pub(super) fn schema(path: &Path, b: Bundle) -> Res<()> {
         tx.execute_batch(include_str!("schema/vector_changes.sql"))
             .map_err(err)?;
     }
+    // Existing ops stores retire the SQLite audit tables before advancing
+    // their ledger. Retrying a failed ledger write must not revive them.
+    let tx = if b.name == OPS.name
+        && super::migration::installed_version(&tx)?.is_some()
+        && tx
+            .query_row(
+                "SELECT plugin_name=? AND schema_version<=? AND index_version<=?
+                          FROM plugin_schema WHERE singleton=1",
+                (b.name, b.schema, b.index),
+                |r| r.get::<_, bool>(0),
+            )
+            .map_err(err)?
+    {
+        tx.commit().map_err(err)?;
+        db.transaction().map_err(err)?
+    } else {
+        tx
+    };
     super::migration::prepare_schema(&tx, b.name, b.schema, b.index)?;
     if b.name == OPS.name {
         if !tx
