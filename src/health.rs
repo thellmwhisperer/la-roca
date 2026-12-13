@@ -265,3 +265,119 @@ pub fn repair(c: &crate::Invocation, p: &Paths, ro: bool) -> Result<(), String> 
     }
     Ok(())
 }
+
+// Support reports can include a partial installation. Each check uses the
+// stores that own its data and the first readable layer registry, even when
+// that registry is empty. Contention cannot turn partial evidence into a pass.
+pub(crate) fn verdicts(
+    registries: &[Option<&rusqlite::Connection>],
+    memories: &[Option<&rusqlite::Connection>],
+    others: &[Option<&rusqlite::Connection>],
+    deadline: std::time::Instant,
+) -> Vec<Value> {
+    let ready = || std::time::Instant::now() < deadline;
+    let layers = registries.iter().flatten().find_map(|db| {
+        if !ready() {
+            return None;
+        }
+        let mut stmt = db
+            .prepare("SELECT name,coalesce(alias_of,'')<>'' FROM layers ORDER BY name")
+            .ok()?;
+        stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, bool>(1)?)))
+            .ok()?
+            .collect::<rusqlite::Result<BTreeMap<_, _>>>()
+            .ok()
+    });
+    let specs: Value =
+        serde_json::from_str(include_str!("../assets/health.json")).expect("bundled health checks");
+    let mut out = Vec::new();
+    for key in [
+        "orphan_supersedes",
+        "test_metadata_rows",
+        "test_source_agent_rows",
+        "runtime_layers_not_in_registry",
+        "physical_alias_layer_rows",
+        "ghost_sessions",
+        "memory_created_at_formats",
+    ] {
+        let mut status = "skipped";
+        let mut incomplete = false;
+        let timestamp = key == "memory_created_at_formats";
+        let ghost = key == "ghost_sessions";
+        let registry = matches!(
+            key,
+            "runtime_layers_not_in_registry" | "physical_alias_layer_rows"
+        );
+        for db in (if ghost { others } else { memories }).iter().flatten() {
+            if !ready() {
+                incomplete = true;
+                break;
+            }
+            let check = || -> rusqlite::Result<bool> {
+                if registry {
+                    let mut rows = db.prepare("SELECT DISTINCT layer FROM memories")?;
+                    for name in rows.query_map([], |r| r.get::<_, String>(0))? {
+                        let name = name?;
+                        let flag = layers.as_ref().and_then(|all| all.get(&name)).copied();
+                        if if key == "runtime_layers_not_in_registry" {
+                            flag.is_none()
+                        } else {
+                            flag == Some(true)
+                        } {
+                            return Ok(true);
+                        }
+                    }
+                    Ok(false)
+                } else if timestamp {
+                    let mut spellings = None;
+                    let mut rows =
+                        db.prepare("SELECT created_at FROM memories WHERE created_at IS NOT NULL")?;
+                    for row in rows.query_map([], |r| r.get::<_, String>(0))? {
+                        let date = row?;
+                        let bare = date.len() == 19 && date.as_bytes()[10] == b' ';
+                        if !bare && chrono::DateTime::parse_from_rfc3339(&date).is_err()
+                            || spellings.is_some_and(|b| bare != b)
+                        {
+                            return Ok(true);
+                        }
+                        spellings = Some(bare);
+                    }
+                    Ok(false)
+                } else {
+                    db.query_row(specs[key]["count"].as_str().unwrap(), [], |r| {
+                        Ok(r.get::<_, i64>(0)? != 0)
+                    })
+                }
+            };
+            if registry && layers.is_none() {
+                break;
+            }
+            match check() {
+                Ok(true) => {
+                    status = if timestamp || ghost { "warn" } else { "fail" };
+                    break;
+                }
+                Ok(false) => status = "pass",
+                Err(e) => {
+                    incomplete |= matches!(
+                        e.sqlite_error_code(),
+                        Some(
+                            rusqlite::ErrorCode::DatabaseBusy
+                                | rusqlite::ErrorCode::DatabaseLocked
+                                | rusqlite::ErrorCode::OperationInterrupted
+                        )
+                    )
+                }
+            }
+        }
+        if status == "pass" && (incomplete || !ready()) {
+            status = "skipped"
+        }
+        out.push(json!({"name":key,"status":status}))
+    }
+    out
+}
+
+#[cfg(test)]
+#[path = "../tests/service/verdict.rs"]
+mod verdict_tests;

@@ -102,7 +102,7 @@ fn last(db: &Connection, latest: &mut String) -> rusqlite::Result<()> {
     }
     Ok(())
 }
-fn observe(path: &Path, tables: &str, deadline: Instant, latest: &mut String) -> Option<Value> {
+fn reader(path: &Path, deadline: Instant) -> Option<Connection> {
     if Instant::now() >= deadline || !path.is_file() {
         return None;
     }
@@ -115,6 +115,10 @@ fn observe(path: &Path, tables: &str, deadline: Instant, latest: &mut String) ->
     db.busy_timeout(Duration::from_millis(80)).ok()?;
     db.progress_handler(1000, Some(move || Instant::now() >= deadline))
         .ok()?;
+    Some(db)
+}
+fn observe(path: &Path, tables: &str, deadline: Instant, latest: &mut String) -> Option<Value> {
+    let db = reader(path, deadline)?;
     let mut counts = BTreeMap::new();
     for table in tables.split_whitespace() {
         if Instant::now() >= deadline {
@@ -183,23 +187,15 @@ fn collect(p: &Paths, deadline: Instant) -> Result<Value, String> {
         stores.push(store);
     }
     complete &= Instant::now() < deadline;
-    let report = if complete {
-        health::report(p, true, 0).unwrap_or_default()
-    } else {
-        Value::Null
-    };
-    let health: Vec<_> = [
-        "orphan_supersedes",
-        "test_metadata_rows",
-        "test_source_agent_rows",
-        "runtime_layers_not_in_registry",
-        "physical_alias_layer_rows",
-        "ghost_sessions",
-        "memory_created_at_formats",
-    ]
-    .iter()
-    .map(|k| json!({"name":k,"status":report["checks"][k]["status"].as_str().unwrap_or("skipped")}))
-    .collect();
+    let ops = reader(&p.ops, deadline);
+    let core = reader(&p.db, deadline);
+    let corpus = reader(&p.corpus, deadline);
+    let health = health::verdicts(
+        &[ops.as_ref(), core.as_ref()],
+        &[ops.as_ref(), corpus.as_ref(), core.as_ref()],
+        &[core.as_ref(), corpus.as_ref()],
+        deadline,
+    );
     let cfg = db::config_toml(p)?;
     let mut flags = BTreeMap::new();
     for name in [
