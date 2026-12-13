@@ -161,6 +161,25 @@ pub(crate) fn verify(data: &[u8], sums: &[u8], file: &str) -> Result<()> {
 }
 fn replace(path: &Path, raw: &[u8], name: &str, tag: &str) -> Result<()> {
     let dir = path.parent().ok_or("no release directory")?;
+    // Only collect known staging names. A failed rollback may have left
+    // the operator's sole copy of the previous binary in this directory.
+    #[cfg(unix)]
+    let _guard = {
+        let directory = fs::File::open(dir).map_err(err)?;
+        directory
+            .try_lock()
+            .map_err(|e| format!("cannot lock {}: {e}. Nothing was replaced", dir.display()))?;
+        directory
+    };
+    let temporary = regex::Regex::new(r"^\.roca-update(-[0-9]+|\.qf_[0-9a-f]{16,24})$").unwrap();
+    for entry in fs::read_dir(dir).into_iter().flatten().flatten() {
+        if entry.path() != path
+            && entry.file_type().is_ok_and(|t| t.is_file())
+            && temporary.is_match(&entry.file_name().to_string_lossy())
+        {
+            let _ = fs::remove_file(entry.path());
+        }
+    }
     let staged = dir.join(format!(".roca-update.{}", crate::audit::id()));
     let previous = dir.join(format!(".roca-update.{}.previous", crate::audit::id()));
     if previous.exists() {
@@ -174,7 +193,12 @@ fn replace(path: &Path, raw: &[u8], name: &str, tag: &str) -> Result<()> {
         .write(true)
         .mode(0o755)
         .open(&staged)
-        .map_err(err)?;
+        .map_err(|e| {
+            format!(
+                "cannot stage update in {}: {e}. Nothing was replaced",
+                dir.display()
+            )
+        })?;
     let result = (|| {
         if name.ends_with(".tar.gz") {
             // Stream exactly the named member to an already-open file.
@@ -505,3 +529,7 @@ fn published_names() {
         ]
     );
 }
+
+#[cfg(all(test, unix))]
+#[path = "../tests/port/swap.rs"]
+mod swap_contract;

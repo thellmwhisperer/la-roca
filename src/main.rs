@@ -490,3 +490,10 @@ fn main() {
         std::process::exit(cli.exit_code.unwrap_or(1))
     }
 }
+
+#[cfg(test)]
+#[path = "../tests/port/format.rs"]
+mod format_contract;
+#[cfg(test)]
+#[path = "../tests/port/lab.rs"]
+mod port_lab;
