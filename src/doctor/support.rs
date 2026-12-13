@@ -113,7 +113,8 @@ fn observe(path: &Path, tables: &str, deadline: Instant, latest: &mut String) ->
         Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).ok()?
     };
     db.busy_timeout(Duration::from_millis(80)).ok()?;
-    db.progress_handler(1000, Some(move || Instant::now() >= deadline));
+    db.progress_handler(1000, Some(move || Instant::now() >= deadline))
+        .ok()?;
     let mut counts = BTreeMap::new();
     for table in tables.split_whitespace() {
         if Instant::now() >= deadline {

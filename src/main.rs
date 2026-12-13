@@ -459,6 +459,13 @@ fn main() {
     } else {
         cli.execute(&p, ro)
     };
+    let result = result.and_then(|_| {
+        if !skip && !ro {
+            doctor::capabilities::after(&cli, &p)
+        } else {
+            Ok(())
+        }
+    });
     let id = audit::id();
     let reported = matches!(cli.name.as_str(), "ingest" | "cron run")
         && result
