@@ -12,7 +12,8 @@ export LLAMA_JOBS ?= 2
 build: prepare
 	./scripts/dist .scratch/release
 	mkdir -p bin
-	cp .scratch/release/roca-$(VERSION)-* bin/roca
+	# The first checksum is the core just built, even if other versions remain.
+	cp ".scratch/release/$$(awk 'NR == 1 {print $$2}' .scratch/release/checksums.txt)" bin/roca
 	cp target/release/roca-vector bin/roca-vector
 
 prepare:
