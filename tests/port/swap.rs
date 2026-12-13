@@ -196,3 +196,73 @@ fn TestAnUnswappableBinaryIsRolledBack() {
     );
     assert_eq!(fs::read(p).unwrap(), b"old");
 }
+
+// Fail the first probe deterministically, without depending on thread timing.
+#[test]
+fn update_survives_a_busy_staged_executable() {
+    use std::cell::Cell;
+    let (dir, path) = installed();
+    let probes = Cell::new(0);
+    #[cfg(target_os = "linux")]
+    let writer = std::cell::RefCell::new(None);
+    let result = replace_with(&path, OK, "core", "v1", |program| {
+        let cmd = Command::new(program);
+        if program == path {
+            return cmd;
+        }
+        probes.set(probes.get() + 1);
+        #[cfg(target_os = "linux")]
+        {
+            // Keep the same writable reference the kernel sees after a
+            // concurrent fork. Release it only when the updater retries.
+            if probes.get() == 1 {
+                writer.replace(Some(
+                    fs::OpenOptions::new().write(true).open(program).unwrap(),
+                ));
+                let error = Command::new(program).arg("--version").output().unwrap_err();
+                assert_eq!(error.raw_os_error(), Some(libc::ETXTBSY));
+            } else {
+                writer.take();
+            }
+        }
+        #[cfg(not(target_os = "linux"))]
+        if probes.get() == 1 {
+            // Other kernels may permit executing an open script.
+            return refused_spawn(cmd, libc::ETXTBSY);
+        }
+        cmd
+    });
+    result.unwrap();
+    assert!(probes.get() >= 2);
+    assert_eq!(fs::read(path).unwrap(), OK);
+    assert_eq!(fs::read_dir(&*dir).unwrap().count(), 1);
+}
+
+fn refused_spawn(mut cmd: Command, errno: i32) -> Command {
+    use std::os::unix::process::CommandExt;
+    // SAFETY: constructing an error from a raw errno does not allocate,
+    // take locks or otherwise call into the runtime after fork.
+    unsafe { cmd.pre_exec(move || Err(std::io::Error::from_raw_os_error(errno))) };
+    cmd
+}
+
+#[test]
+fn only_busy_spawns_are_retried_and_exhaustion_keeps_the_original() {
+    for (errno, attempts) in [(libc::ETXTBSY, 9), (libc::EACCES, 1)] {
+        let (dir, path) = installed();
+        let calls = std::cell::Cell::new(0);
+        let error = replace_with(&path, OK, "core", "v1", |program| {
+            calls.set(calls.get() + 1);
+            assert!(calls.get() <= attempts);
+            refused_spawn(Command::new(program), errno)
+        })
+        .unwrap_err();
+        assert_eq!(calls.get(), attempts);
+        assert!(
+            error.contains(&std::io::Error::from_raw_os_error(errno).to_string()),
+            "{error}"
+        );
+        assert_eq!(fs::read(path).unwrap(), b"old");
+        assert_eq!(fs::read_dir(&*dir).unwrap().count(), 1);
+    }
+}
