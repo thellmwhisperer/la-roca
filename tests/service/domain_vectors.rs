@@ -4,6 +4,7 @@ pub(super) fn run() {
     serving();
     discovery();
     fusion();
+    #[cfg(feature = "vector")]
     installer();
 }
 pub(super) fn harbor() -> Home {
@@ -166,6 +167,7 @@ fn fusion() {
         assert_eq!(h.json(&none)["row_count"], 0);
     }
 }
+#[cfg(feature = "vector")]
 fn installer() {
     // The executable is real. The only curl on its private PATH emulates
     // a failed HTTP 503 without accessing the network or obtaining a model.

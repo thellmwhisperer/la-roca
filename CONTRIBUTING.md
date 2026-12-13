@@ -53,15 +53,19 @@ Run `python3 scripts/public-text-test.py` for the synthetic acceptance/cost chec
 ## Build and test
 
 Use Rust 1.93.1, rustfmt, Clippy, Git, Make, CMake, a C++17 compiler,
-Python 3.9 or newer, OpenSSL, Ruby, and Bun 1.3.5 or npm. Run `make prepare`
-once before invoking Cargo directly. This fetches locked crates and the
-llama.cpp revision in `native/revision`. It never fetches a model.
+Python 3.9 or newer, OpenSSL, Ruby, and Bun 1.3.5 or npm. On a clean checkout,
+`cargo build`, `cargo test`, and `cargo install --path .` work without
+`make prepare`, CMake, or a C++ compiler and build core `roca` without the
+native `roca-vector` engine. To build or test `roca-vector` (`--features vector`)
+or run `make build` / `make check`, run `make prepare` once to fetch locked
+crates and the llama.cpp revision in `native/revision`. It never fetches a model.
 
 | Command | What it checks |
 |---|---|
+| `cargo build` / `cargo install --path .` | Build or install core `roca` on a clean checkout with no prior setup. |
 | `make build` | Produce `bin/roca` with its matched companion and `bin/roca-vector`. |
 | `make lint` | Check formatting, Clippy, paths, duplication, public claims and removed features. |
-| `cargo test --locked` | Run unit and isolated process tests, including read-only file checks. |
+| `cargo test --locked --features vector` | Run unit and isolated process tests, including vector and read-only file checks. |
 | `make check` | Run lint, Cargo, acceptance, the frozen upgrades and public text tests. |
 | `make upgrade-gauntlet UPGRADE_HOME=v1.30.0` | Replay one historical installation. |
 | `make upgrade-live ROCA_PUBLISHED_BIN=/path/to/previous/roca VERSION=v1.96.5` | Exercise both upgrade clients over local TLS. Choose a version different from the previous release. |

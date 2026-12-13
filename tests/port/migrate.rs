@@ -181,10 +181,19 @@ fn bundles(d: &Lab) {
     let p = d.join("roca");
     if !p.exists() {
         executable::copy_to(&p);
+        #[cfg(feature = "vector")]
+        let payload = std::path::PathBuf::from(env!("CARGO_BIN_EXE_roca-vector"));
+        #[cfg(not(feature = "vector"))]
+        let payload = {
+            let stub = d.put("roca-vector-stub", "#!/bin/sh\nexit 0\n");
+            fs::set_permissions(&stub, fs::Permissions::from_mode(0o700)).unwrap();
+            stub
+        };
         ok(isolated(d, env!("CARGO_BIN_EXE_bundle-vector"))
             .arg("--binary")
             .arg(&p)
-            .args(["--payload", env!("CARGO_BIN_EXE_roca-vector")])
+            .arg("--payload")
+            .arg(&payload)
             .output()
             .unwrap());
     }
