@@ -2,7 +2,7 @@
 use super::*;
 fn uninstall(d: &Lab, name: &str, flag: &str) -> String {
     let exe = d.join(name);
-    fs::copy(env!("CARGO_BIN_EXE_roca"), &exe).unwrap();
+    executable::copy_to(&exe);
     ok(isolated(d, exe)
         .args(["uninstall", flag, "--json"])
         .output()

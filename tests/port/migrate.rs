@@ -180,7 +180,7 @@ fn TestCostQualifiedFTSCLI() {
 fn bundles(d: &Lab) {
     let p = d.join("roca");
     if !p.exists() {
-        fs::copy(BIN, &p).unwrap();
+        executable::copy_to(&p);
         ok(isolated(d, env!("CARGO_BIN_EXE_bundle-vector"))
             .arg("--binary")
             .arg(&p)

@@ -1,6 +1,8 @@
 //! Exercise the distribution binary with an empty environment and disposable
 //! homes. The isolated bin directory contains no model or resident service.
 #![allow(non_snake_case)]
+#[path = "port/executable.rs"]
+mod executable;
 use serde_json::{Value, json};
 use std::{
     fs,
@@ -34,8 +36,7 @@ impl Home {
             let h = Self(dir);
             h.mkdir("bin");
             h.mkdir("tmp");
-            let exe = env!("CARGO_BIN_EXE_roca");
-            fs::copy(exe, h.exe()).unwrap();
+            executable::copy_to(&h.exe());
             return h;
         }
     }

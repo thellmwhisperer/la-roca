@@ -20,8 +20,10 @@ prepare:
 	./scripts/prepare-llama
 	cargo fetch --locked
 
+# Exercise the release updater with Cargo's package version. Development
+# stamps from git describe deliberately block self-replacement.
 test test-file: prepare
-	cargo test --locked --offline
+	env -u ROCA_BUILD_VERSION cargo test --locked --offline
 
 fmt:
 	cargo fmt --all --check

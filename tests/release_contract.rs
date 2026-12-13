@@ -2,6 +2,8 @@
 #[path = "port/lab.rs"]
 mod lab;
 use lab::Lab;
+#[path = "port/executable.rs"]
+mod executable;
 use serde_json::{Value, json};
 use std::{
     fs,

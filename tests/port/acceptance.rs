@@ -17,7 +17,7 @@ fn fails(o: Output, s: &str) {
 fn copied(d: &Lab, name: &str) -> std::path::PathBuf {
     let p = d.join(name);
     fs::create_dir_all(p.parent().unwrap()).unwrap();
-    fs::copy(BIN, &p).unwrap();
+    executable::copy_to(&p);
     p
 }
 #[test]
