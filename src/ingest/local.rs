@@ -561,6 +561,14 @@ fn codex(t: &Target, lines: &[(usize, Value)], r: &mut Records) {
         let kind = s(&line["type"]);
         let tag = s(&p["type"]);
         let ts = timestamp(&line["timestamp"]);
+        if kind == "event_msg"
+            && matches!(tag, "user_message" | "task_complete")
+            && p["content"].is_object()
+        {
+            r.discards
+                .push(Discard::new(*record, "invalid Codex event content", false));
+            continue;
+        }
         match (kind, tag) {
             ("session_meta", _) => {
                 if !s(&p["id"]).is_empty() {
@@ -1348,3 +1356,125 @@ fn aggregate(t: &Target, data: &str, r: &mut Records) {
 #[allow(non_snake_case)]
 #[path = "../../tests/ingesta/parsers.rs"]
 mod tests;
+
+// Keep the parser's header, provider and branch resolution when selecting a
+// tail. A cursor never licenses a partial write if its session has disappeared.
+pub(super) fn project_tail(
+    db: &Connection,
+    t: &Target,
+    data: &[u8],
+    prior: &Value,
+    records: &mut Records,
+) {
+    let Some(offset) = prior["byte_offset"].as_u64().map(|v| v as usize) else {
+        return;
+    };
+    if !t.appendable()
+        || offset >= data.len()
+        || prior["last_exchange_complete"] != true
+        || prior["parser_version"] != t.version()
+        || prior["prefix_digest"] != hash(&data[..offset])
+        || t.remote
+    {
+        return;
+    }
+    let tail = &data[offset..];
+    let Some(first) = tail
+        .split(|&b| b == b'\n')
+        .find(|s| !s.trim_ascii().is_empty())
+        .and_then(|v| serde_json::from_slice::<Value>(v).ok())
+    else {
+        return;
+    };
+    let can_use = match t.kind {
+        "antigravity_session" => first["type"] == "USER_INPUT",
+        "codex_history" => first["session_id"].is_string(),
+        "claude_session" | "subagent" | "cowork_audit" => {
+            first["type"] == "user" && can_append_claude(tail)
+        }
+        "qwen_code" => first["type"] == "user",
+        "pi_session" => first["message"]["role"] == "user",
+        "grok_session" => first["params"]["update"]["sessionUpdate"] == "user_message_chunk",
+        "codex_session" => first["payload"]["type"] == "user_message" && codex_tail(tail),
+        _ => false,
+    };
+    if !can_use {
+        return;
+    }
+    let cursor = |id: &str| prior["exchange_cursors"][id].as_u64().unwrap_or(0) as usize;
+    let mut history = if t.kind == "codex_history" {
+        parse(t, tail).ok()
+    } else {
+        None
+    };
+    let source = history.as_ref().unwrap_or(records);
+    for session in &source.sessions {
+        let count = cursor(&session.id);
+        if count > 0
+            && !db
+                .query_row(
+                    "SELECT EXISTS(SELECT 1 FROM sessions WHERE session_id=?)",
+                    [&session.id],
+                    |row| row.get::<_, bool>(0),
+                )
+                .unwrap_or_default()
+        {
+            return;
+        }
+        if history.is_none() && session.exchanges.len() <= count {
+            return;
+        }
+    }
+    if let Some(new) = history.take() {
+        *records = new;
+    } else {
+        let lines = data[..offset].iter().filter(|&&b| b == b'\n').count();
+        records.discards.retain(|d| d.record > lines);
+        for d in &mut records.discards {
+            d.record -= lines;
+        }
+        for session in &mut records.sessions {
+            session.exchanges.drain(..cursor(&session.id));
+            if t.kind == "codex_session" {
+                session.orphans.clear();
+            }
+        }
+    }
+    for session in &mut records.sessions {
+        let n = cursor(&session.id);
+        for (i, e) in session.exchanges.iter_mut().enumerate() {
+            e.number = Some((n + i + 1) as i64);
+        }
+    }
+    records.append_only = true;
+}
+fn codex_tail(data: &[u8]) -> bool {
+    let mut calls = HashSet::new();
+    let mut open = false;
+    for line in data
+        .split(|&b| b == b'\n')
+        .filter(|s| !s.trim_ascii().is_empty())
+    {
+        let Ok(v) = serde_json::from_slice::<Value>(line) else {
+            return false;
+        };
+        let p = &v["payload"];
+        match s(&p["type"]) {
+            "user_message" if open => return false,
+            "user_message" => open = true,
+            "turn_aborted" => return false,
+            "task_complete" => open = false,
+            "function_call" | "custom_tool_call" if open => {
+                calls.insert(s(&p["call_id"]).to_string());
+            }
+            "function_call" | "custom_tool_call" => return false,
+            "function_call_output" | "custom_tool_call_output"
+                if !calls.contains(s(&p["call_id"])) =>
+            {
+                return false;
+            }
+            _ => (),
+        }
+    }
+    !open
+}

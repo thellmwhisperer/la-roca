@@ -51,7 +51,7 @@ pub(super) struct Exchange {
     pub metadata: Value,
     pub no_latency: bool,
 }
-#[derive(Default, PartialEq)]
+#[derive(Default, Clone, PartialEq)]
 #[cfg_attr(test, derive(Debug))]
 pub(super) struct Tool {
     pub id: String,
@@ -166,7 +166,11 @@ pub(super) fn persist(
     let prior = prior
         .and_then(|m| serde_json::from_str::<Value>(m).ok())
         .unwrap_or_default();
-    let mut cursors = BTreeMap::new();
+    let mut cursors: BTreeMap<String, usize> = if records.append_only {
+        serde_json::from_value(prior["exchange_cursors"].clone()).unwrap_or_default()
+    } else {
+        BTreeMap::new()
+    };
     for ses in &mut records.sessions {
         if t.agent == "opencode" {
             opencode_identity(ses, t.remote.then_some(t.machine.as_str()))?;
@@ -178,7 +182,7 @@ pub(super) fn persist(
             continue;
         }
         if !ses.exchanges.is_empty() {
-            cursors.insert(ses.id.clone(), ses.exchanges.len());
+            *cursors.entry(ses.id.clone()).or_default() += ses.exchanges.len();
         }
         if t.remote {
             ses.id = qualify_id(&t.machine, &ses.id);
@@ -517,15 +521,8 @@ pub(super) fn save_session(
             meta["source_exchange_fingerprints"][&key] = json!(fingerprint);
         }
     }
-    let total = ses.exchanges.len();
-    // A watermark can survive the session it describes. Rebuild the prefix
-    // when the corresponding exchange rows are no longer in the corpus.
-    let preserved = if append_only && next > prior as i64 {
-        prior
-    } else {
-        0
-    };
-    for (i, e) in ses.exchanges.iter().enumerate().skip(preserved) {
+    let total = ses.exchanges.len() + if append_only { prior } else { 0 };
+    for (i, e) in ses.exchanges.iter().enumerate() {
         let mut number = if !e.source_id.is_empty() {
             let data = if ses.scope.is_empty() {
                 &meta
@@ -558,14 +555,19 @@ pub(super) fn save_session(
                 "opencode" | "claude-web" | "chatgpt-web"
             )
         {
-            let revision = matches!(t.kind, "claude_session" | "cowork_audit" | "subagent")
-                && (number <= prior as i64 || meta["source_exchange_ids"].is_object());
+            let revision = matches!(
+                t.kind,
+                "claude_session" | "cowork_audit" | "subagent" | "qwen_code" | "grok_session"
+            ) && (number <= prior as i64 || meta["source_exchange_ids"].is_object());
             match history.find(number, e, t.agent == "codex") {
                 anchors::Match::Found(row, held) => {
                     number = held.unwrap_or_default();
                     matched = Some(row);
                 }
                 anchors::Match::Conflict if !revision => {
+                    if t.kind == "codex_session" {
+                        ses.orphans.extend(e.tools.iter().cloned());
+                    }
                     inc(&mut c["anchor_conflicts"], 1);
                     continue;
                 }
@@ -593,7 +595,13 @@ pub(super) fn save_session(
                 if prior == 0 && !e.source_id.is_empty() {
                     inc(&mut c["exchanges_unchanged"], 1);
                 }
-                if number == 0 || reconcile_tools(db, id, number, &e.tools)? {
+                let unmatched=t.kind=="codex_session" && !append_only && !e.tools.is_empty() &&
+                    db.query_row("SELECT (agent_text IS NOT NULL OR agent_timestamp IS NOT NULL)
+                    AND NOT EXISTS (SELECT 1 FROM tool_uses WHERE session_id=? AND exchange_number=?) FROM exchanges WHERE id=?",params![id,number,row],|r|r.get::<_,bool>(0))?;
+                if unmatched {
+                    ses.orphans.extend(e.tools.iter().cloned());
+                }
+                if unmatched || number == 0 || reconcile_tools(db, id, number, &e.tools)? {
                     if number == 0 {
                         inc(&mut c["thinking_blocks_discarded"], e.thinking.len() as i64);
                     } else if !e.thinking.is_empty() {
@@ -633,12 +641,17 @@ pub(super) fn save_session(
                         params![nullable(&e.agent),nullable(&e.start),nullable(&e.end),effective,e.compacted,nullable(&e.model),nullable(&e.provider),e.tokens_in,e.tokens_out,e.reasoning,e.cost,row])?;
                     continue;
                 }
-            } else if !matches!(t.kind, "claude_session" | "cowork_audit" | "subagent")
-                && !(ses.agent == "opencode"
-                    && !human.is_empty()
-                    && !agent.is_empty()
-                    && (e.agent.is_empty() || e.human.is_empty()))
+            } else if !matches!(
+                t.kind,
+                "claude_session" | "cowork_audit" | "subagent" | "qwen_code" | "grok_session"
+            ) && !(ses.agent == "opencode"
+                && !human.is_empty()
+                && !agent.is_empty()
+                && (e.agent.is_empty() || e.human.is_empty()))
             {
+                if t.kind == "codex_session" {
+                    ses.orphans.extend(e.tools.iter().cloned());
+                }
                 inc(&mut c["exchanges_changed"], 1);
                 continue;
             }
@@ -710,7 +723,7 @@ pub(super) fn save_session(
             params![id,depth,text.split_whitespace().count() as i64,text,t.machine])?;
         inc(&mut c["thinking_blocks"], inserted as i64);
     }
-    if prior > 0 && ses.exchanges.len() > prior {
+    if prior > 0 && total > prior {
         let stored: i64 = db.query_row(
             "SELECT count(DISTINCT exchange_number) FROM exchanges WHERE session_id=?",
             [id],
