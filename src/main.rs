@@ -307,6 +307,9 @@ impl Invocation {
         if matches!(cmd, "exec" | "query") && self.args.is_empty() {
             return Err("requires at least 1 arg(s), only received 0".into());
         }
+        if cmd == "query" && !(1..=100).contains(&self.int("oversample", 10)) {
+            return Err("oversample must be between 1 and 100".into());
+        }
         if cmd == "query"
             && self
                 .flag("databases")

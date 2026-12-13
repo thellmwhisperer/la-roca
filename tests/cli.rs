@@ -276,3 +276,7 @@ mod core;
 mod doctor;
 #[path = "cli/execution.rs"]
 mod execution;
+#[path = "cli/init.rs"]
+mod init;
+#[path = "cli/hybrid.rs"]
+mod hybrid;

@@ -92,3 +92,116 @@ fn TestQuantityUsesTheHumanNumberAndNoun() {
     }
     assert_eq!(toon::quantity(0, "memory", Some("memories")), "0 memories");
 }
+fn rendered(keys: &[&str], rows: serde_json::Value) -> String {
+    let columns = keys.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+    sql::row_output(&columns, rows.as_array().unwrap(), 160)
+}
+#[test]
+fn TestACountPrintsTheNumberAndNothingElse() {
+    assert_eq!(rendered(&["total"], json!([{"total":1908}])), "1908");
+}
+#[test]
+fn TestASessionShowsItsProjectAndItsDate() {
+    let out = rendered(
+        &[
+            "session_id",
+            "source_agent",
+            "project",
+            "started_at",
+            "ended_at",
+            "duration_minutes",
+            "title",
+            "metadata",
+        ],
+        json!([{"session_id":"8f21","source_agent":"claude-code","project":"nortada","started_at":"2026-08-04 21:45:10","ended_at":null,"duration_minutes":37,"title":null,"metadata":"{}"}]),
+    );
+    assert_eq!(
+        out,
+        "rows[1]{session_id,source_agent,project,started_at,ended_at,duration_minutes,title,metadata}:\n  8f21,claude-code,nortada,\"2026-08-04 21:45:10\",null,37,null,\"{}\""
+    );
+}
+#[test]
+fn TestAGroupedResultUsesExactTOON() {
+    assert_eq!(
+        rendered(
+            &["project", "count"],
+            json!([{"project":"nortada","count":107},{"project":"(none)","count":12}])
+        ),
+        "rows[2]{project,count}:\n  nortada,107\n  (none),12"
+    );
+}
+#[test]
+fn TestSearchUsesTheExactAXITOONShape() {
+    let out = rendered(
+        &["source", "id", "text", "created_at"],
+        json!([{"source":"memory","id":11,"text":"the team, hates the long dashes","created_at":"2026-08-04 21:45:10"},{"source":"thinking","id":90,"text":"some reasoning","created_at":null}]),
+    );
+    assert_eq!(
+        out,
+        "rows[2]{source,id,created_at,text}:\n  memory,11,\"2026-08-04 21:45:10\",\"the team, hates the long dashes\"\n  thinking,90,null,some reasoning"
+    );
+}
+#[test]
+fn TestTOONQuotesStructuralColumnNamesAndNumericStrings() {
+    assert_eq!(
+        rendered(
+            &["COUNT(*)", "value"],
+            json!([{"COUNT(*)":1,"value":"1e999"},{"COUNT(*)":2,"value":"plain"}])
+        ),
+        "rows[2]{\"COUNT(*)\",value}:\n  1,\"1e999\"\n  2,plain"
+    );
+}
+#[test]
+fn TestTheColumnOrderIsTheQueryOrder() {
+    for _ in 0..20 {
+        let out = rendered(
+            &["id", "layer", "content", "created_at"],
+            json!([{"created_at":"2026-08-05","content":"a note","id":3,"layer":"feedback"}]),
+        );
+        assert_eq!(
+            out,
+            "rows[1]{id,layer,content,created_at}:\n  3,feedback,a note,2026-08-05"
+        );
+    }
+}
+#[test]
+fn TestALongTextIsFlattenedAndClipped() {
+    let text = format!("first line\nsecond line {}", "filler ".repeat(60));
+    let out = rendered(&["content"], json!([{"content":text}]));
+    assert!(!out.contains('\n'));
+    assert!(out.chars().count() <= 160);
+    assert!(out.starts_with("first line second line"));
+}
+#[test]
+fn TestAnAverageIsNotPrintedWithTwentyDecimals() {
+    assert_eq!(
+        rendered(&["average"], json!([{"average":3.4666666666666663}])),
+        "3.46667"
+    );
+}
+#[test]
+fn TestWithoutRowsThereAreNoLines() {
+    assert_eq!(rendered(&["total"], json!([])), "");
+}
+#[test]
+fn TestAnUndeclaredColumnStillShowsUp() {
+    assert_eq!(
+        rendered(&["id"], json!([{"id":1,"surprise":"here I am"}])),
+        "rows[1]{id,surprise}:\n  1,here I am"
+    );
+}
+#[test]
+fn TestRuntimeListingsUseTOONRows() {
+    let reports=["codex","claude"].map(|runtime|json!({"runtime":runtime,"state":"configured","detail":format!("{runtime}.json")}));
+    assert_eq!(
+        toon::rows(
+            &[
+                "runtime".to_owned(),
+                "state".to_owned(),
+                "detail".to_owned()
+            ],
+            &reports
+        ),
+        "rows[2]{runtime,state,detail}:\n  codex,configured,codex.json\n  claude,configured,claude.json"
+    );
+}

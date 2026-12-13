@@ -849,6 +849,55 @@ pub fn execute(
     result["source_sha"] = json!(COMMIT);
     Ok(result)
 }
+pub(crate) fn row_output(cols: &[String], rows: &[Value], budget: usize) -> String {
+    if rows.is_empty() {
+        return String::new();
+    }
+    let clean = |text: &str| {
+        clip(
+            &text.split_whitespace().collect::<Vec<_>>().join(" "),
+            budget,
+        )
+    };
+    if let ([column], [row]) = (cols, rows)
+        && row.as_object().is_some_and(|r| r.len() == 1)
+        && let Some(cell) = row.get(column).filter(|v| !v.is_null())
+    {
+        return match cell {
+            Value::String(s) => clean(s),
+            Value::Number(n) if n.is_f64() => display_real(n.as_f64().unwrap()),
+            Value::Number(n) if n.as_i64().is_some_and(|n| n.unsigned_abs() >= 1 << 53) => {
+                toon::quote(&n.to_string())
+            }
+            _ => cell.to_string(),
+        };
+    }
+    let mut present = rows
+        .iter()
+        .filter_map(Value::as_object)
+        .flat_map(|r| r.keys())
+        .collect::<std::collections::BTreeSet<_>>();
+    let mut order = cols
+        .iter()
+        .filter(|name| present.remove(*name))
+        .cloned()
+        .collect::<Vec<_>>();
+    order.extend(present.into_iter().cloned());
+    let mut printed = rows.to_vec();
+    for row in &mut printed {
+        for cell in row.as_object_mut().into_iter().flat_map(|m| m.values_mut()) {
+            match cell {
+                Value::Number(n) if n.is_f64() => {
+                    *cell = serde_json::from_str(&display_real(n.as_f64().unwrap()))
+                        .unwrap_or(Value::Null)
+                }
+                Value::String(s) if budget < usize::MAX => *s = clean(s),
+                _ => {}
+            }
+        }
+    }
+    toon::rows(&order, &printed)
+}
 pub fn text(v: &Value, mcp: bool) -> String {
     let mut lines = vec![v["sql"].as_str().unwrap().to_owned()];
     if let Some(dbs) = v["databases"].as_array() {
@@ -868,28 +917,10 @@ pub fn text(v: &Value, mcp: bool) -> String {
         .collect::<Vec<_>>();
     let rows = v["rows"].as_array().map_or(&[][..], Vec::as_slice);
     let n = rows.len();
-    let scalar = n == 1 && cols.len() == 1;
-    if scalar && !rows[0][&cols[0]].is_null() {
-        let s = &rows[0][&cols[0]];
-        lines.push(if s.as_i64().is_some_and(|n| n.unsigned_abs() >= 1 << 53) {
-            toon::quote(&s.to_string())
-        } else {
-            s.as_str()
-                .map(str::to_owned)
-                .unwrap_or_else(|| s.to_string())
-        });
-    } else if n > 0 {
-        let mut printed = rows.to_vec();
-        for row in &mut printed {
-            for cell in row.as_object_mut().into_iter().flat_map(|m| m.values_mut()) {
-                if cell.is_f64()
-                    && let Some(n) = cell.as_f64()
-                {
-                    *cell = serde_json::from_str(&display_real(n)).unwrap_or(Value::Null);
-                }
-            }
-        }
-        lines.push(toon::rows(&cols, &printed))
+    let scalar = n == 1 && cols.len() == 1 && rows[0].as_object().is_some_and(|r| r.len() == 1);
+    if n > 0 {
+        // The SQL executor already clipped every text cell to --max-chars.
+        lines.push(row_output(&cols, rows, usize::MAX));
     }
     let count = v["row_count"].as_i64().unwrap_or(n as i64);
     lines.push(format!(

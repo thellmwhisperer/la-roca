@@ -337,12 +337,7 @@ fn describe(c: &Invocation, p: &Paths, ro: bool, owners: &[Value]) -> Result<(),
     }
     let (mut agents, missing) = ingest::agents(p)?;
     // Doctor lists the sources exposed by DetectAgents, not every ingest adapter.
-    agents.retain(|name| {
-        !matches!(
-            name.as_str(),
-            "qwen-code" | "antigravity" | "glm" | "cursor"
-        )
-    });
+    agents.retain(|name| !matches!(name.as_str(), "qwen-code" | "antigravity" | "glm"));
     let prompt = p.data.join("prompt.md");
     let count = count_memory(&db);
     let mut v = json!({"version":VERSION,"source_sha":COMMIT,"config_path":p.config,"config_exists":p.config.exists(),"memories":count,"bedrock":floor,

@@ -70,7 +70,18 @@ fn proof(db: &Connection, timeout: Duration) -> Res<Value> {
 fn probe_words(db: &Connection) -> Res<Value> {
     let mut first = None;
     let mut fault = None;
-    let mut sources = vec!["main", "plugin_roca_corpus"];
+    let mut sources = Vec::new();
+    if db
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM main.sqlite_schema WHERE name='sessions')",
+            [],
+            |r| r.get(0),
+        )
+        .map_err(err)?
+    {
+        sources.push("main");
+    }
+    sources.push("plugin_roca_corpus");
     if db
         .query_row(
             "SELECT EXISTS(SELECT 1 FROM pragma_database_list WHERE name='plugin_roca_ops')",
@@ -136,6 +147,30 @@ fn probe_words(db: &Connection) -> Res<Value> {
     }
     Ok(first.unwrap_or_else(||json!({"ready":false,"matches":0,"empty":true,"reason":"there is nothing searchable in this machine's agent history yet"})))
 }
+// A probe can time out on healthy data. Only attempt a rebuild on a
+// failed lookup. Invalidate all per-table checkpoints, including those of
+// an index which still claims to be complete after losing its contents.
+fn rebuild(p: &Paths, cfg: &toml::Table) -> Res<()> {
+    for (path, core) in [(&p.db, true), (&p.corpus, false)] {
+        if core && layout(cfg) == "cutover" {
+            continue;
+        }
+        let db = connect(path, false)?;
+        db.execute(
+            "DELETE FROM search_state WHERE key='lexical_index' OR key GLOB 'lexical_index:*'",
+            [],
+        )
+        .map_err(err)?;
+        adoption::lexical(&db, core)?;
+    }
+    if ops_served(p, cfg)? && p.ops.is_file() {
+        connect(&p.ops, false)?
+            .execute_batch("INSERT INTO memories_fts(memories_fts) VALUES('rebuild')")
+            .map_err(err)?;
+    }
+    Ok(())
+}
+
 pub fn bedrock(db: &Connection) -> Res<Value> {
     // An unqualified core name also resolves the temporary compatibility
     // views when cutover has taken the old main database offline.
@@ -204,14 +239,37 @@ pub fn init(paths: &Paths, read_only: bool) -> Res<Value> {
     if adoption::lexical(&connect(&p.corpus, false)?, false)? {
         ingest["index"]["lexical_built"] = json!(true);
     }
-    let db = open(&p, true, false)?;
+    let mut db = open(&p, true, false)?;
     let timeout = cfg
         .get("query")
         .and_then(|q| q.get("timeout_ms"))
         .and_then(toml::Value::as_integer)
         .filter(|n| *n > 0)
         .unwrap_or(5000);
-    let search = proof(&db, Duration::from_millis(timeout as u64))?;
+    let budget = Duration::from_millis(timeout as u64);
+    let mut search = proof(&db, budget);
+    if search
+        .as_ref()
+        .is_err_and(|msg| !msg.starts_with("word search could not be proven in time"))
+    {
+        let start = Instant::now();
+        // Immutable read handles cache the original pages, so close the
+        // probe before rebuilding and prove the result with a fresh reader.
+        drop(db);
+        let rebuilt = rebuild(&p, &cfg);
+        db = open(&p, true, false)?;
+        search = rebuilt.and_then(|_| proof(&db, budget));
+        ingest["index"]["lexical_built"] = true.into();
+        let duration = ingest["index"]["elapsed_ms"].as_u64().unwrap_or_default();
+        ingest["index"]["elapsed_ms"] = (duration + start.elapsed().as_millis() as u64).into();
+    }
+    let search = search.map_err(|msg| {
+        if msg.starts_with("word search could not be proven in time") {
+            msg
+        } else {
+            "word search is not working after one rebuild; next step: run `roca doctor`".to_owned()
+        }
+    })?;
     let floor = bedrock(&db)?;
     let (prompt_path, warning) = prompt(&p).unwrap_or_else(|e| {
         (
