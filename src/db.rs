@@ -18,6 +18,7 @@ pub(crate) mod chooser;
 #[cfg(test)]
 pub(crate) use bundles::hash_indexes;
 pub(crate) use bundles::storage;
+pub(crate) mod hub;
 mod migration;
 mod stage;
 pub use adoption::schema_status;
@@ -284,7 +285,16 @@ fn open_for(
     statement: Option<&str>,
 ) -> Res<Connection> {
     let cfg = prepare_service(paths, read_only, store_only)?;
-    let db = if layout(&cfg) == "cutover" {
+    open_prepared(paths, read_only, store_only, statement, &cfg)
+}
+fn open_prepared(
+    paths: &Paths,
+    read_only: bool,
+    store_only: bool,
+    statement: Option<&str>,
+    cfg: &toml::Table,
+) -> Res<Connection> {
+    let db = if layout(cfg) == "cutover" {
         let db = Connection::open_in_memory().map_err(err)?;
         sqlite_functions(&db).map_err(err)?;
         db
@@ -313,20 +323,30 @@ fn open_for(
             .map_err(err)?;
         Ok(())
     };
-    if ops_served(paths, &cfg)? && paths.ops.is_file() {
+    if ops_served(paths, cfg)? && paths.ops.is_file() {
         attach(&paths.ops, "plugin_roca_ops", store_only)?;
     }
     if !store_only && paths.corpus.is_file() {
         attach(&paths.corpus, "plugin_roca_corpus", false)?;
     }
-    if !store_only && feature(&cfg, "plugins") {
+    if !store_only && feature(cfg, "plugins") {
         for (name, path) in bundles::additional(paths, statement)? {
             attach(&path, &name, false)?;
         }
     }
-    if layout(&cfg) == "cutover" && !store_only {
-        db.execute_batch(include_str!("db/schema/hub.sql"))
-            .map_err(err)?;
+    if layout(cfg) == "cutover" && !store_only {
+        if let Err(reason) = hub::install(&db) {
+            drop(db);
+            if read_only || !paths.db.is_file() {
+                return Err(reason);
+            }
+            hub::rollback(paths, &reason)?;
+            let restored = config_toml(paths)?;
+            if layout(&restored) != "legacy-serving" {
+                return Err(reason);
+            }
+            return open_prepared(paths, read_only, store_only, statement, &restored);
+        }
     }
     Ok(db)
 }

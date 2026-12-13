@@ -104,7 +104,7 @@ fn TestResolveDatabaseScopeKeepsDuplicateCanonicalNamesBySource() {
         json!([{"source":"core","database":"core"},{"source":"plugin:fixture-first","database":"shared"},{"source":"plugin:fixture-second","database":"shared"}])
     );
 }
-fn bundled(cutover: bool) -> Lab {
+pub(crate) fn bundled(cutover: bool) -> Lab {
     let p = if cutover { Lab::empty() } else { Lab::new() };
     fs::write(
         &p.config,
@@ -247,15 +247,16 @@ fn TestExecReaderIndependentIngestAttachments() {
         }
     }
 }
-fn seed_memory(p: &Paths) {
-    db::connect(&p.ops,false).unwrap().execute_batch("INSERT INTO memory_records(canonical_digest,provenance,layer,content,origin) VALUES('seed','core','project','Synthetic cursor marker','agent');
- INSERT INTO migration_batches(migration,batch_id,destination_table,source_database,source_table,row_count,canonical_digest,high_water_mark) VALUES('data2-memory-custody','fixture','memory_records','core','memories',1,'seed','42');
- INSERT INTO custody_memberships(migration,source_database,source_table,source_key,destination_table,destination_key,canonical_digest,batch_id) VALUES('data2-memory-custody','core','memories','42','memory_records','1','seed','fixture')").unwrap();
+#[path = "hub_seed.rs"]
+mod hub_seed;
+pub(crate) fn seed_memory(p: &Paths, id: i64, content: &str) {
+    let db = db::connect(&p.ops, false).unwrap();
+    hub_seed::insert(&db, id, content);
 }
 #[test]
 fn TestExecReaderCutoverConnections() {
     let p = bundled(true);
-    seed_memory(&p);
+    seed_memory(&p, 42, "Synthetic cursor marker");
     // The internal cursor opener consumes SQL that has already passed the
     // public gate. Exercise the compatibility view on its own connection.
     let query = "SELECT id, content FROM memories";

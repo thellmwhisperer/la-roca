@@ -309,4 +309,4 @@ pub fn run(c: &Invocation, p: &Paths, ro: bool) -> Result<(), String> {
 
 #[cfg(test)]
 #[path = "../tests/service/reading.rs"]
-mod reading_tests;
+pub(crate) mod reading_tests;

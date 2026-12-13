@@ -342,3 +342,23 @@ fn TestEightProcessesWriteWithoutLosingTransactions() {
     }
     assert_eq!(rows(&p.core()), 40)
 }
+
+#[test]
+fn TestCutoverReopenFailureRollsBackTheMarker() {
+    use crate::reader::reading_tests::{bundled, seed_memory};
+    let p = bundled(true);
+    seed_memory(&p, 15, "Synthetic reopen marker");
+    adoption::adopt(&p.core(), &p).unwrap();
+    connect(&p.ops, false)
+        .unwrap()
+        .execute_batch("DROP VIEW memory_compatibility")
+        .unwrap();
+    let cfg = config_toml(&p).unwrap();
+    assert_eq!(layout(&cfg), "cutover");
+    let e = open_prepared(&p, true, false, Some(""), &cfg).unwrap_err();
+    assert!(e.contains("compatibility route"), "{e}");
+    assert_eq!(layout(&config_toml(&p).unwrap()), "cutover");
+    let reopened = open_prepared(&p, false, false, Some(""), &cfg).unwrap();
+    assert_eq!(layout(&config_toml(&p).unwrap()), "legacy-serving");
+    assert_eq!(Path::new(reopened.path().unwrap()), p.db);
+}

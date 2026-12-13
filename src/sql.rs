@@ -779,10 +779,19 @@ pub fn execute(
     timeout: i64,
 ) -> Result<Value, String> {
     let conn = db::open_sql(p, read_only, sql)?;
+    execute_on(&conn, p, sql, budget, timeout)
+}
+fn execute_on(
+    conn: &Connection,
+    p: &Paths,
+    sql: &str,
+    budget: usize,
+    timeout: i64,
+) -> Result<Value, String> {
     let start = Instant::now();
-    let all = schemas(&conn)?;
-    let sql = limit(&resolve_ids(&conn, sql, &all))?;
-    let tables = validate(&conn, &all, &sql)?;
+    let all = schemas(conn)?;
+    let sql = limit(&resolve_ids(conn, sql, &all))?;
+    let tables = validate(conn, &all, &sql)?;
     conn.execute_batch("PRAGMA query_only=ON").map_err(err)?;
     let configured = if timeout < 0 {
         db::config_toml(p)?
@@ -793,12 +802,33 @@ pub fn execute(
     } else {
         timeout
     };
+    read_validated(
+        conn,
+        &sql,
+        &tables,
+        &all,
+        budget,
+        (timeout, configured),
+        start,
+    )
+}
+/// The select has passed schema validation. Only this stage has access to
+/// the live connection and the query's execution budget.
+fn read_validated(
+    conn: &Connection,
+    sql: &str,
+    tables: &[Table],
+    all: &[String],
+    budget: usize,
+    (timeout, configured): (i64, i64),
+    start: Instant,
+) -> Result<Value, String> {
     let duration = execution_budget(configured);
-    let executing = bind_deadline(&conn, duration)?;
+    let executing = bind_deadline(conn, duration)?;
     let deadline = || {
         let mut reason = format!("the validated SQL exceeded the time limit after {duration:?}");
         if timeout < 0
-            && let Some(hint) = wildcard_hint(&sql, &tables)
+            && let Some(hint) = wildcard_hint(sql, tables)
         {
             reason.push_str("; ");
             reason.push_str(&hint);
@@ -811,7 +841,7 @@ pub fn execute(
         }
         format!("run the validated query: {e}")
     };
-    let mut stmt = conn.prepare(&sql).map_err(report)?;
+    let mut stmt = conn.prepare(sql).map_err(report)?;
     if !stmt.readonly() {
         return Err("Only SELECT statements are allowed".into());
     }
@@ -821,8 +851,8 @@ pub fn execute(
     if tagged && !cols.iter().any(|x| x == "database") {
         cols.push("database".into())
     }
-    let sources = sources(&conn, &all);
-    let provenance = provenance(&sql, &all, &tables, &sources);
+    let sources = sources(conn, all);
+    let provenance = provenance(sql, all, tables, &sources);
     let mut rows = Vec::new();
     let mut iter = stmt.query([]).map_err(report)?;
     while let Some(row) = iter.next().map_err(report)? {
@@ -964,3 +994,7 @@ pub fn run(c: &Invocation, p: &Paths, ro: bool) -> Result<(), String> {
 #[cfg(test)]
 #[path = "../tests/service/sqlgate.rs"]
 mod gate_tests;
+
+#[cfg(test)]
+#[path = "../tests/service/hub.rs"]
+mod hub_tests;

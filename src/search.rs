@@ -202,9 +202,22 @@ pub(crate) fn query_on(
     let mut df = BTreeMap::<String, i64>::new();
     let mut total = 0;
     let tokens = tokens(&q);
+    let cutover = con.path().is_none_or(str::is_empty) && schemas.iter().any(|s| s == "main");
+    if cutover {
+        db::hub::search_views(con)?;
+    }
+    let corpus = schemas.iter().any(|s| s == "plugin_roca_corpus");
     for schema in &schemas {
-        let alias = schema.replace('"', "\"\"");
+        let using_views = cutover && schema == "main";
+        let alias = if using_views {
+            "temp".to_owned()
+        } else {
+            schema.replace('"', "\"\"")
+        };
         for (table, index, id, body) in SURFACES {
+            if using_views && corpus && table != "memories" {
+                continue;
+            }
             let fts = format!("\"{alias}\".{index}");
             let source = format!("\"{alias}\".{table}");
             let Ok(count) = con.query_row(&format!("SELECT count(*) FROM {source}"), [], |r| {
@@ -229,7 +242,7 @@ pub(crate) fn query_on(
                     *df.entry(term.clone()).or_default() += n
                 }
             }
-            surfaces.push((schema, table, index, id, body, source, fts))
+            surfaces.push((schema, alias.clone(), table, index, id, body, source, fts))
         }
     }
     let terms = rare_terms(df, total, setting("max_rare_terms", 5) as usize);
@@ -240,7 +253,7 @@ pub(crate) fn query_on(
         .join(" AND ");
     let mut matches = vec![];
     if !terms.is_empty() {
-        for (schema, table, index, id, body, source, fts) in surfaces {
+        for (schema, alias, table, index, id, body, source, fts) in surfaces {
             let (project, date, join) = match table {
                 "memories" => ("s.project", "s.created_at", String::new()),
                 "sessions" => ("s.project", "s.started_at", String::new()),
@@ -249,7 +262,7 @@ pub(crate) fn query_on(
                     "owner.started_at",
                     format!(
                         " LEFT JOIN \"{}\".sessions owner ON owner.session_id=s.session_id",
-                        schema.replace('"', "\"\"")
+                        alias
                     ),
                 ),
             };
