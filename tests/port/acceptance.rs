@@ -24,39 +24,7 @@ fn copied(d: &Lab, name: &str) -> std::path::PathBuf {
 fn TestRealBinaryRejectsInvalidCLIArguments() {
     let d = new_home();
     let p = copied(&d, "bin/roca");
-    for cmd in [
-        "",
-        "version",
-        "doctor",
-        "init",
-        "migrate",
-        "schema",
-        "schema status",
-        "index",
-        "store",
-        "health",
-        "memory",
-        "layers",
-        "pill",
-        "handoff",
-        "handoff latest",
-        "mcp",
-        "mcp serve",
-        "skill",
-        "hooks",
-        "update",
-        "uninstall",
-        "plugins",
-        "plugin",
-        "remote",
-        "remote list",
-        "remote vector",
-        "_artifacts",
-        "_capabilities",
-        "_database-scope",
-        "_vector-reader",
-        "_install-bundled-plugins",
-    ] {
+    for cmd in std::iter::once("").chain(include_str!("fixtures/commands.txt").lines()) {
         let o = isolated(&d, &p)
             .args(cmd.split_whitespace())
             .arg("stray-argument")
@@ -654,4 +622,157 @@ fn TestTheStoredClockDoesNotMoveWithTheOperatorsTimezone() {
     assert_eq!(a.len(), 2);
     let hour = |i: usize| &a[i]["created_at"].as_str().unwrap()[..13];
     assert_eq!(hour(0), hour(1));
+}
+#[test]
+fn TestCostPlayground() {
+    let rule = include_str!("../../.slop/dragons/S1-playground.yaml");
+    assert!(rule.contains("status: removed"));
+    let mut n = 0;
+    for p in rule
+        .lines()
+        .filter_map(|s| s.trim().strip_prefix("- \"internal/"))
+    {
+        n += 1;
+        assert!(
+            !Path::new("internal")
+                .join(p.trim_end_matches('"').trim_end_matches("/**"))
+                .exists()
+        )
+    }
+    assert!(n > 0);
+    fails(
+        run(&Lab::new(), &["playground", "synthetic question"]),
+        "roca plugin install thellmwhisperer/roca-playground",
+    );
+}
+
+#[test]
+fn TestAPurgeWithServeAliveDoesNotFailAndConverges() {
+    use std::process::Stdio;
+    let d = new_home();
+    let mut serve = isolated(&d, BIN)
+        .args(["mcp", "serve"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .spawn()
+        .unwrap();
+    let purge = || {
+        isolated(&d, copied(&d, "bin/roca"))
+            .args(["uninstall", "--purge"])
+            .output()
+            .unwrap()
+    };
+    std::thread::sleep(Duration::from_millis(300));
+    let first = purge();
+    drop(serve.stdin.take());
+    serve.wait().unwrap();
+    ok(first);
+    let out = ok(purge());
+    assert!(!out.contains("unrecognized"), "{out}");
+    assert!(!d.join(".roca").exists(), "{out}")
+}
+#[test]
+fn TestLegacyWatermarkCompatibility() {
+    let d = new_home();
+    let id = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee";
+    let turn = |text: &str, min: u8| {
+        let t = format!("2026-09-20T10:0{min}:00Z");
+        format!(
+            "{}\n{}\n",
+            json!({"type":"user","sessionId":id,"timestamp":t,"cwd":"/synthetic/delta","message":{"content":text}}),
+            json!({"type":"assistant","sessionId":id,"timestamp":t,"message":{"model":"fixture-model","content":[{"type":"text","text":format!("answer {min}")}]}})
+        )
+    };
+    let first = turn("first question", 0);
+    let p = d.put(
+        &format!(".claude/projects/-synthetic-delta/{id}.jsonl"),
+        &first,
+    );
+    assert_eq!(cli(&d, &["ingest", "--json"])["files_read"], 1);
+    let db =
+        rusqlite::Connection::open(d.join(".roca/plugins/roca-corpus/roca-corpus.db")).unwrap();
+    let original: String = db
+        .query_row(
+            "SELECT fingerprint FROM ingest_file_state WHERE path=?",
+            [p.to_str().unwrap()],
+            |r| r.get(0),
+        )
+        .unwrap();
+    let legacy = format!(
+        "{}{}",
+        &original[..original.find(":machine:").unwrap()],
+        &original[original.find(":parser:").unwrap()..]
+    );
+    db.execute("UPDATE ingest_file_state SET fingerprint=?,metadata=json_remove(metadata,'$.machine') WHERE path=?",[legacy.as_str(),p.to_str().unwrap()]).unwrap();
+    drop(db);
+    let before = digests(&d);
+    assert_eq!(cli(&d, &["ingest", "--json"])["files_read"], 0);
+    assert_eq!(digests(&d), before);
+    fs::write(p, first + &turn("second question", 1)).unwrap();
+    let v = cli(&d, &["ingest", "--json"]);
+    assert_eq!(v["files_read"], 1);
+    assert_eq!(v["delta"]["exchanges"], 1)
+}
+#[test]
+fn TestCoreCLIResolvesDatabaseScopeThroughRoca() {
+    let d = new_home();
+    let replies = reader(
+        &d,
+        &[
+            json!({"scope":true,"databases":"ops,corpus,ops"}),
+            json!({"scope":true,"databases":"unknown"}),
+        ],
+    );
+    assert_eq!(replies[0]["result"]["databases"], json!(["ops", "corpus"]));
+    assert!(
+        replies[1]["error"]
+            .as_str()
+            .unwrap()
+            .contains("unknown database")
+    )
+}
+
+#[test]
+fn TestCoreReaderOperations() {
+    let d = new_home();
+    let sql = "WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<1001) SELECT i FROM n ORDER BY i";
+    let r = reader(
+        &d,
+        &[
+            json!({"sql":sql,"cursor":"a"}),
+            json!({"sql":"SELECT 2 AS answer"}),
+            json!({"cursor":"a"}),
+            json!({"cursor":"a"}),
+        ],
+    );
+    assert_eq!(r[1]["result"]["rows"][0]["answer"], 2);
+    let values = [0, 2, 3]
+        .into_iter()
+        .flat_map(|i| {
+            r[i]["result"]["rows"]
+                .as_array()
+                .unwrap_or_else(|| panic!("{:?}", r[i]))
+        })
+        .map(|v| v["i"].as_i64().unwrap())
+        .collect::<Vec<_>>();
+    assert_eq!(values, (1..=1001).collect::<Vec<_>>());
+}
+#[test]
+fn TestCoreCLIWalksEverySourceThroughRocaExec() {
+    let d = Lab::new();
+    journey(&d);
+    for table in [
+        "sessions",
+        "exchanges",
+        "tool_uses",
+        "thinking_blocks",
+        "memories",
+    ] {
+        let q = format!("SELECT COUNT(*) AS n FROM plugin_roca_corpus.{table}");
+        let r = reader(&d, &[json!({"sql":q})]);
+        assert_eq!(
+            r[0]["result"]["rows"],
+            cli(&d, &["exec", &q, "--json"])["rows"]
+        )
+    }
 }

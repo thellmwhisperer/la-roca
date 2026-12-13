@@ -2,38 +2,7 @@ use super::*;
 #[test]
 fn TestNoArgumentCommandsRejectStrayArguments() {
     let h = Home::new();
-    for name in [
-        "version",
-        "doctor",
-        "init",
-        "migrate",
-        "schema",
-        "schema status",
-        "index",
-        "store",
-        "health",
-        "memory",
-        "layers",
-        "pill",
-        "handoff",
-        "handoff latest",
-        "mcp",
-        "mcp serve",
-        "skill",
-        "hooks",
-        "update",
-        "uninstall",
-        "plugins",
-        "plugin",
-        "remote",
-        "remote list",
-        "remote vector",
-        "_artifacts",
-        "_capabilities",
-        "_database-scope",
-        "_vector-reader",
-        "_install-bundled-plugins",
-    ] {
+    for name in include_str!("../port/fixtures/commands.txt").lines() {
         let args = name
             .split_whitespace()
             .chain(["stray-argument"])

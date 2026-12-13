@@ -1,0 +1,5 @@
+{"type":"user","sessionId":"fixture-qwen","timestamp":"2026-08-01T09:01:00.000Z","gitBranch":"main","message":{"role":"user","parts":[{"text":"Probe the invented crater."}]}}
+{"type":"assistant","sessionId":"fixture-qwen","timestamp":"2026-08-01T09:01:01.000Z","message":{"role":"model","parts":[{"functionCall":{"id":"call-1","name":"probe","args":{"target":"crater"}}}]}}
+{"type":"tool_result","sessionId":"fixture-qwen","timestamp":"2026-08-01T09:01:02.000Z","toolCallResult":{"status":"error"},"message":{"parts":[{"functionResponse":{"id":"call-1","name":"probe","response":{"output":"no"}}}]}}
+{"type":"assistant","sessionId":"fixture-qwen","timestamp":"2026-08-01T09:01:03.000Z","message":{"role":"model","parts":[{"text":"The crater is closed."}]}}
+{"sessionId":"fixture-qwen","timestamp":"2026-08-01T09:01:04.000Z"}

@@ -209,3 +209,40 @@ fn TestSessionCompanionsReadInstalledPluginDeclarationsOnly() {
     values.sort();
     assert_eq!(values, ["serve", "watch"])
 }
+#[test]
+fn TestServeRaisesAndReapsPluginCompanions() {
+    let h = mirror(
+        r#"if /bin/mkdir "$HOME/owner" 2>/dev/null; then
+echo $$ > "$HOME/holder"
+trap '/bin/rmdir "$HOME/owner";echo done > "$HOME/exit-holder"' EXIT
+while [ ! -f "$HOME/demo/note.md" ]; do /bin/sleep 0.05; done
+/bin/cat "$HOME/demo/note.md" > "$HOME/mirrored"
+else
+echo $$ > "$HOME/standby"
+trap 'echo done > "$HOME/exit-standby"' EXIT
+fi
+while IFS= read -r line;do :;done"#,
+        &[],
+    );
+    let s = server(&h);
+    let one = s.client();
+    marked(&h, "holder");
+    h.write("demo/note.md", "harbor lantern\n");
+    marked(&h, "mirrored");
+    assert_eq!(
+        fs::read_to_string(h.path("mirrored")).unwrap(),
+        "harbor lantern\n"
+    );
+    h.ok(&["health"]);
+    let two = s.client();
+    marked(&h, "standby");
+    assert_ne!(
+        fs::read(h.path("holder")).unwrap(),
+        fs::read(h.path("standby")).unwrap()
+    );
+    drop(one);
+    drop(two);
+    marked(&h, "exit-holder");
+    marked(&h, "exit-standby");
+    assert!(!h.path("owner").exists())
+}

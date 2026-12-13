@@ -166,3 +166,98 @@ fn TestInterruptedMigrateOrphanKeepsTheServiceServing() {
     ok(run(&d, &["ingest", "--json"]));
     ok(run(&d, &["query", "ingest matrix", "--json"]));
 }
+#[test]
+fn TestStdlibHelpersRunUnderTheRealBinary() {
+    let d = Lab::new();
+    let base = Path::new("pkg/parsers/testdata/conformance");
+    for (src, dest) in [
+        (
+            "glm-skill/skill.data",
+            ".glm/skills/synthetic-compass/SKILL.md",
+        ),
+        (
+            "grok-memory/MEMORY.golden",
+            ".grok/memory-v2/workspaces/cobalt-harbor/MEMORY.md",
+        ),
+        (
+            "hermes-memory/MEMORY.md.golden",
+            ".hermes/memories/MEMORY.md",
+        ),
+        (
+            "cursor-store/store.db",
+            ".cursor/chats/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/11111111-aaaa-3bbb-3ccc-222222222222/store.db",
+        ),
+        (
+            "cursor-database/state.vscdb",
+            "Library/Application Support/Cursor/User/globalStorage/state.vscdb",
+        ),
+    ] {
+        d.put(dest, fs::read(base.join(src)).unwrap());
+    }
+    d.put(".cursor/chats/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/11111111-aaaa-3bbb-3ccc-222222222222/meta.json",r#"{"schemaVersion":1,"createdAtMs":1785589400000,"hasConversation":true,"title":"Synthetic harbor session","cwd":"/synthetic/harbor"}"#);
+    let store: Value =
+        serde_json::from_slice(&fs::read(base.join("cursor-store/fixture.json")).unwrap()).unwrap();
+    d.put(
+        ".qwen/projects/-synthetic-orbit/chats/fixture-qwen.jsonl",
+        format!(
+            "{}\n{}",
+            fs::read_to_string(base.join("qwen-code-session/session.data")).unwrap(),
+            include_str!("fixtures/qwen.data")
+        ),
+    );
+    d.put(".codex/sessions/2026/08/01/rollout-fixture-codex.jsonl",format!("{}\n{}\n",fs::read_to_string(base.join("codex-session/rollout.data")).unwrap(),json!({"session_id":"fixture-codex","text":"A legacy prompt without a type.","ts":1785585600})));
+    let grok = ".grok/sessions/%2Fsynthetic%2Fgrok/33333333-4444-5555-6666-777777777777";
+    d.put(
+        &format!("{grok}/updates.jsonl"),
+        include_str!("fixtures/grok.data"),
+    );
+    d.put(
+        &format!("{grok}/summary.json"),
+        include_str!("fixtures/grok-summary.data"),
+    );
+    let remote = d.join("remote-home");
+    fs::create_dir(&remote).unwrap();
+    d.put(
+        ".roca/config.toml",
+        format!(
+            "[sources]\nunknown=1\n[[sources.remote]]\nmachine='far'\nroot='{}'\nextra=1\n",
+            remote.display()
+        ),
+    );
+    ok(run(
+        &d,
+        &[
+            "init",
+            "--db-path",
+            d.join(".roca/roca.db").to_str().unwrap(),
+            "--json",
+        ],
+    ));
+    ok(run(&d, &["ingest", "--json"]));
+    let s = ok(run(
+        &d,
+        &[
+            "exec",
+            "SELECT session_id FROM plugin_roca_corpus.sessions ORDER BY session_id",
+        ],
+    ));
+    for want in [
+        store["want"]["sessions"][0]["id"].as_str().unwrap(),
+        "cursor:11111111-2222-3333-4444-555555555555",
+        "fixture-qwen",
+        "fixture-codex",
+        "33333333-4444-5555-6666-777777777777",
+    ] {
+        assert!(s.contains(want), "{want} missing: {s}")
+    }
+    let m = ok(run(
+        &d,
+        &[
+            "exec",
+            "SELECT source_agent,count(*) AS n FROM plugin_roca_corpus.memories GROUP BY source_agent",
+        ],
+    ));
+    for want in ["glm", "grok", "hermes"] {
+        assert!(m.contains(want), "{want} missing: {m}")
+    }
+}
