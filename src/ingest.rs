@@ -19,6 +19,7 @@ mod display;
 pub(crate) use display::outcome as render_outcome;
 mod foreign;
 mod local;
+mod progress;
 mod reconcile;
 mod scan;
 mod write;
@@ -156,6 +157,8 @@ fn omit_empty(report: &mut Value) {
 }
 #[derive(Default)]
 struct Stats {
+    processed: i64,
+    writes_failed: i64,
     seen: i64,
     read: i64,
     excluded: i64,
@@ -280,6 +283,7 @@ fn perform(
     dry: bool,
     lexical_built: bool,
     read_only: bool,
+    interactive: bool,
 ) -> Result<Report, String> {
     let started = Instant::now();
     let plan = match Plan::new(paths, export) {
@@ -406,8 +410,10 @@ fn perform(
             live.insert(format!("{}/{}", t.machine, id));
         }
     }
+    let mut rows = progress::Rows::new(std::io::stderr(), interactive);
     for t in &plan.targets {
-        let st = stats.get_mut(t.agent).unwrap();
+        let step = rows.track(t.agent, stats.get_mut(t.agent).unwrap());
+        let st = &mut *step.stats;
         let start = Instant::now();
         let last = if read_state {
             t.load_state(&db).map_err(str_err)?
@@ -508,43 +514,16 @@ fn perform(
                 continue;
             }
         };
+        if let Some((_, error, state)) = &last
+            && error.is_empty()
+            && let Ok(meta) = serde_json::from_str::<Value>(state)
+        {
+            local::project_tail(&db, t, &bytes, &meta, &mut records);
+        }
         if t.kind == "codex_history"
             && let Some(root) = t.path.parent()
         {
             codex::enrich_history(root, &mut records);
-        }
-        // The stored digest proves all rows up to the cursor are the same.
-        // A response or a tool result without a fresh user turn can still
-        // complete the preceding exchange and needs a full reconciliation.
-        if t.appendable()
-            && let Some((_, error, data)) = &last
-            && error.is_empty()
-            && let Ok(meta) = serde_json::from_str::<Value>(data)
-            && meta["last_exchange_complete"] == true
-            && let Some(offset) = meta["byte_offset"].as_u64().map(|n| n as usize)
-            && offset < bytes.len()
-            && meta["prefix_digest"] == hash(&bytes[..offset])
-        {
-            let next = bytes[offset..]
-                .split(|b| *b == b'\n')
-                .find(|line| !line.is_empty())
-                .and_then(|line| serde_json::from_slice::<Value>(line).ok())
-                .unwrap_or_default();
-            records.append_only = match t.kind {
-                "antigravity_session" => next["type"] == "USER_INPUT",
-                "codex_history" => !s(&next["session_id"]).is_empty(),
-                "claude_session" | "cowork_audit" => {
-                    next["type"] == "user" && local::can_append_claude(&bytes[offset..])
-                }
-                _ => false,
-            };
-            if records.append_only {
-                let offset = bytes[..offset].iter().filter(|&&b| b == b'\n').count();
-                records.discards.retain(|d| d.record > offset);
-                for d in &mut records.discards {
-                    d.record -= offset;
-                }
-            }
         }
         let len = if database {
             t.path.metadata().map_err(str_err)?.len() as usize
@@ -579,12 +558,14 @@ fn perform(
                     .map_err(str_err)?;
                 fail(&mut out, t, &reason);
                 st.errors += 1;
+                st.writes_failed += 1;
                 inc(&mut out["write_failed"], 1);
                 skip(&mut out, &t.path, "write failed");
             }
         }
         st.ms += start.elapsed().as_millis();
     }
+    rows.finish();
     if !dry && plan.targets.iter().any(|t| t.agent == "claude-desktop") {
         reconcile::desktop(&mut db).map_err(str_err)?;
     }
@@ -648,7 +629,7 @@ fn perform(
     })
 }
 pub fn initialize(paths: &Paths, lexical_built: bool) -> Result<(Value, Vec<String>), String> {
-    let report = perform(paths, None, false, lexical_built, false)?;
+    let report = perform(paths, None, false, lexical_built, false, false)?;
     let sources = display::sources(&report.data, &report.stats);
     Ok((report.data, sources))
 }
@@ -692,7 +673,15 @@ pub fn run(args: &[String], paths: &Paths, json: bool, read_only: bool) -> Resul
     if read_only && !dry {
         return Err("La Roca is in read-only mode: this operation writes".into());
     }
-    let report = perform(paths, export, dry, false, read_only)?;
+    use std::io::IsTerminal;
+    let report = perform(
+        paths,
+        export,
+        dry,
+        false,
+        read_only,
+        !json && std::io::stderr().is_terminal(),
+    )?;
     crate::capture(&report.data);
     if !dry {
         seed_skills(paths, false)?;
@@ -707,7 +696,10 @@ pub fn run(args: &[String], paths: &Paths, json: bool, read_only: bool) -> Resul
             report.started.elapsed().as_millis(),
         );
     }
-    if n(&report.data["write_failed"]) > 0 {
+    status(&report.data)
+}
+fn status(data: &Value) -> Result<(), String> {
+    if n(&data["write_failed"]) > 0 {
         return Err("ingest failed".to_owned());
     }
     Ok(())
