@@ -237,3 +237,60 @@ fn TestDeletingTestRowsClearsMemoryIDRemaps() {
     }
     assert_eq!(count(&h.ops(), "SELECT count(*) FROM memory_id_remaps"), 0)
 }
+
+#[test]
+fn TestRocaOpsLayerRepairUsesTheOperationalOwner() {
+    let h = Home::new();
+    h.ops().execute_batch("INSERT INTO memories(layer,content,origin) VALUES('knowledge','Synthetic operational drift','agent')").unwrap();
+    let command = format!(
+        "roca layers add 'knowledge' --db-path '{}'",
+        h.db().display()
+    );
+    let report: V = serde_json::from_slice(&h.output(&["doctor", "--json"]).stdout).unwrap();
+    assert_eq!(report["layer_repairs"], json!([command]));
+    assert_eq!(health(&h)["checks"][REGISTRY]["status"], "fail");
+    assert_eq!(
+        h.json(&["layers", "migrate", "knowledge", "discovery"])["migrated"],
+        1
+    );
+    assert_eq!(health(&h)["checks"][REGISTRY]["status"], "pass");
+    assert_eq!(count(&h.core(), "SELECT COUNT(*) FROM memories"), 0);
+    assert_eq!(
+        count(
+            &h.ops(),
+            "SELECT COUNT(*) FROM memories WHERE layer='discovery'"
+        ),
+        1
+    )
+}
+#[test]
+fn TestLayerRegistryOwnerSurvivesRocaOpsActivation() {
+    let h = Home::new();
+    h.config("[features]\nroca_ops=false\n");
+    h.ok(&["layers", "add", "knowledge"]);
+    h.ok(&[
+        "store",
+        "--layer",
+        "knowledge",
+        "--content",
+        "Synthetic pre-activation write",
+    ]);
+    let query = "SELECT count(*) FROM layers WHERE name='knowledge'";
+    assert_eq!(count(&h.core(), query), 0);
+    assert_eq!(health(&h)["checks"][REGISTRY]["status"], "pass");
+    for _ in 0..2 {
+        let r = h.json(&["exec", "SELECT name FROM layers WHERE name='knowledge'"]);
+        assert_eq!(r["row_count"], 1, "{r}");
+        assert_eq!(r["rows"][0]["name"], "knowledge")
+    }
+    h.config("[features]\nroca_ops=true\n");
+    h.ok(&[
+        "store",
+        "--layer",
+        "knowledge",
+        "--content",
+        "Synthetic post-activation write",
+    ]);
+    assert_eq!(count(&h.ops(), query), 1);
+    assert_eq!(health(&h)["checks"][REGISTRY]["status"], "pass")
+}

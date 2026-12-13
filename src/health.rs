@@ -17,6 +17,15 @@ pub fn report(p: &Paths, ro: bool, max_rows: usize) -> Result<Value, String> {
     };
     let layers = if db::ops_enabled(p) {
         "plugin_roca_ops.layers"
+    } else if p.ops.is_file() {
+        // The operational registry can own custom layers before the
+        // operator moves the memories themselves to the ops database.
+        con.execute(
+            "ATTACH ? AS health_registry",
+            [crate::readonly::ro_uri(&p.ops)],
+        )
+        .map_err(err)?;
+        "health_registry.layers"
     } else {
         "main.layers"
     };
@@ -163,10 +172,24 @@ pub fn repair(c: &crate::Invocation, p: &Paths, ro: bool) -> Result<(), String> 
         }
     };
     drop(service);
-    let mut owner = db::connect(if db::ops_enabled(p) { &p.ops } else { &p.db }, false)?;
+    let ops = db::ops_enabled(p);
+    let mut owner = db::connect(if ops { &p.ops } else { &p.db }, false)?;
+    let layers = if !ops
+        && p.ops.is_file()
+        && matches!(
+            check,
+            "physical_alias_layer_rows" | "runtime_layers_not_in_registry"
+        ) {
+        owner
+            .execute("ATTACH ? AS health_registry", [p.ops.to_string_lossy()])
+            .map_err(err)?;
+        "health_registry.layers"
+    } else {
+        "layers"
+    };
     let tx = owner.transaction().map_err(err)?;
     let statement = if predicate.is_empty() {
-        select.to_string()
+        select.replace("JOIN layers", &format!("JOIN {layers}"))
     } else {
         format!("SELECT m.id,m.layer,m.source_agent FROM memories m WHERE {predicate} ORDER BY id")
     };
@@ -198,7 +221,7 @@ pub fn repair(c: &crate::Invocation, p: &Paths, ro: bool) -> Result<(), String> 
     for row in &mut rows {
         if action == "registered" {
             let name = row["name"].as_str().ok_or("a layer name is required")?;
-            let changed=tx.execute("INSERT INTO layers(name,description,schema_file,ingest_allowed,added_by,lifecycle,since_version) VALUES (?, 'Operator-registered memory layer.', '', 1, 'operator', 'curated', ?) ON CONFLICT(name) DO NOTHING",(name,VERSION)).map_err(err)?;
+            let changed=tx.execute(&format!("INSERT INTO {layers}(name,description,schema_file,ingest_allowed,added_by,lifecycle,since_version) VALUES (?, 'Operator-registered memory layer.', '', 1, 'operator', 'curated', ?) ON CONFLICT(name) DO NOTHING"),(name,VERSION)).map_err(err)?;
             *row = json!({"added":changed!=0,"name":name});
             continue;
         }

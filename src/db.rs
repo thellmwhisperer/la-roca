@@ -234,7 +234,24 @@ pub fn open(paths: &Paths, read_only: bool, store_only: bool) -> Res<Connection>
 }
 
 pub fn open_sql(paths: &Paths, read_only: bool, statement: &str) -> Res<Connection> {
-    open_for(paths, read_only, false, Some(statement))
+    let db = open_for(paths, read_only, false, Some(statement))?;
+    if statement.to_ascii_lowercase().contains("layers")
+        && !ops_enabled(paths)
+        && paths.ops.is_file()
+    {
+        // Only the registry belongs to ops in a legacy home. Snapshot it
+        // per reader so the rest of ops stays outside the SQL inventory.
+        db.execute("ATTACH DATABASE ? AS layer_owner", [ro_uri(&paths.ops)])
+            .map_err(err)?;
+        db.execute_batch(
+            "PRAGMA query_only=OFF;
+             CREATE TEMP TABLE layers AS SELECT * FROM layer_owner.layers;
+             DETACH layer_owner;
+             PRAGMA query_only=ON;",
+        )
+        .map_err(err)?;
+    }
+    Ok(db)
 }
 
 pub fn open_search(paths: &Paths, read_only: bool) -> Res<Connection> {
