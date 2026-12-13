@@ -820,3 +820,7 @@ fn purge_reports_redact_paths() {
 #[cfg(test)]
 #[path = "../tests/cli/uninstall_direct.rs"]
 mod contracts;
+
+#[cfg(all(test, unix))]
+#[path = "../tests/port/purge.rs"]
+mod lifecycle_contract;
