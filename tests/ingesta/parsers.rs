@@ -387,21 +387,22 @@ fn TestCodexDoesNotStoreReasoningWithNoText() {
 }
 #[test]
 fn TestCodexReadsTheNewerRolloutShapes() {
+    let reasoning = r#"{"type":"event_msg","payload":{"type":"user_message","message":"why"}}
+{"type":"event_msg","payload":{"type":"agent_reasoning","text":"because of the index"}}"#;
+    let answer = r#"{"type":"event_msg","payload":{"type":"task_complete","last_agent_message":"the index"}}"#;
+    let summary = r#"{"type":"response_item","payload":{"type":"reasoning","summary":[{"text":"because of the index"}]}}"#;
+    let short = format!("{reasoning}\n{answer}");
+    let both = format!("{reasoning}\n{summary}\n{answer}");
     for (data, answer, thought, model, tokens) in [
         (
-            r##"{"type":"event_msg","payload":{"type":"user_message","message":"why"}}
-{"type":"event_msg","payload":{"type":"agent_reasoning","text":"because of the index"}}
-{"type":"event_msg","payload":{"type":"task_complete","last_agent_message":"the index"}}"##,
+            short.as_str(),
             "the index",
             Some("because of the index"),
             "",
             None,
         ),
         (
-            r##"{"type":"event_msg","payload":{"type":"user_message","message":"why"}}
-{"type":"event_msg","payload":{"type":"agent_reasoning","text":"because of the index"}}
-{"type":"response_item","payload":{"type":"reasoning","summary":[{"text":"because of the index"}]}}
-{"type":"event_msg","payload":{"type":"task_complete","last_agent_message":"the index"}}"##,
+            both.as_str(),
             "the index",
             Some("because of the index"),
             "",
@@ -1056,20 +1057,7 @@ fn TestUnknownSubagentProbeIsCounted() {
     assert!(r.discards[0].reason.contains("probe window"));
 }
 
-const GROK: &str = r##"
-{"method":"_x.ai/session/update","params":{"sessionId":"fixture-session","update":{"sessionUpdate":"hook_execution","event_name":"synthetic_hook"}},"timestamp":1785585600}
-{"method":"session/update","params":{"sessionId":"fixture-session","update":{"sessionUpdate":"user_message_chunk","content":{"type":"text","text":"compile the fixture"},"_meta":{"modelId":"grok-fixture-model-build","promptIndex":1}}},"timestamp":1785585601}
-{"method":"session/update","params":{"sessionId":"fixture-session","update":{"sessionUpdate":"user_message_chunk","content":{"type":"image","mimeType":"image/png","uri":"fixture://invented-image"},"_meta":{"modelId":"grok-fixture-model-build","promptIndex":1}}},"timestamp":1785585601}
-{"method":"session/update","params":{"sessionId":"fixture-session","_meta":{"promptId":"prompt-1"},"update":{"sessionUpdate":"agent_thought_chunk","content":{"type":"text","text":"inspect "}}},"timestamp":1785585602}
-{"method":"session/update","params":{"sessionId":"fixture-session","_meta":{"promptId":"prompt-1"},"update":{"sessionUpdate":"agent_thought_chunk","content":{"type":"text","text":"the target"}}},"timestamp":1785585603}
-{"method":"session/update","params":{"sessionId":"fixture-session","_meta":{"promptId":"prompt-1"},"update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"I will "}}},"timestamp":1785585604}
-{"method":"session/update","params":{"sessionId":"fixture-session","_meta":{"promptId":"prompt-1"},"update":{"sessionUpdate":"tool_call","toolCallId":"tool-1","title":"Run synthetic command","rawInput":{"command":"make fixture"},"_meta":{"x.ai/tool":{"name":"run_terminal_command"}}}},"timestamp":1785585605}
-{"method":"session/update","params":{"sessionId":"fixture-session","_meta":{"promptId":"prompt-1"},"update":{"sessionUpdate":"tool_call_update","toolCallId":"tool-1","status":"failed","rawOutput":{"message":"synthetic failure"}}},"timestamp":1785585606}
-{"method":"session/update","params":{"sessionId":"fixture-session","_meta":{"promptId":"prompt-1"},"update":{"sessionUpdate":"plan","entries":[{"content":"Inspect the fixture","status":"completed"},{"content":"Repair the fixture","status":"pending"}]}},"timestamp":1785585607}
-{"method":"session/update","params":{"sessionId":"fixture-session","_meta":{"promptId":"prompt-1"},"update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"repair it."}}},"timestamp":1785585608}
-{"method":"session/update","params":{"sessionId":"fixture-session","update":{"sessionUpdate":"user_message_chunk","content":{"type":"text","text":"verify the fixture"},"_meta":{"modelId":"grok-fixture-model-build","promptIndex":2}}},"timestamp":1785585610}
-{"method":"session/update","params":{"sessionId":"fixture-session","_meta":{"promptId":"prompt-2"},"update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"verified."}}},"timestamp":1785585611}
-"##;
+const GROK: &str = include_str!("fixtures/grok-updates.data");
 fn updates(data: &str, summary: Option<&str>, id: &str) -> Records {
     let h = Home::new();
     let base = format!(".grok/sessions/%2Fsynthetic%2Flighthouse/{id}");
@@ -1226,26 +1214,7 @@ fn TestGrokSessionMetadataSnapshotsTheSessionsIdentityAndSpan() {
         "grok_session_metadata",
         "grok",
         "summary.json",
-        r##"{
-  "info": {"id": "22222222-3333-4444-5555-666666666666", "cwd": "/w/demo"},
-  "session_summary": "Synthetic Grok fixture.",
-  "created_at": "2026-08-01T14:00:00.123456Z",
-  "updated_at": "2026-08-01T14:00:30Z",
-  "last_active_at": "2026-08-01T14:00:30Z",
-  "num_messages": 6,
-  "num_chat_messages": 6,
-  "current_model_id": "grok-fixture-model",
-  "git_root_dir": "/w/demo",
-  "git_remotes": ["https://synthetic.example/la-roca"],
-  "head_commit": "0123456789abcdef",
-  "head_branch": "main",
-  "agent_name": "grok-build",
-  "sandbox_profile": "off",
-  "reasoning_effort": "high",
-  "request_id": "req-fixture",
-  "chat_format_version": 1,
-  "generated_title": "the ninth fixture"
-}"##,
+        include_str!("fixtures/grok-summary.data"),
     );
     let s = one(&r);
     assert_eq!(s.id, "22222222-3333-4444-5555-666666666666");
