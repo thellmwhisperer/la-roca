@@ -218,8 +218,13 @@ pub(super) fn parse(t: &Target, bytes: &[u8]) -> Result<Records, String> {
                     format!("invalid character '{ch}' {what}")
                 };
                 r.discards.push(
-                    Discard::new(i + 1, format!("invalid JSON: {reason}"), false)
-                        .category("invalid JSON"),
+                    Discard::new(i + 1, format!("invalid JSON: {reason}"), false).category(
+                        if t.kind == "codex_history" {
+                            "invalid Codex history JSON"
+                        } else {
+                            "invalid JSON"
+                        },
+                    ),
                 );
             }
         }

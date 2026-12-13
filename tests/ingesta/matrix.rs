@@ -715,3 +715,595 @@ fn TestTheBackfillNeverOverwritesProvenanceThatLanded() {
         0
     );
 }
+
+const THREAD: &str = "019aba72-aa57-7d93-a12c-b6e65c0dca6b";
+#[test]
+fn TestCodexStemSplitIdentity() {
+    for canonical in [false, true] {
+        let h = Home::new();
+        h.init();
+        h.file(
+            &format!(".codex/sessions/rollout-{THREAD}.jsonl"),
+            [
+                r##"{"type":"session_meta","payload":{"id":""##,
+                THREAD,
+                r##""}}"##,
+                "\n",
+            ]
+            .concat(),
+        );
+        h.file(
+            ".codex/history.jsonl",
+            include_str!("../../internal/ingest/testdata/codex-stem-history.jsonl"),
+        );
+        assert_eq!(h.ingest()["errors"], 0);
+        assert_eq!(h.count("exchanges"), 6);
+        assert_eq!(h.count(&format!("sessions WHERE session_id='{THREAD}'")), 1);
+        let db = h.corpus();
+        db.execute_batch(r##"DELETE FROM exchanges; DELETE FROM sessions"##)
+            .unwrap();
+        db.execute_batch(include_str!(
+            "../../internal/ingest/testdata/codex-stem-split.sql"
+        ))
+        .unwrap();
+        if canonical {
+            // Rebuild the guard after loading the inherited rows, before any ingest.
+            let guard: String =
+                h.value("SELECT sql FROM sqlite_master WHERE name='idx_sessions_exact_payload'");
+            db.execute_batch("DROP INDEX idx_sessions_exact_payload")
+                .unwrap();
+            db.execute_batch(r##"INSERT INTO sessions(session_id,source_agent,metadata) VALUES
+				('019aba72-aa57-7d93-a12c-b6e65c0dca6b','codex','{"codex_thread_id":"019aba72-aa57-7d93-a12c-b6e65c0dca6b","codex_rollout_path":"/synthetic/rollout.jsonl"}')"##).unwrap();
+            db.execute_batch(
+                r##"INSERT INTO sessions(session_id,source_agent,project,metadata)
+				 SELECT '019aba72-aa57-7d93-a12c-b6e65c0dca62',source_agent,project,metadata
+				 FROM sessions WHERE session_id='019aba72-aa57-7d93-a12c-b6e65c0dca61';
+				 UPDATE sessions SET project=NULL WHERE session_id='019aba72-aa57-7d93-a12c-b6e65c0dca61'"##,
+            )
+            .unwrap();
+            db.execute_batch(&guard).unwrap();
+        }
+        let before = h.count("sessions");
+        h.run(&["ingest", "--dry-run"]);
+        assert_eq!(h.count("sessions"), before);
+        for pass in 0..4 {
+            if pass == 2 {
+                db.execute_batch(
+                    r##"UPDATE ingest_file_state SET fingerprint='outdated-reading'"##,
+                )
+                .unwrap();
+            }
+            let r = h.ingest();
+            assert_eq!(r["errors"], 0);
+            assert_eq!(r["files_read"] != 0, pass == 2);
+            for (query, want) in [
+                ("sessions", 2),
+                ("sessions WHERE session_id='synthetic-correct-thread'", 1),
+                (
+                    "tool_uses WHERE had_error=1 AND error_message='synthetic failure'",
+                    1,
+                ),
+            ] {
+                assert_eq!(h.count(query), want, "{pass} {query}");
+            }
+            for (table, want) in [
+                ("sessions", 1),
+                ("exchanges", 6),
+                ("tool_uses", 48),
+                ("tool_uses WHERE exchange_number IS NULL AND", 48),
+            ] {
+                let sep = if table.ends_with("AND") { "" } else { "WHERE" };
+                assert_eq!(
+                    h.count(&format!("{table} {sep} session_id='{THREAD}'")),
+                    want,
+                    "{pass} {table}"
+                );
+            }
+        }
+    }
+}
+#[test]
+fn TestCodexFossilRolloutBackfillsItsOwnPromptsOnce() {
+    let h = matrix();
+    h.file(".codex/sessions/2025/11/18/rollout-fossil.jsonl",r##"{"type":"session_meta","timestamp":"2025-11-18T09:42:00Z","payload":{"id":"fossil-codex","cwd":"/synthetic/fossil","model_provider":"fixture-provider"}}
+{"session_id":"fossil-codex","ts":1763458940,"text":"inspect the synthetic fossil"}
+{"session_id":"fossil-codex","ts":1763459060,"text":"verify the synthetic fossil"}
+"##);
+    run(&h);
+    let rows = || h.count("exchanges WHERE session_id='fossil-codex'");
+    assert_eq!(rows(), 2);
+    let db = h.corpus();
+    db.execute(
+        r##"UPDATE ingest_file_state SET fingerprint = replace(fingerprint, '-v9', '-v8')"##,
+        [],
+    )
+    .unwrap();
+    zero(&run(&h));
+    assert_eq!(rows(), 2);
+    let (proj, cwd, start) = db
+        .query_row(
+            r##"SELECT COALESCE(s.project, ''),
+		COALESCE(json_extract(s.metadata, '$.cwd'), ''), e.human_timestamp
+		FROM sessions s JOIN exchanges e ON e.session_id = s.session_id
+		WHERE s.session_id = 'fossil-codex' AND e.exchange_number = 2"##,
+            [],
+            |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, String>(2)?,
+                ))
+            },
+        )
+        .unwrap();
+    assert!(!proj.is_empty());
+    assert_eq!(cwd, "/synthetic/fossil");
+    assert_eq!(start, "2025-11-18T09:44:20Z");
+    let next = run(&h);
+    zero(&next);
+    assert_eq!(next["files_read"], 0);
+}
+#[test]
+fn TestCodexHistoryBackfillsMetadataOnlySessionsOnce() {
+    let h = matrix();
+    let fossil = ".codex/sessions/2025/11/17/rollout-legacy.jsonl";
+    let path=h.file(fossil,r##"{"type":"session_meta","timestamp":"2025-11-17T09:42:20Z","payload":{"id":"legacy-codex","cwd":"/synthetic/archive","timestamp":"2025-11-17T09:42:20Z","cli_version":"0.58.0","model_provider":"fixture-provider"}}"##);
+    let state = Connection::open(h.0.join(".codex/state_5.sqlite")).unwrap();
+    state
+        .execute_batch(
+            r##"CREATE TABLE threads (id TEXT PRIMARY KEY, rollout_path TEXT,
+		model_provider TEXT, model TEXT, tokens_used INTEGER, cwd TEXT)"##,
+        )
+        .unwrap();
+    state
+        .execute(
+            r##"INSERT INTO threads VALUES
+		('legacy-codex', ?, 'fixture-provider', 'fixture-legacy-model', 321, '/synthetic/archive')"##,
+            [path.to_str().unwrap()],
+        )
+        .unwrap();
+    let rows = || h.count("exchanges WHERE session_id='legacy-codex'");
+    assert_eq!(run(&h)["scanned"]["codex_history_files"], 0);
+    assert_eq!(h.count("sessions WHERE session_id='legacy-codex'"), 1);
+    assert_eq!(rows(), 0);
+    h.file(
+        ".codex/history.jsonl",
+        r##"
+{"session_id":"legacy-codex","ts":1763372540,"text":"inspect the synthetic archive"}
+not json
+{"type":"session_meta","session_id":"noise","ts":1763372570,"text":"not history"}
+{"session_id":"codex-thread-1","ts":1785574797,"text":"start the sixth fixture"}
+{"session_id":"codex-thread-1","ts":1785574680,"text":"start the sixth fixture"}
+{"session_id":"codex-thread-1","ts":1785574801,"text":"this richer rollout already landed"}
+{"session_id":"legacy-codex","ts":1763372660,"text":"verify the synthetic archive"}
+{"session_id":"","ts":1763372700,"text":"orphaned input"}
+"##,
+    );
+    let second = run(&h);
+    assert_eq!(second["scanned"]["codex_history_files"], 1);
+    assert_eq!(second["delta"]["sessions"], 0);
+    assert_eq!(second["delta"]["exchanges"], 4);
+    assert_eq!(h.count("exchanges WHERE session_id='codex-thread-1'"), 3);
+    for category in [
+        "invalid Codex history JSON",
+        "invalid Codex history record",
+        "codex runtime record not ingested from history",
+    ] {
+        assert!(
+            second["discard_summary"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|d| d["reason"] == category && d["count"] == 1),
+            "{category}"
+        );
+    }
+    let db = h.corpus();
+    let row = db
+        .query_row(
+            r##"SELECT human_text, COALESCE(agent_text, ''), human_timestamp,
+		COALESCE(model, ''), COALESCE(provider, ''), tokens_in, tokens_out
+		FROM exchanges WHERE session_id = 'legacy-codex' AND exchange_number = 2"##,
+            [],
+            |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, String>(2)?,
+                    r.get::<_, String>(3)?,
+                    r.get::<_, String>(4)?,
+                    r.get::<_, Option<i64>>(5)?,
+                    r.get::<_, Option<i64>>(6)?,
+                ))
+            },
+        )
+        .unwrap();
+    assert_eq!(
+        row,
+        (
+            "verify the synthetic archive".into(),
+            "".into(),
+            "2025-11-17T09:44:20Z".into(),
+            "fixture-legacy-model".into(),
+            "fixture-provider".into(),
+            None,
+            None
+        )
+    );
+    h.file(
+        ".codex/history.jsonl",
+        r##"
+{"session_id":"legacy-codex","ts":1763372540,"text":"inspect the synthetic archive"}
+{"session_id":"legacy-codex","ts":1763372660,"text":"verify the synthetic archive"}
+{"session_id":"legacy-codex","ts":1763372780,"text":"report the synthetic archive"}
+"##,
+    );
+    assert_eq!(run(&h)["delta"]["exchanges"], 1);
+    assert_eq!(rows(), 3);
+    h.file(fossil,r##"
+{"type":"session_meta","timestamp":"2025-11-17T09:42:20Z","payload":{"id":"legacy-codex","cwd":"/synthetic/archive","timestamp":"2025-11-17T09:42:20Z","model_provider":"fixture-provider"}}
+{"type":"turn_context","timestamp":"2025-11-17T09:42:20Z","payload":{"model":"fixture-legacy-model"}}
+{"type":"event_msg","timestamp":"2025-11-17T09:42:24.234Z","payload":{"type":"user_message","message":"inspect the synthetic archive"}}
+{"type":"event_msg","timestamp":"2025-11-17T09:43:00Z","payload":{"type":"task_complete","last_agent_message":"archive inspected"}}
+{"type":"event_msg","timestamp":"2025-11-17T09:44:24.234Z","payload":{"type":"user_message","message":"verify the synthetic archive"}}
+{"type":"event_msg","timestamp":"2025-11-17T09:45:00Z","payload":{"type":"task_complete","last_agent_message":"archive verified"}}
+"##);
+    assert_eq!(run(&h)["delta"]["exchanges"], 0);
+    assert_eq!(rows(), 3);
+    assert_eq!(
+        db.query_row(
+            r##"SELECT agent_text, agent_timestamp FROM exchanges
+		WHERE session_id = 'legacy-codex' AND exchange_number = 1"##,
+            [],
+            |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+        )
+        .unwrap(),
+        ("archive inspected".into(), "2025-11-17T09:43:00Z".into())
+    );
+    let fifth = run(&h);
+    assert_eq!(fifth["files_read"], 0);
+    zero(&fifth);
+}
+#[test]
+fn TestDesktopRewindMergesIntoOneSession() {
+    let h = Home::new();
+    h.init();
+    h.file(
+        ".roca/config.toml",
+        "[defaults]\nclaude_desktop_sessions_root='~/desktop'\n",
+    );
+    let parent = "11111111-aaaa-bbbb-cccc-111111111111";
+    let child = "22222222-aaaa-bbbb-cccc-222222222222";
+    let path = "desktop/local_rewind.json";
+    for id in [parent, child] {
+        h.file(
+            &format!(".claude/projects/demo/{id}.jsonl"),
+            fs::read(format!(
+                "internal/ingest/testdata/desktop-rewind/{id}.jsonl"
+            ))
+            .unwrap(),
+        );
+    }
+    h.file(
+        path,
+        [
+            r##"{"cliSessionId":""##,
+            child,
+            r##"","title":"The two roads"}"##,
+        ]
+        .concat(),
+    );
+    let before = h.ingest();
+    assert_eq!(before["errors"], 0);
+    assert_eq!(before["counts_after"]["sessions"], 2);
+    assert_eq!(before["counts_after"]["exchanges"], 4);
+    h.file(
+        path,
+        include_str!("../../internal/ingest/testdata/desktop-rewind/local_rewind.json"),
+    );
+    for _ in 0..2 {
+        assert_eq!(h.ingest()["errors"], 0);
+        assert_eq!(h.column("SELECT session_id FROM sessions"), [child]);
+        let mut turns = h.column(
+            &[
+                r##"SELECT human_text || '|' || agent_text || '|' ||
+			human_timestamp || '|' || agent_timestamp FROM exchanges
+			WHERE session_id = '"##,
+                child,
+                r##"' ORDER BY human_timestamp"##,
+            ]
+            .concat(),
+        );
+        turns.sort();
+        assert_eq!(
+            turns,
+            [
+                "Take the new road.|We reached the new bridge.|2026-12-07T01:02:00Z|2026-12-07T01:02:03Z",
+                "Take the old road.|We reached the old bridge.|2026-12-07T01:01:00Z|2026-12-07T01:01:02Z",
+                "Where are we?|At the fork.|2026-12-07T01:00:00Z|2026-12-07T01:00:01Z"
+            ]
+        );
+        assert_eq!(
+            h.corpus()
+                .query_row(
+                    r##"SELECT canonical_id FROM session_id_remaps WHERE old_id = ?"##,
+                    [parent],
+                    |r| r.get::<_, String>(0)
+                )
+                .unwrap(),
+            child
+        );
+    }
+}
+
+#[test]
+fn TestCodexAggregateIngestSplitsExcludesAndReingestsIdempotently() {
+    let h = matrix();
+    let root = ".codex/memories/raw_memories.md";
+    let data = include_str!("../../internal/ingest/testdata/codex_raw_memories.fixture");
+    let path = h.file(root, data);
+    h.file(
+        ".codex/memories/MEMORY.md",
+        "# Derived index\n\nSynthetic downstream content.\n",
+    );
+    h.file(
+        ".codex/memories/memory_summary.md",
+        "# Derived summary\n\nSynthetic downstream content.\n",
+    );
+    let db = h.corpus();
+    db.execute(
+        r##"INSERT INTO memories
+		(layer, content, metadata, origin, source_agent)
+		VALUES ('feedback', 'legacy synthetic whole blob', ?, 'cron', 'codex')"##,
+        [json!({"_cron_source":"codex","file_path":path}).to_string()],
+    )
+    .unwrap();
+    let r = run(&h);
+    assert_eq!(r["files_excluded"], 6, "{}", r["discard_summary"]);
+    assert_eq!(r["records_excluded"], 8);
+    assert_eq!(r["scanned"]["codex_files"], 6);
+    let expected = || {
+        db.prepare(
+            r##"
+		SELECT json_extract(metadata, '$.thread_id'), project, created_at
+		FROM memories WHERE json_extract(metadata, '$.aggregate_file_path') = ? ORDER BY id"##,
+        )
+        .unwrap()
+        .query_map([path.to_str().unwrap()], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, String>(2)?,
+            ))
+        })
+        .unwrap()
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .unwrap()
+    };
+    assert_eq!(
+        expected(),
+        vec![
+            (
+                SESSION.into(),
+                "atlas".into(),
+                "2026-08-01T10:20:30Z".into()
+            ),
+            (
+                "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee".into(),
+                "beacon".into(),
+                "2026-08-02T11:22:33.456Z".into()
+            )
+        ]
+    );
+    assert_eq!(
+        h.count(r##"memories WHERE content = 'legacy synthetic whole blob'"##),
+        1
+    );
+    assert_eq!(h.count(r##"memories WHERE content LIKE '%Derived %'"##), 0);
+    h.file(root, data);
+    zero(&run(&h));
+    assert_eq!(expected().len(), 2);
+    let stamp = "2026-08-03T12:34:56Z";
+    h.file(root, data.replacen("2026-08-01T10:20:30Z", stamp, 1));
+    assert_eq!(run(&h)["sources"]["codex"]["memories_updated"], 1);
+    assert_eq!(expected().len(), 2);
+    assert_eq!(expected()[0].2, stamp);
+}
+#[test]
+fn TestCoworkSessionLayoutIngestsTheAuditAndExcludesTheSandbox() {
+    let h = matrix();
+    let org = "cowork/acct/org";
+    h.file(
+        &format!("{org}/local_abc.json"),
+        r##"{"cliSessionId":"cli-1","sessionId":"local_abc","title":"audited"}"##,
+    );
+    h.file(&format!("{org}/local_abc/.claude/projects/-sessions-abc/cli-1.jsonl"),r##"{"type":"user","sessionId":"cli-1","timestamp":"2026-08-01T12:10:00Z","message":{"role":"user","content":"kept question"}}
+{"type":"assistant","sessionId":"cli-1","timestamp":"2026-08-01T12:10:05Z","message":{"role":"assistant","content":[{"type":"text","text":"kept answer"}]}}
+"##);
+    let mut data = String::new();
+    for (at, word) in [
+        ("2026-08-01T12:00:00Z", "compacted"),
+        ("2026-08-01T12:10:00Z", "kept"),
+    ] {
+        let user = json!({"type":"user","session_id":"cli-1","timestamp":at,"_audit_timestamp":at,"_audit_hmac":"h","message":{"role":"user","content":format!("{word} question")}});
+        let reply = json!({"type":"assistant","session_id":"cli-1","_audit_timestamp":at,"_audit_hmac":"h","message":{"role":"assistant","content":[{"type":"text","text":format!("{word} answer")}]}});
+        data.push_str(&format!("{user}\n{user}\n{reply}\n"));
+    }
+    h.file(&format!("{org}/local_abc/audit.jsonl"), data);
+    h.file(
+        &format!("{org}/local_def.json"),
+        r##"{"cliSessionId":"cli-2","sessionId":"local_def","title":"unaudited"}"##,
+    );
+    let sandbox = [
+        "local_abc/.claude.json",
+        "local_abc/.claude/settings.json",
+        "local_abc/.claude/plugins/known_marketplaces.json",
+        "local_abc/work/package-lock.json",
+        "local_def/.claude.json",
+    ]
+    .map(|name| h.file(&format!("{org}/{name}"), r##"{"numStartups":1}"##));
+    let r = run(&h);
+    assert!(
+        !r["discard_summary"]
+            .to_string()
+            .contains("no supported identity")
+    );
+    for path in sandbox {
+        assert!(
+            r["discard_details"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|d| d["by_design"] == true && d["path"] == json!(path)),
+            "{path:?}"
+        );
+    }
+    let turns = || {
+        h.column(
+            r##"SELECT human_text FROM exchanges
+			WHERE session_id = 'cli-1' ORDER BY exchange_number"##,
+        )
+    };
+    let want = ["compacted question", "kept question"];
+    assert_eq!(turns(), want);
+    run(&h);
+    assert_eq!(turns(), want);
+    assert_eq!(
+        h.count("sessions WHERE session_id='cli-2' AND title='unaudited'"),
+        1
+    );
+}
+
+const CWD_ID: &str = "99999999-8888-7777-6666-555555555555";
+fn claude_file(h: &Home, cwd: &str) {
+    let rel = format!(".claude/projects/{}/{CWD_ID}.jsonl", cwd.replace('/', "-"));
+    h.file(&rel,format!("{}\n{}\n",json!({"type":"user","timestamp":"2026-08-01T10:00:00Z","cwd":cwd,"message":{"content":"question"}}),json!({"type":"assistant","timestamp":"2026-08-01T10:00:01Z","message":{"content":[{"type":"text","text":"answer"}]}})));
+}
+#[test]
+fn TestOrphanSiblingFoldEveryAgent() {
+    let create_opencode = |h: &Home| {
+        Connection::open(h.file(".local/share/opencode/opencode.db", []))
+            .unwrap()
+            .execute_batch(include_str!(
+                "../../internal/ingest/testdata/opencode-content.sql"
+            ))
+            .unwrap();
+    };
+    let pair_sql = "SELECT json_array(coalesce(human_text,''),coalesce(agent_text,'')) FROM exchanges ORDER BY exchange_number";
+    let source = Home::new();
+    source.init();
+    create_opencode(&source);
+    source.ingest();
+    let open_pairs = source.column(pair_sql);
+    assert_eq!(open_pairs.len(), 5);
+    for (agent, machine, answer, keep) in [
+        ("opencode", None, "the beacon is mapped", false),
+        ("claude-code", None, "answer", false),
+        ("pi", None, "answer", false),
+        (
+            "opencode",
+            Some("previous-host"),
+            "the beacon is mapped",
+            false,
+        ),
+        ("hermes", None, "[tool use]", false),
+        ("hermes", None, "[thinking only]", false),
+        ("hermes", None, "[tool use]\nA real answer", true),
+    ] {
+        let h = Home::new();
+        h.init();
+        let (id, start, human, want) = match agent {
+            "opencode" => {
+                create_opencode(&h);
+                (
+                    "opencode:synthetic-opencode-session",
+                    "2026-08-01T00:00:00Z",
+                    "map the synthetic beacon",
+                    open_pairs.clone(),
+                )
+            }
+            "pi" => {
+                h.file(".pi/agent/sessions/session.jsonl",r##"{"type":"session","version":3,"id":"pi-1","cwd":"/synthetic/demo","timestamp":"2026-08-01T13:00:00Z"}
+{"id":"p1","parentId":null,"type":"message","timestamp":"2026-08-01T13:00:00Z","message":{"role":"user","content":"question"}}
+{"id":"p2","parentId":"p1","type":"message","timestamp":"2026-08-01T13:00:02Z","message":{"role":"assistant","stopReason":"stop","content":[{"type":"text","text":"answer"}]}}
+"##);
+                (
+                    "pi:pi-1",
+                    "2026-08-01T13:00:00Z",
+                    "question",
+                    vec![json!(["question", "answer"]).to_string()],
+                )
+            }
+            "hermes" => {
+                let db = Connection::open(h.file(".hermes/state.db", [])).unwrap();
+                let id = "hermes-fixture-session-20260801-009";
+                db.execute_batch(
+                    r##"CREATE TABLE sessions (id TEXT PRIMARY KEY, started_at REAL, ended_at REAL);
+					CREATE TABLE messages (session_id TEXT, role TEXT, content TEXT, timestamp REAL)"##,
+                )
+                .unwrap();
+                db.execute(
+                    r##"INSERT INTO sessions VALUES (?, ?, ?)"##,
+                    params![id, 1785542400, 1785542460],
+                )
+                .unwrap();
+                db.execute(
+                    r##"INSERT INTO messages VALUES (?, 'user', ?, ?)"##,
+                    params![id, "question", 1785542400],
+                )
+                .unwrap();
+                (
+                    id,
+                    "2026-08-01T00:00:00Z",
+                    "question",
+                    vec![json!(["question", ""]).to_string()],
+                )
+            }
+            _ => {
+                claude_file(&h, "/synthetic/demo");
+                (
+                    CWD_ID,
+                    "2026-08-01T10:00:00Z",
+                    "question",
+                    vec![json!(["question", "answer"]).to_string()],
+                )
+            }
+        };
+        let old = format!("{}0", &id[..id.len() - 1]);
+        let db = h.corpus();
+        db.execute(r##"INSERT INTO sessions (session_id, source_agent, started_at, machine) VALUES (?, ?, ?, ?)"##,params![old,agent,start,machine]).unwrap();
+        db.execute(
+            r##"INSERT INTO exchanges (session_id, exchange_number, human_text, agent_text)
+				VALUES (?, 2, ?, ?)"##,
+            params![old, human, answer],
+        )
+        .unwrap();
+        for _ in 0..2 {
+            assert_eq!(h.ingest()["errors"], 0);
+            if keep {
+                assert_eq!(h.count("sessions"), 2);
+                assert_eq!(
+                    db.query_row(
+                        r##"SELECT agent_text FROM exchanges WHERE session_id = ?"##,
+                        [&old],
+                        |r| r.get::<_, String>(0)
+                    )
+                    .unwrap(),
+                    answer
+                );
+            } else {
+                assert_eq!(h.column("SELECT session_id FROM sessions"), [id], "{agent}");
+                assert_eq!(h.column(pair_sql), want, "{agent}");
+                assert_eq!(
+                    db.query_row(
+                        "SELECT canonical_id FROM session_id_remaps WHERE old_id=?",
+                        [&old],
+                        |r| r.get::<_, String>(0)
+                    )
+                    .unwrap(),
+                    id
+                );
+            }
+        }
+    }
+}

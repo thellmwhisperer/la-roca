@@ -395,7 +395,9 @@ pub(super) fn save_session(
             )
             || t.is_database();
         let continued = append_only || (!ses.started.is_empty() && ses.started == start);
-        if !append_only && ses.exchanges.iter().any(|e| e.source_id.is_empty()) {
+        if !append_only
+            && (t.kind == "codex_history" || ses.exchanges.iter().any(|e| e.source_id.is_empty()))
+        {
             history = anchors::History::read(db, id)?;
         }
         if !snapshot {
@@ -431,11 +433,14 @@ pub(super) fn save_session(
         }
         reconcile::reserve(db, ses, &mut meta)?;
         next = db.query_row(
-            "SELECT coalesce(max(exchange_number),0)+1 FROM exchanges WHERE session_id=?",
+            "SELECT coalesce(max(exchange_number),0)+1 FROM (
+               SELECT exchange_number FROM exchanges WHERE session_id=?1
+               UNION ALL SELECT exchange_number FROM thinking_blocks WHERE session_id=?1
+               UNION ALL SELECT exchange_number FROM tool_uses WHERE session_id=?1)",
             [id],
             |r| r.get::<_, i64>(0),
         )?;
-        db.execute("UPDATE sessions SET
+        let update=db.execute("UPDATE sessions SET
             source_agent=CASE WHEN ?1 THEN ?2 ELSE source_agent END,
             source_surface=CASE WHEN ?1 THEN ?3 ELSE coalesce(source_surface,?3) END,
             project=CASE WHEN ?1 THEN coalesce(?4,project) ELSE coalesce(project,?4) END,
@@ -443,7 +448,13 @@ pub(super) fn save_session(
             machine=coalesce(machine,?8),title=CASE WHEN (?1 AND ?2='claude-web') OR trim(coalesce(title,''))='' THEN coalesce(?9,title) ELSE title END
             WHERE session_id=?10",
             params![snapshot,ses.agent,harness,nullable(&ses.project),nullable(&ses.started),nullable(&ses.ended),
-                ses.duration(t.kind),t.machine,nullable(&ses.title),id,snapshot||continued])?;
+                ses.duration(t.kind),t.machine,nullable(&ses.title),id,snapshot||continued]);
+        if let Err(error) = update
+            && !(t.kind == "codex_history"
+                && error.to_string().contains("idx_sessions_exact_payload"))
+        {
+            return Err(error.into());
+        }
         inc(&mut c["sessions_updated"], 1);
     } else {
         let inserted=db.execute("INSERT INTO sessions(session_id,source_agent,source_surface,project,started_at,ended_at,duration_minutes,title,metadata,machine) VALUES(?,?,?,?,?,?,?,?,'{}',?) ON CONFLICT(session_id) DO NOTHING",
@@ -531,7 +542,7 @@ pub(super) fn save_session(
         };
         let mut matched = None;
         if !append_only
-            && e.source_id.is_empty()
+            && (e.source_id.is_empty() || (t.kind == "codex_history" && number >= next))
             && !matches!(
                 ses.agent.as_str(),
                 "opencode" | "claude-web" | "chatgpt-web"
@@ -539,7 +550,7 @@ pub(super) fn save_session(
         {
             let revision = matches!(t.kind, "claude_session" | "cowork_audit" | "subagent")
                 && (number <= prior as i64 || meta["source_exchange_ids"].is_object());
-            match history.find(number, e) {
+            match history.find(number, e, t.agent == "codex") {
                 anchors::Match::Found(row, held) => {
                     number = held.unwrap_or_default();
                     matched = Some(row);
@@ -698,7 +709,10 @@ pub(super) fn save_session(
         db.execute("UPDATE thinking_blocks SET position_in_session=CAST(exchange_number AS REAL)/?1 WHERE session_id=?2
             AND exchange_number IS NOT NULL AND position_in_session IS NOT CAST(exchange_number AS REAL)/?1",params![stored,id])?;
     }
-    if (t.kind != "codex_session" && ses.orphans.is_empty())
+    // A metadata-only Codex rollout has no authority over session-level calls
+    // restored from an older thread, including after split ID reconciliation.
+    let metadata_only = ses.agent == "codex" && ses.exchanges.is_empty() && ses.context.is_empty();
+    if ((t.kind != "codex_session" || metadata_only) && ses.orphans.is_empty())
         || append_only
         || replace_orphans(db, id, &ses.orphans, &mut meta)?
     {

@@ -5,6 +5,7 @@ struct Row {
     number: Option<i64>,
     human: String,
     agent: String,
+    start: String,
     claimed: bool,
 }
 
@@ -25,6 +26,7 @@ pub(super) struct History {
     rows: Vec<Row>,
     times: HashMap<(String, String), Vec<usize>>,
     texts: HashMap<(String, String), Vec<usize>>,
+    prompts: HashMap<String, Vec<usize>>,
     numbers: HashMap<i64, usize>,
 }
 pub(super) enum Match {
@@ -44,6 +46,7 @@ impl History {
                 number: r.get(1)?,
                 human: r.get(2)?,
                 agent: r.get(3)?,
+                start: r.get(4)?,
                 claimed: false,
             };
             let start: String = r.get(4)?;
@@ -51,6 +54,9 @@ impl History {
             let i = h.rows.len();
             if let Some(n) = row.number {
                 h.numbers.insert(n, i);
+            }
+            if !start.is_empty() && !row.human.is_empty() {
+                h.prompts.entry(row.human.clone()).or_default().push(i);
             }
             if !start.is_empty() || !end.is_empty() {
                 h.times
@@ -77,7 +83,7 @@ impl History {
 
     // A replay can claim each historical row once. Keep timestamps and text in
     // distinct pairs, including when a message itself contains a NUL.
-    pub(super) fn find(&mut self, n: i64, e: &Exchange) -> Match {
+    pub(super) fn find(&mut self, n: i64, e: &Exchange, codex: bool) -> Match {
         let available = |list: &Vec<usize>| {
             list.iter()
                 .filter(|&&i| !self.rows[i].claimed)
@@ -129,6 +135,35 @@ impl History {
                 [] => (),
                 &[i] => return self.claim(i),
                 _ => return Match::Conflict,
+            }
+        }
+        // History records a prompt shortly before its rollout. A prompt may repeat,
+        // so resolve only an unambiguous nearest row inside the 30-second window.
+        if codex
+            && !e.start.is_empty()
+            && let Some(ids) = self.prompts.get(&e.human)
+        {
+            let mut candidates = available(ids)
+                .into_iter()
+                .filter_map(|i| {
+                    let r = &self.rows[i];
+                    let gap = if e.source_id.starts_with("codex-history:") {
+                        millis(&e.start, &r.start)?
+                    } else if r.agent.is_empty() {
+                        millis(&r.start, &e.start)?
+                    } else {
+                        return None;
+                    };
+                    (0..=30_000).contains(&gap).then_some((gap, i))
+                })
+                .collect::<Vec<_>>();
+            candidates.sort_unstable();
+            if let Some(&(gap, i)) = candidates.first() {
+                return if mismatch(i) || candidates.get(1).is_some_and(|other| other.0 == gap) {
+                    Match::Conflict
+                } else {
+                    self.claim(i)
+                };
             }
         }
         if !has_times

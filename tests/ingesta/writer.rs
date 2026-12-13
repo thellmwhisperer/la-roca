@@ -447,7 +447,7 @@ fn TestCommitRetryDoesNotDoubleReportCounters() {
         agent: "claude",
         ..Default::default()
     };
-    db.commit_hook(Some(|| true));
+    db.commit_hook(Some(|| true)).unwrap();
     let data = r##"{"cliSessionId":"retry-session"}"##;
     let mut report = empty_report();
     let mut attempt = |db: &mut Connection| {
@@ -462,7 +462,7 @@ fn TestCommitRetryDoesNotDoubleReportCounters() {
             .contains("constraint")
     );
     assert_eq!(count(&db, "sessions"), 0);
-    db.commit_hook(None::<fn() -> bool>);
+    db.commit_hook(None::<fn() -> bool>).unwrap();
     attempt(&mut db).unwrap();
     assert_eq!(report["sources"]["claude"]["sessions"], 1);
     assert_eq!(count(&db, "sessions"), 1);
@@ -550,4 +550,216 @@ fn TestDiscardCategoriesStayStableAndShareOneDetailBudget() {
         "codex runtime event id-0"
     );
     assert_eq!(report["discard_details"][0]["by_design"], true);
+}
+
+const THREAD: &str = "019aba72-aa57-7d93-a12c-b6e65c0dca6b";
+fn split() -> Connection {
+    let db = database();
+    db.execute_batch(include_str!(
+        "../../internal/ingest/testdata/codex-stem-split.sql"
+    ))
+    .unwrap();
+    db
+}
+fn assert_rows(db: &Connection, expected: &[(&str, i64)]) {
+    for &(sql, n) in expected {
+        assert_eq!(count(db, sql), n, "{sql}");
+    }
+}
+#[test]
+fn TestCodexIdentityReservesChildNumbersOnLaterWrites() {
+    for ids in [false, true] {
+        let mut db = split();
+        db.execute_batch(
+            r##"INSERT INTO tool_uses(session_id,exchange_number,tool_name,had_error,error_message)
+			 VALUES('019aba72-aa57-7d93-a12c-b6e65c0dca60',7,'numbered synthetic call',1,'numbered failure');
+			 INSERT INTO thinking_blocks(session_id,exchange_number,full_text)
+			 VALUES('019aba72-aa57-7d93-a12c-b6e65c0dca60',8,'unmatched reasoning')"##,
+        )
+        .unwrap();
+        codex::reconcile(&mut db).unwrap();
+        for _ in 0..2 {
+            let mut session = Session::new(THREAD, "codex");
+            for i in 7..9 {
+                session.exchanges.push(Exchange {
+                    number: Some(i),
+                    human: format!("Later prompt {i}"),
+                    source_id: if ids {
+                        format!("later-prompt-{}", i - 7)
+                    } else {
+                        String::new()
+                    },
+                    ..Default::default()
+                });
+            }
+            write(&db, "codex", "codex_history", session);
+            assert_rows(
+                &db,
+                &[
+                    ("sessions", 2),
+                    ("exchanges", 8),
+                    ("tool_uses", 49),
+                    ("thinking_blocks", 1),
+                    ("exchanges WHERE exchange_number IN (7,8)", 0),
+                    (
+                        "exchanges WHERE exchange_number=9 AND human_text='Later prompt 7'",
+                        1,
+                    ),
+                    (
+                        "exchanges WHERE exchange_number=10 AND human_text='Later prompt 8'",
+                        1,
+                    ),
+                    (
+                        "tool_uses WHERE exchange_number=7 AND had_error=1 AND error_message='numbered failure'",
+                        1,
+                    ),
+                    (
+                        "thinking_blocks WHERE exchange_number=8 AND full_text='unmatched reasoning'",
+                        1,
+                    ),
+                ],
+            );
+        }
+    }
+}
+#[test]
+fn TestCodexIdentityReferencesAndConflict() {
+    for conflict in [false, true] {
+        let mut db = split();
+        db.execute_batch(
+            r##"INSERT INTO tool_uses(session_id,exchange_number,tool_name)
+			 VALUES('019aba72-aa57-7d93-a12c-b6e65c0dca60',1,'numbered synthetic call');
+			 INSERT INTO thinking_blocks(session_id,exchange_number,full_text)
+			 VALUES('019aba72-aa57-7d93-a12c-b6e65c0dca61',1,'synthetic reasoning');
+			 INSERT INTO memories(source_session,layer,content,origin)
+			 VALUES('019aba72-aa57-7d93-a12c-b6e65c0dca60','pattern','synthetic memory','agent');"##,
+        )
+        .unwrap();
+        db.execute_batch(r##"UPDATE sessions SET metadata=json_set(metadata,'$.timestamp_owners',
+			 json('{"1":{"agent_timestamp":{"source":"codex","status":"observed"}},"2":{"agent_timestamp":{"status":"unknown"}}}'))
+			 WHERE session_id='019aba72-aa57-7d93-a12c-b6e65c0dca61'"##).unwrap();
+        if conflict {
+            db.execute_batch(
+                r##"UPDATE sessions SET metadata=json_set(metadata,
+				 '$.codex_rollout_path','/synthetic/different-rollout.jsonl')
+				 WHERE session_id='019aba72-aa57-7d93-a12c-b6e65c0dca60'"##,
+            )
+            .unwrap();
+            assert!(
+                codex::reconcile(&mut db)
+                    .unwrap_err()
+                    .contains("source identity conflicts")
+            );
+            assert_rows(&db, &[("sessions", 3), ("tool_uses", 49), ("exchanges", 6)]);
+            continue;
+        }
+        codex::reconcile(&mut db).unwrap();
+        assert_rows(
+            &db,
+            &[
+                ("exchanges", 6),
+                ("tool_uses", 49),
+                ("thinking_blocks", 1),
+                ("memories", 1),
+                (
+                    "exchanges WHERE exchange_number=7 AND human_text='Synthetic prompt 1'",
+                    1,
+                ),
+                ("thinking_blocks WHERE exchange_number=7", 1),
+                (
+                    "memories WHERE source_session='019aba72-aa57-7d93-a12c-b6e65c0dca6b'",
+                    1,
+                ),
+                (
+                    "sessions WHERE json_extract(metadata,'$.source_exchange_ids.synthetic-history.exchange_number')=7",
+                    1,
+                ),
+                (
+                    "tool_uses WHERE exchange_number=1 AND tool_name='numbered synthetic call'",
+                    1,
+                ),
+                (
+                    r#"sessions WHERE json_extract(metadata,'$.timestamp_owners."7".agent_timestamp.status')='observed'"#,
+                    1,
+                ),
+                (
+                    r#"sessions WHERE json_extract(metadata,'$.timestamp_owners."2".agent_timestamp.status')='unknown'"#,
+                    1,
+                ),
+                (
+                    r#"sessions WHERE json_extract(metadata,'$.timestamp_owners."1"') IS NOT NULL"#,
+                    0,
+                ),
+            ],
+        );
+    }
+}
+#[test]
+fn TestCodexTurnIdentityIsRecordedPerExchange() {
+    let mut db = database();
+    let t = Target {
+        agent: "codex",
+        kind: "codex_session",
+        path: "turn-identity.jsonl".into(),
+        ..Default::default()
+    };
+    ingest_source(&mut db,&t,r##"{"type":"session_meta","payload":{"id":"turn-identity"}}
+{"type":"turn_context","payload":{"turn_id":"turn-1","model":"gpt-synthetic"}}
+{"type":"event_msg","payload":{"type":"user_message","message":"question"}}
+{"type":"event_msg","payload":{"type":"task_complete","turn_id":"turn-1","last_agent_message":"answer"}}
+"##).unwrap();
+    assert_eq!(
+        db.query_row(
+            r##"SELECT COALESCE(json_extract(metadata, '$.source_turn_ids."1"'), '')
+		FROM sessions WHERE session_id = ?"##,
+            ["turn-identity"],
+            |r| r.get::<_, String>(0)
+        )
+        .unwrap(),
+        "turn-1"
+    );
+}
+#[test]
+fn TestCodexHistoryRefreshExactPayloadAliasDoesNotAbort() {
+    let mut db = database();
+    crate::db::hash_indexes(&db).unwrap();
+    db.execute(
+        r##"INSERT INTO sessions
+		(session_id, source_agent, source_surface, started_at, ended_at,
+		 duration_minutes, title, project, metadata, machine)
+		VALUES
+		(?, 'codex', 'Codex CLI',
+		 '2025-11-25T09:57:52Z', '2025-11-25T16:18:52Z', 381, NULL, '.codex', '{}', 'hub'),
+		(?, 'codex', NULL,
+		 NULL, NULL, NULL, NULL, NULL, '{}', 'hub')"##,
+        params![format!("{THREAD}-history-envelope-alias"), THREAD],
+    )
+    .unwrap();
+    let t = Target {
+        agent: "codex",
+        kind: "codex_history",
+        path: ".codex/history.jsonl".into(),
+        machine: "hub".into(),
+        ..Default::default()
+    };
+    let history = r##"
+{"session_id":%q,"ts":1764064672,"text":"inspect the copied history alias"}
+{"session_id":%q,"ts":1764087532,"text":"verify the copied history alias"}
+"##
+    .replace("%q", &json!(THREAD).to_string());
+    ingest_source(&mut db, &t, &history).unwrap();
+    assert_eq!(
+        count(&db, &format!("exchanges WHERE session_id='{THREAD}'")),
+        2
+    );
+    assert_eq!(
+        db.query_row(
+            r##"SELECT ended_at, duration_minutes
+		FROM sessions WHERE session_id = ?"##,
+            [THREAD],
+            |r| Ok((r.get::<_, Option<String>>(0)?, r.get::<_, Option<i64>>(1)?))
+        )
+        .unwrap(),
+        (None, None)
+    );
 }

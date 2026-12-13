@@ -247,3 +247,32 @@ pub(super) fn reconcile(db: &mut Connection) -> Result<(), String> {
     }
     tx.commit().map_err(str_err)
 }
+
+// State carries the model for older rollouts whose history contains prompts
+// alone. A thread total cannot be assigned to any single exchange.
+pub(super) fn enrich_history(root: &Path, records: &mut Records) {
+    let path = root.join("state_5.sqlite");
+    if !path.is_file() {
+        return;
+    }
+    let Ok(conn) = Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+    else {
+        return;
+    };
+    let Ok(mut q) = conn
+        .prepare("SELECT coalesce(model,''),coalesce(model_provider,'') FROM threads WHERE id=?")
+    else {
+        return;
+    };
+    for session in &mut records.sessions {
+        let Ok((model, provider)) = q.query_row([&session.id], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+        }) else {
+            continue;
+        };
+        for e in &mut session.exchanges {
+            e.model.clone_from(&model);
+            e.provider.clone_from(&provider);
+        }
+    }
+}

@@ -484,6 +484,11 @@ fn perform(
                 continue;
             }
         };
+        if t.kind == "codex_history"
+            && let Some(root) = t.path.parent()
+        {
+            codex::enrich_history(root, &mut records);
+        }
         // The stored digest proves all rows up to the cursor are the same.
         // A response or a tool result without a fresh user turn can still
         // complete the preceding exchange and needs a full reconciliation.
