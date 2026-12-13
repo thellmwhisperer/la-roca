@@ -476,3 +476,6 @@ pub fn run(c: &mut Invocation, p: &Paths) -> std::result::Result<(), String> {
     }
     Ok(())
 }
+#[cfg(test)]
+#[path = "../tests/cli/cross.rs"]
+mod cross_contract;
