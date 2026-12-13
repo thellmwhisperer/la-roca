@@ -433,8 +433,15 @@ fn run(p: &Paths, ro: bool, path: &Path) -> Result<()> {
 }
 
 fn send(stream: &Stream, v: &Value) -> Result<()> {
-    let mut writer = stream.get_ref();
-    writeln!(writer, "{}", escape(v.to_string())).map_err(err)
+    write_frame(stream.get_ref(), v)
+}
+fn write_frame(mut writer: impl Write, v: &Value) -> Result<()> {
+    // Go v1.96.4 decodes connect as JSON, then switches to a line reader
+    // to consume the replayed initialize reply. A separate newline write
+    // can satisfy that read early and leak the replay to the MCP client.
+    let mut frame = escape(v.to_string());
+    frame.push('\n');
+    writer.write_all(frame.as_bytes()).map_err(err)
 }
 fn read(stream: &mut Stream) -> Result<Value> {
     let mut line = String::new();
@@ -698,4 +705,23 @@ fn disconnected(conn: &Stream) -> bool {
             libc::MSG_DONTWAIT | libc::MSG_PEEK,
         ) == 0
     }
+}
+
+#[test]
+fn go_reconnect_gets_the_delimiter_with_the_connect_reply() {
+    #[derive(Default)]
+    struct Writes(Vec<Vec<u8>>);
+    impl Write for Writes {
+        fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+            self.0.push(bytes.to_vec());
+            Ok(bytes.len())
+        }
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    let mut socket = Writes::default();
+    write_frame(&mut socket, &json!({"result":{}})).unwrap();
+    assert_eq!(socket.0, [b"{\"result\":{}}\n"]);
 }
