@@ -288,11 +288,11 @@ fn describe(c: &Invocation, p: &Paths, ro: bool) -> Result<(), String> {
             Ok(report) => {
                 for field in [
                     "providers",
-                    "titular",
+                    "titular_provider",
                     "interpreters",
-                    "interpret_titular",
+                    "interpret_provider",
                     "explorers",
-                    "explore_titular",
+                    "explore_provider",
                     "model_disabled",
                     "factory_default",
                     "factory_default_provider",

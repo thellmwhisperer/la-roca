@@ -324,7 +324,9 @@ fn prepare(paths: &Paths, cfg: &toml::Table, read_only: bool, store_only: bool) 
             // Registry discovery resolves ROCA_CONFIG independently, even when
             // init writes its configuration next to a selected database.
             let paths = Paths::resolve(paths.db.to_str())?;
-            bundles::registry(&paths, &config_toml(&paths)?)?;
+            if let Err(e) = registry(&paths) {
+                eprintln!("warning: the vector declaration registry was not refreshed: {e}");
+            }
         }
     }
     if layout(cfg) == "shadow-equal" {

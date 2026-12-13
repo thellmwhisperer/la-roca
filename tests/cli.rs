@@ -221,3 +221,22 @@ impl Home {
         self.db(file).query_row(s, [], |row| row.get(0)).unwrap()
     }
 }
+#[cfg(unix)]
+#[path = "cli/playground.rs"]
+mod playground;
+const CORE: &str = ".roca/roca.db";
+const CONFIG: &str = ".roca/config.toml";
+const SCHEMA: &str = include_str!("../src/db/schema/schema.sql");
+impl Home {
+    fn logs(&self, stream: &str) -> Vec<Value> {
+        let mut records = vec![];
+        for file in fs::read_dir(self.path(".roca/logs")).unwrap() {
+            let path = file.unwrap().path();
+            let name = path.file_name().unwrap().to_str().unwrap();
+            if name.starts_with(&format!("{stream}-")) && name.ends_with(".jsonl") {
+                records.extend(fs::read_to_string(path).unwrap().lines().map(parse));
+            }
+        }
+        records
+    }
+}
