@@ -216,6 +216,9 @@ pub(super) fn persist(
             if t.kind == "codex_memory_aggregate" && m.project.is_empty() {
                 m.project = scan::base(s(&m.metadata["cwd"]));
             }
+            if m.agent == "hermes" && reserved_hermes(&tx, ops, m, &mut counts)? {
+                continue;
+            }
             save_memory(&tx, m, &mut counts, t.observed_project)?;
         }
     }
@@ -245,6 +248,32 @@ pub(super) fn persist(
     t.state(&tx, fp, None, &go_json(&summary))?;
     tx.commit()?;
     Ok(counts)
+}
+/// Only the explicitly reserved, active Hermes rows can be identified
+/// by content. Ordinary rows from other sources retain their independence.
+fn reserved_hermes(
+    db: &Connection,
+    ops: Option<&Connection>,
+    m: &Memory,
+    counts: &mut Value,
+) -> rusqlite::Result<bool> {
+    let key = s(&m.metadata["file_path"]);
+    if db.query_row("SELECT EXISTS(SELECT 1 FROM memories WHERE json_extract(metadata,'$._cron_source')='hermes' AND json_extract(metadata,'$.file_path')=?)",[key],|r|r.get::<_,bool>(0))?{return Ok(false);}
+    let lookup = |db: &Connection| {
+        db.query_row("SELECT id FROM memories WHERE id BETWEEN 1152921504606847051 AND 1152921504606847059 AND content=? AND status='active' ORDER BY id LIMIT 1",[&m.content],|r|r.get::<_,i64>(0)).optional()
+    };
+    if let Some(id) = lookup(db)? {
+        db.execute("UPDATE memories SET metadata=?,source_agent=coalesce(nullif(source_agent,''),'hermes'),source_surface=coalesce(source_surface,'Hermes') WHERE id=?",(sorted_json(&m.metadata),id))?;
+        inc(&mut counts["memories_updated"], 1);
+        return Ok(true);
+    }
+    if let Some(store) = ops
+        && lookup(store)?.is_some()
+    {
+        inc(&mut counts["memories_unchanged"], 1);
+        return Ok(true);
+    }
+    Ok(false)
 }
 fn save_memory(
     db: &Connection,

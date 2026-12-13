@@ -512,6 +512,7 @@ impl Plan {
             .unwrap_or_default();
         let uuid =
             regex::Regex::new("(?i)^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}\\.jsonl$").unwrap();
+        let re = regex::Regex::new(r"\[[^]]*\]\(([^)#]+\.md)(?:#[^)]*)?\)").unwrap();
         let mut sessions = vec![];
         let mut children = vec![];
         let mut ambiguous = 0;
@@ -567,7 +568,6 @@ impl Plan {
                 .filter(|p| p.extension().is_some_and(|v| v == "md"))
             {
                 let reason = if path.ends_with("MEMORY.md") {
-                    let re = regex::Regex::new(r"\[[^]]*\]\(([^)#]+\.md)(?:#[^)]*)?\)").unwrap();
                     for c in re.captures_iter(&fs::read_to_string(&path).unwrap_or_default()) {
                         if !c[1].contains('/') {
                             let target = dir.join("memory").join(&c[1]);
@@ -952,9 +952,49 @@ impl Plan {
             }
         }
         if !self.remote {
-            let memory = r["hermes_home"].join("memories/MEMORY.md");
-            if memory.is_file() {
-                self.add("hermes_files", "hermes", "hermes_memory", memory, "", "");
+            let home = &r["hermes_home"];
+            for path in files(&home.join("memories"), true) {
+                let name = path
+                    .file_name()
+                    .unwrap_or_default()
+                    .to_string_lossy()
+                    .to_ascii_lowercase();
+                let reason = match name.as_str() {
+                    "memory.md" => "",
+                    "user.md" => "Hermes USER.md is not the curated MEMORY.md document",
+                    n if n.ends_with(".lock") => "Hermes memory lock file is not corpus content",
+                    n if n.contains(".bak") => "Hermes memory backup is not corpus content",
+                    _ => "Hermes memory companion is not the curated MEMORY.md document",
+                };
+                self.add("hermes_files", "hermes", "hermes_memory", path, "", reason);
+            }
+            for (file, reason) in [
+                ("kanban.db", "Hermes kanban is empty and unread"),
+                ("sessions.db", "Hermes sessions.db is empty and unread"),
+                (
+                    "projects.db",
+                    "Hermes projects database is not conversation content",
+                ),
+                (
+                    "verification_evidence.db",
+                    "Hermes verification evidence is not conversation content",
+                ),
+                (
+                    "cron/executions.db",
+                    "Hermes cron executions are not conversation content",
+                ),
+            ] {
+                let path = home.join(file);
+                if path.is_file() {
+                    self.add(
+                        "hermes_databases",
+                        "hermes",
+                        "hermes_database",
+                        path,
+                        "",
+                        reason,
+                    );
+                }
             }
         }
         for route in roca::parser_registry::registered() {

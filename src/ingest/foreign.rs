@@ -212,7 +212,140 @@ fn telegram(paths: &[PathBuf], report: &mut Value) -> HashMap<String, Value> {
     evidence
 }
 
+#[derive(Default)]
+struct HermesIntel {
+    usage: HashMap<String, Vec<Value>>,
+    routes: Vec<Value>,
+    by_key: HashMap<String, Vec<usize>>,
+    by_id: HashMap<String, Vec<usize>>,
+    prompts: HashMap<String, Value>,
+}
+impl HermesIntel {
+    fn read(db: &Connection) -> ResultSet<Self> {
+        let mut intel = Self::default();
+        let optional = |table: &str| -> ResultSet<_> {
+            if db.table_exists(None, table)? {
+                rows(db, &format!("SELECT * FROM {table}"), &[])
+            } else {
+                Ok(vec![])
+            }
+        };
+        for usage in optional("session_model_usage")? {
+            let Some(id) = nullable(s(&usage["session_id"])) else {
+                continue;
+            };
+            let mut entry = json!({});
+            for field in [
+                "model",
+                "billing_provider",
+                "billing_base_url",
+                "api_call_count",
+                "input_tokens",
+                "output_tokens",
+                "cache_read_tokens",
+                "cache_write_tokens",
+                "reasoning_tokens",
+                "estimated_cost_usd",
+                "actual_cost_usd",
+                "cost_source",
+                "first_seen",
+                "last_seen",
+            ] {
+                if usage[field].is_null() {
+                    continue;
+                }
+                let key = match field {
+                    "billing_provider" => "provider",
+                    "billing_base_url" => "api_base",
+                    "api_call_count" => "requests",
+                    "input_tokens" => "tokens_in",
+                    "output_tokens" => "tokens_out",
+                    "cost_source" => "pricing_source",
+                    x => x,
+                };
+                entry[key] = usage[field].clone();
+            }
+            intel.usage.entry(id.to_owned()).or_default().push(entry);
+        }
+        for row in optional("gateway_routing")? {
+            let mut entry = data(&row["entry_json"]);
+            if !entry.is_object() {
+                entry = json!({});
+            }
+            for field in ["scope", "session_key", "updated_at"] {
+                if !row[field].is_null() {
+                    entry[field] = row[field].clone();
+                }
+            }
+            if let Some(k) = nullable(s(&row["session_key"])) {
+                intel
+                    .by_key
+                    .entry(k.into())
+                    .or_default()
+                    .push(intel.routes.len());
+            }
+            if let Some(id) = nullable(s(&entry["session_id"])) {
+                intel
+                    .by_id
+                    .entry(id.into())
+                    .or_default()
+                    .push(intel.routes.len());
+            }
+            intel.routes.push(entry);
+        }
+        for row in optional("system_prompts")? {
+            if let Some(key) = nullable(s(&row["hash"])) {
+                let prompt = s(&row["prompt"]);
+                intel.prompts.insert(key.into(),json!({"hash":key,"preview":prompt.chars().take(240).collect::<String>(),"bytes":prompt.len()}));
+            }
+        }
+        Ok(intel)
+    }
+    fn attach(&self, row: &Value, ses: &mut Session) {
+        if let Some(usage) = self.usage.get(&ses.id) {
+            ses.meta["model_usage"] = json!(usage);
+        }
+        let mut seen = HashSet::new();
+        let keys = self.by_key.get(s(&row["session_key"]));
+        for &i in keys.into_iter().chain(self.by_id.get(&ses.id)).flatten() {
+            if seen.insert(i) {
+                push(&mut ses.meta["routing"], self.routes[i].clone());
+            }
+        }
+        if let Some(prompt) = self.prompts.get(s(&row["system_prompt_hash"])) {
+            ses.meta["system_prompt"] = prompt.clone();
+        }
+    }
+}
 fn hermes(db: &Connection, r: &mut Records) -> ResultSet<()> {
+    let intel = HermesIntel::read(db)?;
+    for (tables, reason) in [
+        (
+            &["messages_fts", "messages_fts_trigram"][..],
+            "Hermes FTS shadow tables are not conversation content",
+        ),
+        (
+            &[
+                "session_turn_leases",
+                "compression_locks",
+                "gateway_hygiene_state",
+                "async_delegations",
+            ][..],
+            "Hermes locks and leases are not conversation content",
+        ),
+    ] {
+        for &table in tables {
+            if db.table_exists(None, table)?
+                && db.query_row(&format!("SELECT EXISTS(SELECT 1 FROM {table})"), [], |r| {
+                    r.get::<_, bool>(0)
+                })?
+            {
+                r.discards.push(Discard::new(0, reason, true));
+                break;
+            }
+        }
+    }
+
     for row in rows(db, "SELECT * FROM sessions ORDER BY started_at,id", &[])? {
         let mut ses = Session::new(s(&row["id"]), "hermes");
         ses.title = s(&row["title"]).into();
@@ -220,6 +353,7 @@ fn hermes(db: &Connection, r: &mut Records) -> ResultSet<()> {
         ses.started = from_epoch(&row["started_at"]);
         ses.ended = from_epoch(&row["ended_at"]);
         ses.meta = json!({"usage":{},"hermes":{}});
+        intel.attach(&row, &mut ses);
         for field in [
             "source",
             "model",

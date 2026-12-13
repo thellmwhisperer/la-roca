@@ -14,6 +14,8 @@ mod collisions;
 mod compact;
 #[path = "ingesta/fingerprint.rs"]
 mod fingerprint;
+#[path = "ingesta/hermes.rs"]
+mod hermes;
 #[path = "ingesta/ids.rs"]
 mod ids;
 #[path = "ingesta/lab.rs"]
