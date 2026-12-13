@@ -80,13 +80,10 @@ pub fn err(e: impl std::fmt::Display) -> String {
     e.to_string()
 }
 pub fn hidden(name: &str) -> bool {
-    let n = name.to_lowercase();
+    let n = name.rsplit('.').next().unwrap_or(name).to_lowercase();
     n.starts_with("sqlite_")
         || n.starts_with("pragma_")
         || include_str!("../assets/hidden.txt").lines().any(|s| s == n)
-        || ["_data", "_idx", "_content", "_docsize", "_config"]
-            .iter()
-            .any(|s| n.ends_with(&format!("_fts{s}")))
 }
 fn tokens(code: &str) -> Vec<regex::Match<'_>> {
     static TOKEN: LazyLock<Regex> = LazyLock::new(|| {
@@ -317,6 +314,11 @@ fn limit(statement: &str) -> Result<String, String> {
 }
 
 type Table = (String, String, Vec<String>, bool);
+fn fts_shadows(name: &str) -> impl Iterator<Item = String> + '_ {
+    ["data", "idx", "content", "docsize", "config"]
+        .into_iter()
+        .map(move |suffix| format!("{name}_{suffix}"))
+}
 fn ident(s: &str) -> String {
     format!("\"{}\"", s.replace('"', "\"\""))
 }
@@ -345,19 +347,33 @@ fn validation_db(
                 .map_err(err)?;
         }
         let inspect = if core { &db } else { source };
+        // Copy virtual tables only once. SQLite creates their own shadow
+        // tables regardless of whether the index name ends in "_fts".
         let mut q=inspect.prepare(&format!("SELECT name, coalesce(sql,'') FROM {schema}.sqlite_schema WHERE type IN ('table','view')")).map_err(err)?;
         let mut columns = inspect
             .prepare("SELECT name FROM pragma_table_info(?1,?2) ORDER BY cid")
             .map_err(err)?;
         let names = q
-            .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
+            .query_map([], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?
+                        .to_ascii_lowercase()
+                        .contains("using fts5"),
+                ))
+            })
+            .map_err(err)?
+            .collect::<Result<Vec<_>, _>>()
             .map_err(err)?;
-        for item in names {
-            let (table, ddl) = item.map_err(err)?;
-            if hidden(&table) || !db::declared_table(name, &table) {
+        let shadows = names
+            .iter()
+            .filter(|(_, fts)| *fts)
+            .flat_map(|(t, _)| fts_shadows(t))
+            .collect::<std::collections::BTreeSet<_>>();
+        for (table, fts) in names {
+            if hidden(&table) || shadows.contains(&table) || !db::declared_table(name, &table) {
                 continue;
             }
-            let fts = ddl.to_ascii_lowercase().contains("using fts5");
             let cols = columns
                 .query_map((&table, name), |r| r.get::<_, String>(0))
                 .map_err(err)?
@@ -435,11 +451,13 @@ struct Decision {
 }
 fn validate(conn: &Connection, names: &[String], sql: &str) -> Result<Vec<Table>, String> {
     let (gate, tables) = validation_db(conn, names)?;
+    let mut internal = Vec::new();
     let mut candidates = std::collections::BTreeMap::<String, (Vec<String>, Vec<String>)>::new();
     let mut indexes = vec![];
     for (schema, table, columns, fts) in &tables {
         if *fts {
             indexes.push((schema.clone(), table.clone()));
+            internal.extend(fts_shadows(table).map(|n| (schema.clone(), n)));
         }
         if schema == "main" {
             continue;
@@ -483,7 +501,7 @@ fn validate(conn: &Connection, names: &[String], sql: &str) -> Result<Vec<Table>
                 else if std::mem::take(&mut state.pending_match) && (!t.eq_ignore_ascii_case(c)||!indexes.iter().any(|(s,n)|s==schema&&n==t)){
                     if c.contains('.') {format!("MATCH takes the bare FTS table name: FROM {schema}.{t} WHERE {t} MATCH '...'")}
                     else {"MATCH is allowed only on a declared FTS5 table".into()}
-                } else if hidden(t) {format!("no such table: {t:?} is not a table this query can read")}
+                } else if hidden(t) || internal.iter().any(|(s,n)|s==schema && n==t) {format!("no such table: {t:?} is not a table this query can read")}
                 else{return Authorization::Allow}
             }
             AuthAction::Function{function_name:f} if include_str!("../assets/functions.txt").lines().any(|s|s.eq_ignore_ascii_case(f))=>{
@@ -851,3 +869,7 @@ pub fn run(c: &Invocation, p: &Paths, ro: bool) -> Result<(), String> {
     }
     Ok(())
 }
+
+#[cfg(test)]
+#[path = "../tests/service/sqlgate.rs"]
+mod gate_tests;
