@@ -137,11 +137,13 @@ fn timestamp(time: DateTime<Utc>) -> String {
     )
 }
 
+type RideCommand<'a> = dyn FnMut(&str) -> Result<(i32, String, String)> + 'a;
+
 struct Observer<'a> {
     db: Option<&'a Connection>,
     lock: &'a dyn Fn() -> Result<bool>,
     now: &'a mut dyn FnMut() -> DateTime<Utc>,
-    command: &'a mut dyn FnMut(&str) -> Result<(i32, String, String)>,
+    command: &'a mut RideCommand<'a>,
 }
 
 impl Observer<'_> {

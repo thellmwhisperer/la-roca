@@ -127,5 +127,5 @@ pub(crate) fn vacuum(db: &Connection) -> SqlResult<()> {
 }
 #[cfg(test)]
 #[allow(non_snake_case)]
-#[path="../../../tests/ingesta/storage.rs"]
+#[path = "../../../tests/ingesta/storage.rs"]
 mod tests;

@@ -75,9 +75,9 @@ pub fn append(dir: &Path, stream: &str, line: &str, engine: bool) -> io::Result<
         };
         if !entry.file_type().is_ok_and(|t| t.is_file())
             || tail.len() > 10
-                && !tail[10..]
+                && tail[10..]
                     .strip_prefix('-')
-                    .is_some_and(|n| n.parse::<u64>().is_ok())
+                    .is_none_or(|n| n.parse::<u64>().is_err())
         {
             continue;
         }
