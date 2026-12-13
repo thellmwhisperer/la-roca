@@ -284,3 +284,6 @@ mod hybrid;
 mod ingest;
 #[path = "cli/reconcile.rs"]
 mod reconcile;
+#[cfg(unix)]
+#[path = "cli/remote.rs"]
+mod remote;
