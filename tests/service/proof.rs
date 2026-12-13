@@ -168,3 +168,40 @@ fn TestATimedOutProbeIsReportedAndDoesNotRebuild() {
     assert_eq!(db.total_changes(), before);
     assert_eq!(prove(&db).unwrap()["matches"], 1)
 }
+
+#[test]
+fn TestWordProofIncludesAndRebuildsOperationalHistory() {
+    let p = Lab::new();
+    let db = world(&p, "");
+    bundles::ensure(&p, bundles::OPS).unwrap();
+    db.execute("ATTACH ? AS plugin_roca_ops", [p.ops.to_string_lossy()])
+        .unwrap();
+    db.execute_batch("INSERT INTO plugin_roca_ops.memories(layer,content,origin) VALUES('handoff','harbour lighthouse','agent')").unwrap();
+    let ready = prove(&db).unwrap();
+    assert_eq!(ready["word"], "lighthouse");
+    assert_eq!(ready["ready"], true);
+    db.execute_batch("INSERT INTO plugin_roca_ops.memories_fts(memories_fts) VALUES('delete-all')")
+        .unwrap();
+    let error = prove(&db).unwrap_err();
+    assert!(error.contains("lighthouse"), "{error}");
+    drop(db);
+    fs::write(&p.config, "[features]\nroca_ops=true\n").unwrap();
+    rebuild(&p, &config_toml(&p).unwrap()).unwrap();
+    let restored = open(&p, true, false).unwrap();
+    assert_eq!(prove(&restored).unwrap(), ready);
+}
+#[test]
+fn TestWordProofIncludesBrokenCorpusBesideHealthyCore() {
+    let p = Lab::new();
+    let db = world(
+        &p,
+        "INSERT INTO memories(layer,content,origin) VALUES('fact','healthy core lighthouse','agent')",
+    );
+    assert_eq!(prove(&db).unwrap()["word"], "lighthouse");
+    db.execute_batch("INSERT INTO plugin_roca_corpus.memories(layer,content,origin) VALUES('fact','broken corpus harbour','agent');INSERT INTO plugin_roca_corpus.memories_fts(memories_fts) VALUES('delete-all')").unwrap();
+    let failure = prove(&db).unwrap_err();
+    assert!(
+        failure.contains("harbour") && failure.contains("did not answer"),
+        "{failure}"
+    );
+}
