@@ -106,7 +106,16 @@ fn reader(path: &Path, deadline: Instant) -> Option<Connection> {
     if Instant::now() >= deadline || !path.is_file() {
         return None;
     }
-    let db = if path.with_extension("db-wal").exists() {
+    // Opening a closed WAL store with mode=ro alone creates -shm and
+    // -wal. Consult SQLite's read and write versions even without a WAL.
+    // Keep ordinary locking on rollback journals, including EXCLUSIVE.
+    use std::io::Read;
+    let mut header = [0; 20];
+    std::fs::File::open(path)
+        .ok()?
+        .read_exact(&mut header)
+        .ok()?;
+    let db = if header[18..].contains(&2) {
         db::connect(path, true).ok()?
     } else {
         // Respect exclusive rollback-journal locks during observation.

@@ -43,7 +43,7 @@ def init(home,side):
     for layer in ['handoff','pill']:
         go('store','--project','demo','--layer',layer,'--content','fictional telescope at the harbour',
             '--metadata','{"pill_slug":"stars"}','--origin','agent','--agent','codex','--model','gpt-6-astra')
-    (db.parent/'config.toml').write_text('[features]\nplugins=true\nroca_ops=true\nvector=true\nvector_consent=true\n')
+    (db.parent/'config.toml').write_text('[features]\nplugins=true\nroca_ops=true\ncron=true\nvector=true\nvector_consent=true\n')
     (db.parent/'models').mkdir(exist_ok=True)
     pos=home/'.local/bin'
     pos.mkdir(parents=True,exist_ok=True)
@@ -68,8 +68,7 @@ def commands():
     yield 'exec',['exec','SELECT count(*) AS n FROM plugin_roca_ops.memories'],b''
     yield '_vector-reader',['_vector-reader'],b'{"scope":true,"databases":"ops"}\n'
     yield 'mcp serve/vector',['mcp','serve'],b''.join(map(frame,[*HELLO,packet(2,'telescope')]))
-def run(side):
-    home=Path(tempfile.mkdtemp(prefix=side,dir=LAB))
+def run(side,home):
     e=init(home,side)
     old=snapshot(home)
     data=dict(initial=old,steps=[])
@@ -107,4 +106,6 @@ def check(data):
         assert not forbidden,(label,forbidden)
     print('26 commands, no changes outside process controls and usage logs')
 if __name__=='__main__':
-    check(run('rs'))
+    # Dropping the private socket also retires the test resident.
+    with tempfile.TemporaryDirectory(prefix='rs',dir=LAB) as folder:
+        check(run('rs',Path(folder)))

@@ -132,3 +132,30 @@ fn TestRenderEscapesDynamicText() {
         r"value\n\u0060\u0060\u0060\nprivate"
     );
 }
+
+#[test]
+fn inspect_closed_wal_without_creating_control_files() {
+    let d = Lab::new();
+    let path = d.join("example.sqlite3");
+    let db = Connection::open(&path).unwrap();
+    db.execute_batch("PRAGMA journal_mode=WAL; CREATE TABLE sessions(id INTEGER); INSERT INTO sessions VALUES (1)").unwrap();
+    drop(db);
+    let absent = || {
+        for suffix in ["-shm", "-wal"] {
+            assert!(!d.join(format!("example.sqlite3{suffix}")).exists())
+        }
+    };
+    absent();
+    let now = Instant::now();
+    assert_eq!(
+        observe(
+            &path,
+            "sessions",
+            now + Duration::from_secs(2),
+            &mut String::new()
+        )
+        .unwrap()["sessions"],
+        1
+    );
+    absent();
+}
