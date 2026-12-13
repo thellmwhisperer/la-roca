@@ -40,7 +40,7 @@ pub(super) fn listen<S: Sync>(
     idle: Option<String>,
     private: impl FnOnce(&Path) -> bool,
     prepare: impl FnOnce() -> Result<S>,
-    serve: impl Fn(&S, BufReader<UnixStream>, UnixStream) + Sync,
+    serve: impl Fn(&S, BufReader<UnixStream>, UnixStream) -> bool + Sync,
 ) -> Result<()> {
     let idle = idle
         .or_else(|| env::var("ROCA_VECTOR_RESIDENT_IDLE").ok())
@@ -65,28 +65,52 @@ pub(super) fn listen<S: Sync>(
     fs::set_permissions(path, fs::Permissions::from_mode(0o600)).map_err(err)?;
     listener.set_nonblocking(true).map_err(err)?;
     let session = prepare()?;
-    let activity = Mutex::new((0usize, Instant::now()));
+    // A terminal engine error must also wake idle clients blocked on reads.
+    let activity = Mutex::new((
+        std::collections::HashMap::<u64, UnixStream>::new(),
+        Instant::now(),
+        false,
+    ));
+    let mut id = 0u64;
     thread::scope(|scope| {
         loop {
+            if activity.lock().unwrap().2 {
+                break Err("resident is unusable".into());
+            }
             match listener.accept() {
                 Ok((stream, _)) => {
                     // Darwin can inherit O_NONBLOCK from the listener. A
                     // connection must wait for the next request between turns.
                     stream.set_nonblocking(false).map_err(err)?;
-                    activity.lock().unwrap().0 += 1;
+                    id += 1;
+                    let mut a = activity.lock().unwrap();
+                    if a.2 {
+                        break Err("resident is unusable".into());
+                    }
+                    a.0.insert(id, stream.try_clone().map_err(err)?);
+                    drop(a);
                     let (session, activity, serve) = (&session, &activity, &serve);
                     scope.spawn(move || {
-                        if let Ok(reader) = stream.try_clone() {
-                            serve(session, BufReader::new(reader), stream);
-                        }
+                        let terminal = stream
+                            .try_clone()
+                            .is_ok_and(|reader| serve(session, BufReader::new(reader), stream));
                         let mut a = activity.lock().unwrap();
-                        a.0 -= 1;
+                        a.0.remove(&id);
+                        if terminal {
+                            a.2 = true;
+                            for peer in a.0.values() {
+                                let _ = peer.shutdown(std::net::Shutdown::Both);
+                            }
+                        }
                         a.1 = Instant::now();
                     });
                 }
                 Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
-                    let (active, last) = *activity.lock().unwrap();
-                    if active == 0 && last.elapsed() >= idle {
+                    let idle_now = {
+                        let a = activity.lock().unwrap();
+                        a.0.is_empty() && a.1.elapsed() >= idle
+                    };
+                    if idle_now {
                         break Ok(());
                     }
                     thread::sleep(Duration::from_millis(10))

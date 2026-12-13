@@ -209,7 +209,7 @@ impl Native {
             })
         })
     }
-    fn start<E: FnMut(Option<&str>) -> Reply + 'static>(
+    pub(super) fn start<E: FnMut(Option<&str>) -> Reply + 'static>(
         logs: PathBuf,
         timeout: Duration,
         open: impl FnOnce() -> Result<E> + Send + 'static,
@@ -239,6 +239,9 @@ impl Native {
             logs,
             loaded: Mutex::new(None),
         }
+    }
+    pub(super) fn unusable(&self) -> bool {
+        self.trapped.lock().unwrap().is_some()
     }
     pub fn accelerated(&self) -> bool {
         self.loaded.lock().unwrap().is_some_and(|p| p.0 == "metal")

@@ -1061,3 +1061,93 @@ fn TestCorpusChangeFrontierDependentSources() {
     assert_eq!(stats[0], 41);
     assert!(stats[2] >= 80);
 }
+#[test]
+fn TestResidentQueryDuringModelDownloadReturnsNotices() {
+    let f = Store::new();
+    f.scan("");
+    let session =
+        crate::resident::Session::new(&f.dir, "", || Ok(Some("download pending".into())), || None)
+            .unwrap();
+    let v = session
+        .query_scoped(&json!({"query":"green"}), f.scope(), &f)
+        .unwrap();
+    assert_eq!(v["vector_executed"], false);
+    assert!(v["notices"].to_string().contains("download pending"));
+}
+
+#[test]
+fn TestResidentSessionRefreshesRegistryWithoutRewarming() {
+    let f = Store::new();
+    let mut calls = 0;
+    let session = crate::resident::Session::new(
+        &f.dir,
+        "",
+        || {
+            calls += 1;
+            Ok(None)
+        },
+        || None,
+    )
+    .unwrap();
+    let answer = || {
+        session
+            .query_scoped(&json!({"query":"green"}), f.scope(), &f)
+            .unwrap()["notices"]
+            .to_string()
+    };
+    assert!(answer().contains("no ready vector sidecar"));
+    f.lab.put(
+        "plugins/vector-registry.json",
+        r#"{"schema":2,"databases":[]}"#,
+    );
+    assert!(answer().contains("no vector declaration"));
+    assert_eq!(calls, 1)
+}
+#[test]
+fn TestFederationUsesTheResidentPrewarmedEmbedder() {
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
+    let f = Store::new();
+    f.scan("");
+    let count = Arc::new(AtomicUsize::new(0));
+    let c = count.clone();
+    let native = Native::start(
+        f.lab.join("log"),
+        std::time::Duration::from_secs(5),
+        move || {
+            c.fetch_add(1, Ordering::SeqCst);
+            Ok(|t: Option<&str>| Ok((vector(t.unwrap_or_default()), "cpu", "")))
+        },
+    );
+    native
+        .embed(setup::MODEL, &["warm".into()], "prewarm")
+        .unwrap();
+    let mut session = crate::resident::Session::new(&f.dir, "", || Ok(None), || None).unwrap();
+    session.with_engine(native);
+    for q in ["green", "blue"] {
+        let v = session
+            .query_scoped(&json!({"query":q}), f.scope(), &f)
+            .unwrap();
+        assert_eq!(v["vector_executed"], true);
+        assert_eq!(v["results"], f.search(json!({"query":q}))["results"])
+    }
+    assert_eq!(count.load(Ordering::SeqCst), 1)
+}
+#[test]
+fn TestFederationReportsSchedulerStallInsteadOfWorkerCancellation() {
+    let f = Store::new();
+    let e = index(
+        &f.dir,
+        &f,
+        &f.row,
+        "",
+        |_, _| Err("semantic search stalled while preparing embeddings".into()),
+        setup::MODEL,
+        false,
+        false,
+    )
+    .unwrap_err();
+    assert!(e.to_string().contains("stalled"), "{e}");
+}

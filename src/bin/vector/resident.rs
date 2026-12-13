@@ -59,6 +59,10 @@ impl<'a> Session<'a> {
         })
     }
 
+    #[cfg(test)]
+    pub(super) fn with_engine(&mut self, native: Native) {
+        self.engine = Some(native)
+    }
     pub(super) fn scope(&self, selection: &str) -> Result<Value> {
         let mut reader = super::core::Core::open(self.db)?;
         let result = reader.query(json!({"scope":true,"databases":selection}))?;
@@ -92,7 +96,15 @@ impl<'a> Session<'a> {
     }
     pub fn query(&self, req: &Value) -> Result<Value> {
         let scope = self.scope(s(&req["databases"]))?;
-        let result = federation::query(self.dir, self.db, req, scope, |model, texts| {
+        self.query_scoped(req, scope, self.db)
+    }
+    pub(super) fn query_scoped(
+        &self,
+        req: &Value,
+        scope: Value,
+        db: &(impl federation::Reader + ?Sized),
+    ) -> Result<Value> {
+        let result = federation::query(self.dir, db, req, scope, |model, texts| {
             #[cfg(test)]
             if let Some(reason) = &self.pending {
                 return Err(reason.clone());
@@ -103,6 +115,10 @@ impl<'a> Session<'a> {
                 .embed(model, texts, "query")
         })
         .map_err(err)?;
+        #[cfg(unix)]
+        if self.engine.as_ref().is_some_and(Native::unusable) {
+            return Err("resident is unusable: embedding stalled".into());
+        }
         #[cfg(test)]
         if let Some(reason) = (self.terminal)() {
             return Err(format!("resident is unusable: {reason}"));
@@ -135,6 +151,9 @@ impl<'a> Session<'a> {
             let ms = start.elapsed().as_millis();
             eprintln!("semantic search: answered query in {ms}ms");
             let id = req["id"].as_i64().unwrap_or(0);
+            let terminal = result
+                .as_ref()
+                .is_err_and(|e| e.starts_with("resident is unusable:"));
             let response = match result {
                 Ok(v) => {
                     json!({"elapsed_ms":ms,"id":id,"kind":"result","result":v,"stage":"query"})
@@ -145,6 +164,9 @@ impl<'a> Session<'a> {
             };
             writeln!(output, "{}", super::delta::wire(&response)).map_err(err)?;
             output.flush().map_err(err)?;
+            if terminal {
+                return Err("resident is unusable".into());
+            }
         }
         Ok(())
     }
@@ -162,7 +184,9 @@ pub fn serve(dir: &Directories, db: &str, args: &mut Vec<String>) -> Result<()> 
         |p| wire::private(p, true),
         || Session::native(dir, db, true),
         |session, input, output| {
-            let _ = session.serve(input, output);
+            session
+                .serve(input, output)
+                .is_err_and(|e| e == "resident is unusable")
         },
     )
 }

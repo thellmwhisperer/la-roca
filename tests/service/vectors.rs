@@ -63,7 +63,7 @@ fn vector_process(socket: PathBuf) {
         },
         |_, reader, mut writer| {
             if writeln!(writer, "{}", handshake()).is_err() {
-                return;
+                return false;
             }
             for line in reader.lines().map_while(Result::ok) {
                 let q: V = serde_json::from_str(&line).unwrap();
@@ -71,6 +71,7 @@ fn vector_process(socket: PathBuf) {
                     break;
                 }
             }
+            false
         },
     )
     .unwrap();

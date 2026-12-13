@@ -152,3 +152,32 @@ fn TestIngestProgressReportsRemainingETA() {
     assert!(progress(12, 24, 16, 1.5, 3661000, "").ends_with("ETA 1h1m1s"));
     assert!(!progress(24, 24, 32, 0., 0, "").contains("ETA"));
 }
+#[test]
+fn TestProductLinesOmitEngineInternals() {
+    for line in [
+        progress(64, 1000, 64, 2., 3000, "2026-08"),
+        "semantic search: ready".to_owned(),
+        local_model(&Lab::new().join("roca.db")).unwrap_err(),
+    ] {
+        for word in [
+            "ollama",
+            "gguf",
+            "llama.cpp",
+            "metal",
+            "cgo",
+            "/users/",
+            "/volumes/",
+        ] {
+            assert!(!line.to_lowercase().contains(word), "{line}")
+        }
+    }
+}
+
+#[test]
+fn TestIngestReportsProgressWithETA() {
+    let text = progress(2, 10, 4, 2., 4000, "2026-08");
+    for field in ["2/10 sources", "4 chunks", "2.0/s", "ETA 4s", "2026-08"] {
+        assert!(text.contains(field), "{text}")
+    }
+    assert!(!progress(10, 10, 10, 0., 0, "").contains("ETA"));
+}
