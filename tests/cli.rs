@@ -117,3 +117,14 @@ fn lacks(s: &str, keys: &[&str]) {
         assert!(!s.contains(k), "unexpected {k:?} in {s:?}");
     }
 }
+#[path = "cli/zcode.rs"]
+mod zcode;
+#[cfg(unix)]
+impl Home {
+    fn script(&self, name: &str, text: &str) -> PathBuf {
+        use std::os::unix::fs::PermissionsExt;
+        let p = self.file(name, text);
+        fs::set_permissions(&p, fs::Permissions::from_mode(0o700)).unwrap();
+        p
+    }
+}

@@ -129,16 +129,40 @@ pub fn update(root: &Path, cmd: &str, install: bool) -> Result<Value> {
     let before = v.clone();
     let script = wrapper(cmd);
     let prior = edit::read(&file)?;
-    if let Some(s) = &prior {
+    let operator_file = prior.as_ref().is_some_and(|s| {
         let digest = &owner.doc["claims"][FILE];
-        if (!digest.is_null() && digest != &hash(s))
-            || (digest.is_null() && !s.starts_with(&format!("#!/bin/bash\n{MARK}\n")))
-        {
-            return Err(format!(
-                "refuse to change operator wrapper {}",
-                file.display()
-            ));
+        if digest.is_null() {
+            !s.starts_with(&format!("#!/bin/bash\n{MARK}\n"))
+        } else {
+            digest != &hash(s)
         }
+    });
+    if install && operator_file {
+        return Err(format!(
+            "refuse to change operator wrapper {}",
+            file.display()
+        ));
+    }
+    let hook = json!({"command":file,"timeoutMs":15000,"type":"command"});
+    let existing = v["hooks"]["events"]["SessionStart"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|g| g["hooks"].as_array())
+        .flatten();
+    let mut legacy = false;
+    for entry in existing {
+        if entry["command"] != hook["command"] {
+            continue;
+        }
+        if entry != &hook {
+            // The operator adopted this entry. Its script and enabled flag belong together.
+            return Ok(edit::report("zcode", &path, false, None));
+        }
+        legacy = owner.owns("hooks") && owner.doc["claims"][SESSION].is_null();
+    }
+    if legacy && v["hooks"]["enabled"] == true && owner.doc["claims"][ENABLED].is_null() {
+        owner.doc["claims"][ENABLED] = hash("true").into();
     }
     if install {
         for (name, container, k) in [
@@ -159,12 +183,12 @@ pub fn update(root: &Path, cmd: &str, install: bool) -> Result<Value> {
             owner.doc["claims"][ENABLED] = hash("true").into()
         }
     }
-    let hook = json!({"command":file,"timeoutMs":15000,"type":"command"});
     if install || v["hooks"]["events"].get("SessionStart").is_some() {
         let groups = array(&mut v["hooks"]["events"], "SessionStart")?;
         let mut present = false;
-        for group in groups.iter_mut() {
+        groups.retain_mut(|group| {
             let commands = group["hooks"].as_array_mut().unwrap();
+            let count = commands.len();
             commands.retain(|item| {
                 if item != &hook {
                     return true;
@@ -172,12 +196,12 @@ pub fn update(root: &Path, cmd: &str, install: bool) -> Result<Value> {
                 present = true;
                 install
             });
-        }
+            count == 0 || !commands.is_empty() || group.as_object().unwrap().len() != 1
+        });
         if install && !present {
             groups.push(json!({"hooks":[hook]}))
         }
         if !install && present {
-            groups.retain(|g| g.as_object().unwrap().len() != 1 || g["hooks"] != json!([]));
             if groups.is_empty() && owner.owns("hooks.events.SessionStart") {
                 v["hooks"]["events"]
                     .as_object_mut()
@@ -211,7 +235,16 @@ pub fn update(root: &Path, cmd: &str, install: bool) -> Result<Value> {
     let wrapper_changed = if install {
         prior.as_deref() != Some(&script)
     } else {
-        prior.is_some()
+        let referenced = v["hooks"]["events"]
+            .as_object()
+            .into_iter()
+            .flat_map(|o| o.values())
+            .filter_map(Value::as_array)
+            .flatten()
+            .filter_map(|g| g["hooks"].as_array())
+            .flatten()
+            .any(|h| h["command"] == json!(file));
+        prior.is_some() && !operator_file && !referenced
     };
     if changed {
         backup = edit::write(&path, old.as_deref(), &format!("{v:#}\n"))?;
@@ -239,7 +272,8 @@ pub fn update(root: &Path, cmd: &str, install: bool) -> Result<Value> {
 mod tests {
     use super::*;
     #[test]
-    fn wrapper_changed_after_ownership_check() {
+    #[allow(non_snake_case)]
+    fn TestZcodeHookWriteRefusesWrapperChangedAfterOwnershipCheck() {
         let root = std::env::current_dir()
             .unwrap()
             .join(".scratch")

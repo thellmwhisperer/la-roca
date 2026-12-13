@@ -1,6 +1,7 @@
 use super::*;
 #[test]
-fn context() {
+#[allow(non_snake_case)]
+fn TestZcodeHookJSONWrapsAdditionalContext() {
     assert_eq!(zcode_json(""), "{}\n");
     assert_eq!(
         zcode_json("latest handoff"),
