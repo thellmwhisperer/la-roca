@@ -1,3 +1,4 @@
+use super::ids::export_id;
 use super::lab::Home;
 use serde_json::{Value, json};
 use std::{
@@ -197,7 +198,7 @@ fn TestDeclaredChatGPTExportIngestsCodexJSONUnderADistinctSource() {
     let c = &r["sources"]["codex-cloud"];
     assert_eq!(c["sessions"], 1);
     assert_eq!(c["exchanges"], 1);
-    assert_eq!(h.count("sessions s JOIN exchanges e USING(session_id) WHERE session_id='60000000-0000-4000-8000-000000000001' AND s.source_agent='codex-cloud' AND source_surface='Codex CLI' AND title='Synthetic cloud Codex hatch' AND coalesce(e.model,'')='' AND coalesce(e.provider,'')='' AND coalesce(s.project,'')=''"),1);
+    assert_eq!(h.count(&format!("sessions s JOIN exchanges e USING(session_id) WHERE session_id='{}' AND s.source_agent='codex-cloud' AND source_surface='Codex CLI' AND title='Synthetic cloud Codex hatch' AND coalesce(e.model,'')='' AND coalesce(e.provider,'')='' AND coalesce(s.project,'')=''",export_id(0x60000000,1))),1);
 }
 #[test]
 fn TestOverlappingLocalCodexRolloutKeepsTheRicherRow() {
@@ -246,7 +247,7 @@ fn TestDeclaredClaudeWebExportIsIncrementalAndIdempotent() {
     delta(&second, 0, 0, 0);
     assert_eq!(second["files_skipped"], 2);
     assert_eq!(h.count("ingest_file_state"), 2);
-    assert_eq!(h.count("sessions WHERE session_id='10000000-0000-4000-8000-000000000001' AND coalesce(project,'')='' AND metadata LIKE '%invented-sensors.txt%' AND metadata LIKE '%fictional-labels.csv%'"),1);
+    assert_eq!(h.count(&format!("sessions WHERE session_id='{}' AND coalesce(project,'')='' AND metadata LIKE '%invented-sensors.txt%' AND metadata LIKE '%fictional-labels.csv%'",export_id(0x10000000,1))),1);
 }
 #[test]
 fn TestGrownClaudeWebExportAddsOnlyNewMessageIdentities() {
@@ -337,7 +338,14 @@ fn TestDeclaredClaudeWebExportIngestsProjectsDocsMemoriesAndDesignChats() {
         h.count("sessions WHERE source_agent='claude-web' AND coalesce(project,'')=''"),
         1
     );
-    assert_eq!(h.count("sessions WHERE session_id='cccccccc-0000-4000-8000-000000000001' AND project='aaaaaaaa-0000-4000-8000-000000000001'"),1);
+    assert_eq!(
+        h.count(&format!(
+            "sessions WHERE session_id='{}' AND project='{}'",
+            export_id(0xcccccccc, 1),
+            export_id(0xaaaaaaaa, 1)
+        )),
+        1
+    );
     assert_eq!(
         h.count("memories WHERE source_agent='claude-web' AND layer='user'"),
         5
@@ -346,7 +354,13 @@ fn TestDeclaredClaudeWebExportIngestsProjectsDocsMemoriesAndDesignChats() {
         h.count("memories WHERE source_agent='claude-web' AND layer='project'"),
         4
     );
-    assert_eq!(h.count("memories WHERE source_agent='claude-web' AND project='aaaaaaaa-0000-4000-8000-000000000001'"),4);
+    assert_eq!(
+        h.count(&format!(
+            "memories WHERE source_agent='claude-web' AND project='{}'",
+            export_id(0xaaaaaaaa, 1)
+        )),
+        4
+    );
 }
 #[test]
 fn TestClaudeWebExportIsNeverDiscoveredWithoutADeclaration() {

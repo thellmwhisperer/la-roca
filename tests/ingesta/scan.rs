@@ -44,12 +44,12 @@ const ID: &str = "99999999-8888-7777-6666-555555555555";
 #[test]
 fn TestClaudePathEncodingReplacesEveryNonAlphanumericCharacter() {
     for (raw, want) in [
-        ("/Users/op/.treehouse/demo", "-Users-op--treehouse-demo"),
+        ("/sample/op/.treehouse/demo", "-sample-op--treehouse-demo"),
         (
-            "/Volumes/work/Here comes the sun",
-            "-Volumes-work-Here-comes-the-sun",
+            "/vol/work/Here comes the sun",
+            "-vol-work-Here-comes-the-sun",
         ),
-        (r"C:\Users\op\demo", "C--Users-op-demo"),
+        (r"C:\sample\op\demo", "C--sample-op-demo"),
     ] {
         assert_eq!(encode(raw), want)
     }
@@ -85,8 +85,8 @@ fn TestAWindowsRootDecodesItsOwnEncoding() {
 }
 #[test]
 fn TestAWorkspaceRootCrossingMntCDecodesBothSpellings() {
-    for root in [r"C:\Users\ale\code", "/mnt/c/Users/ale/code"] {
-        for dir in ["C--Users-ale-code-demo", "-mnt-c-Users-ale-code-demo"] {
+    for root in [r"C:\People\ale\code", "/mnt/c/People/ale/code"] {
+        for dir in ["C--People-ale-code-demo", "-mnt-c-People-ale-code-demo"] {
             assert_eq!(decode(root, dir).as_deref(), Some("demo"));
         }
     }
@@ -125,7 +125,7 @@ fn TestProjectFromMetadataCwdIgnoresTheVendorsSessionRoot() {
 }
 #[test]
 fn TestProjectFromPathDecodesTheDirectoryTheFileLivesIn() {
-    let p = Path::new("/home/u/.claude/projects/-w-demo/session.jsonl");
+    let p = Path::new("/fixture/u/.claude/projects/-w-demo/session.jsonl");
     assert_eq!(
         claude_project(p.parent().unwrap(), &[], &["/w".into()], &Value::Null),
         "demo"
@@ -307,18 +307,23 @@ fn TestRootsOnWindowsUseItsOwnSeparatorAndItsOwnVariables() {
 }
 #[test]
 fn TestUnderWSLTheAgentRootsStayLinuxAndTheWorkspaceCrossesTheMount() {
-    let r = resolve("linux", "/home/ale", &[("WSL_DISTRO_NAME", "Ubuntu")], "");
+    let r = resolve(
+        "linux",
+        "/fixture/ale",
+        &[("WSL_DISTRO_NAME", "Ubuntu")],
+        "",
+    );
     assert_eq!(
         r["claude_projects"],
-        Path::new("/home/ale/.claude/projects")
+        Path::new("/fixture/ale/.claude/projects")
     );
     let w = workspace_roots(
-        ["/mnt/c/Users/ale/code"].into_iter(),
-        Path::new("/home/ale"),
+        ["/mnt/c/People/ale/code"].into_iter(),
+        Path::new("/fixture/ale"),
     );
-    assert_eq!(w, ["/mnt/c/Users/ale/code"]);
+    assert_eq!(w, ["/mnt/c/People/ale/code"]);
     assert_eq!(
-        project_from_dir("C--Users-ale-code-demo", &w).as_deref(),
+        project_from_dir("C--People-ale-code-demo", &w).as_deref(),
         Some("demo")
     );
 }
@@ -643,7 +648,7 @@ fn TestCursorWorkspaceScanTargetsOnlyStateDatabases() {
 #[test]
 fn TestCursorStoreScanTargetsOnlyStoreDatabasesAndPairsMeta() {
     let h = Home::new();
-    let id = "11111111-aaaa-4bbb-8ccc-222222222222";
+    let id = "11111111-aaaa-7bbb-8ccc-222222222222";
     let root = format!(".cursor/chats/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/{id}");
     for name in [
         "store.db",

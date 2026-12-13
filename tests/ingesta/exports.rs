@@ -1,6 +1,9 @@
+#[path = "ids.rs"]
+mod ids;
 use super::*;
-const ORCHARD: &str = "aaaaaaaa-0000-4000-8000-000000000001";
-const ATLAS: &str = "aaaaaaaa-0000-4000-8000-000000000002";
+use ids::export_id;
+const ORCHARD: &str = "fixture-1-orchard";
+const ATLAS: &str = "fixture-2-atlas";
 const CLOUD: &str = r##"[
   {
     "id": "fixture-codex-cloud",
@@ -225,17 +228,14 @@ fn TestChatGPTCodexMalformedConversationDoesNotPoisonExport() {
 fn TestChatGPTWebExportWalksBranchesAndFillsProvenance() {
     let r = web("openai-export-v1/conversations.json");
     let s = one(&r);
-    assert_eq!(s.id, "40000000-0000-4000-8000-000000000001");
+    assert_eq!(s.id, export_id(0x40000000, 1));
     assert_eq!(s.agent, "chatgpt-web");
     assert_eq!(s.title, "Synthetic lighthouse planning");
     assert_eq!(s.started, "2026-01-01T00:00:00.125Z");
     assert_eq!(s.ended, "2026-01-01T00:00:04.875Z");
     assert_eq!(
         ids(&r),
-        [
-            "42000000-0000-4000-8000-000000000001",
-            "42000000-0000-4000-8000-000000000002"
-        ]
+        [export_id(0x42000000, 1), export_id(0x42000000, 2)]
     );
     let a = &s.exchanges[0];
     let b = &s.exchanges[1];
@@ -403,7 +403,7 @@ fn TestClaudeWebExportPairsEveryHonestBranch() {
     let r = anthropic();
     assert_eq!(r.sessions.len(), 2);
     let s = &r.sessions[0];
-    assert_eq!(s.id, "10000000-0000-4000-8000-000000000001");
+    assert_eq!(s.id, export_id(0x10000000, 1));
     assert!(s.project.is_empty());
     assert_eq!(s.title, "Synthetic orchard planning");
     assert_eq!(s.meta["name"], s.title);
@@ -417,9 +417,9 @@ fn TestClaudeWebExportPairsEveryHonestBranch() {
             .map(|e| e.source_id.as_str())
             .collect::<Vec<_>>(),
         [
-            "20000000-0000-4000-8000-000000000002",
-            "20000000-0000-4000-8000-000000000003",
-            "20000000-0000-4000-8000-000000000005"
+            export_id(0x20000000, 2),
+            export_id(0x20000000, 3),
+            export_id(0x20000000, 5)
         ]
     );
     assert_eq!(s.exchanges[1].human, "Choose a synthetic sensor label.");
@@ -565,7 +565,7 @@ fn TestClaudeWebMemoriesReadEverySurfaceAndReportUnreadableOnes() {
     let project = (
         "Synthetic orchard project memory.",
         ORCHARD,
-        "memory-project:aaaaaaaa-0000-4000-8000-000000000001",
+        "memory-project:fixture-1-orchard",
     );
     let bad_files = "claude-web memory_files is unreadable";
     let bad_projects = "claude-web project_memories is unreadable";
@@ -587,11 +587,11 @@ fn TestClaudeWebMemoriesReadEverySurfaceAndReportUnreadableOnes() {
         (
             r##"[
 				{
-					"account_uuid":"aaaaaaaa-0000-4000-8000-000000000099",
+					"account_uuid":"synthetic-account",
 					"conversations_memory":"Synthetic account conversation memory.",
 					"project_memories":{
-						"aaaaaaaa-0000-4000-8000-000000000001":"Synthetic orchard project memory.",
-						"aaaaaaaa-0000-4000-8000-000000000002":"Synthetic atlas project memory."
+						"fixture-1-orchard":"Synthetic orchard project memory.",
+						"fixture-2-atlas":"Synthetic atlas project memory."
 					},
 					"memory_files":[
 						{"content":"Synthetic memory file.","path":"memories/synthetic-atlas.md","updated_at":"2026-08-01T16:31:00Z"}
@@ -602,34 +602,34 @@ fn TestClaudeWebMemoriesReadEverySurfaceAndReportUnreadableOnes() {
                 (
                     "Synthetic account conversation memory.",
                     "",
-                    "memory-account:aaaaaaaa-0000-4000-8000-000000000099",
+                    "memory-account:synthetic-account",
                 ),
                 project,
                 (
                     "Synthetic atlas project memory.",
                     ATLAS,
-                    "memory-project:aaaaaaaa-0000-4000-8000-000000000002",
+                    "memory-project:fixture-2-atlas",
                 ),
                 file,
             ],
             vec![],
         ),
         (
-            r##"[{"account_uuid":"aaaaaaaa-0000-4000-8000-000000000099",
+            r##"[{"account_uuid":"synthetic-account",
 				"project_memories":"not-an-object",
 				"memory_files":[{"content":"Synthetic memory file.","path":"memories/synthetic-atlas.md"}]}]"##,
             vec![file],
             vec![bad_projects],
         ),
         (
-            r##"[{"account_uuid":"aaaaaaaa-0000-4000-8000-000000000099",
-				"project_memories":{"aaaaaaaa-0000-4000-8000-000000000001":"Synthetic orchard project memory."},
+            r##"[{"account_uuid":"synthetic-account",
+				"project_memories":{"fixture-1-orchard":"Synthetic orchard project memory."},
 				"memory_files":["not-an-object"]}]"##,
             vec![project],
             vec![bad_files],
         ),
         (
-            r##"[{"account_uuid":"aaaaaaaa-0000-4000-8000-000000000099",
+            r##"[{"account_uuid":"synthetic-account",
 				"project_memories":42,
 				"memory_files":{"content":"not-an-array"}}]"##,
             vec![],
@@ -666,13 +666,16 @@ fn TestClaudeWebMemoriesReadEverySurfaceAndReportUnreadableOnes() {
 fn TestClaudeWebProjectEntitiesAndDocsBecomeStoreRows() {
     let r = fixture(
         "claude_web_projects",
-        &format!("anthropic-export-projects/projects/{ORCHARD}.json"),
+        &format!(
+            "anthropic-export-projects/projects/{}.json",
+            export_id(0xaaaaaaaa, 1)
+        ),
     );
     assert!(r.sessions.is_empty());
     assert_eq!(r.memories.len(), 3);
     let m = &r.memories[0];
     assert_eq!(m.layer, "project");
-    assert_eq!(m.project, ORCHARD);
+    assert_eq!(m.project, export_id(0xaaaaaaaa, 1));
     assert_eq!(m.content, "A fictional indoor orchard sensor programme.");
     assert_eq!(m.metadata["name"], "Synthetic orchard");
     assert_eq!(
@@ -683,7 +686,7 @@ fn TestClaudeWebProjectEntitiesAndDocsBecomeStoreRows() {
         r.memories[1].content,
         "The invented sensor is called Amber Finch."
     );
-    assert_eq!(r.memories[1].project, ORCHARD);
+    assert_eq!(r.memories[1].project, export_id(0xaaaaaaaa, 1));
     assert_eq!(r.memories[1].layer, "project");
     assert_eq!(r.memories[2].metadata["filename"], "synthetic-wiring.md");
 }
@@ -691,7 +694,10 @@ fn TestClaudeWebProjectEntitiesAndDocsBecomeStoreRows() {
 fn TestClaudeWebNamelessProjectUsesNameAsContentAndKeepsUnresolvedHonesty() {
     let r = fixture(
         "claude_web_projects",
-        &format!("anthropic-export-projects/projects/{ATLAS}.json"),
+        &format!(
+            "anthropic-export-projects/projects/{}.json",
+            export_id(0xaaaaaaaa, 2)
+        ),
     );
     assert_eq!(r.memories.len(), 1);
     assert_eq!(r.memories[0].content, "Synthetic atlas");
@@ -700,10 +706,13 @@ fn TestClaudeWebNamelessProjectUsesNameAsContentAndKeepsUnresolvedHonesty() {
 fn TestClaudeWebDesignChatKeepsProjectUUIDAndOrdinaryConversationsStayUnprojected() {
     let r = fixture(
         "claude_web_design_chats",
-        "anthropic-export-projects/design_chats/cccccccc-0000-4000-8000-000000000001.json",
+        &format!(
+            "anthropic-export-projects/design_chats/{}.json",
+            export_id(0xcccccccc, 1)
+        ),
     );
     let s = one(&r);
-    assert_eq!(s.project, ORCHARD);
+    assert_eq!(s.project, export_id(0xaaaaaaaa, 1));
     assert_eq!(s.title, "Synthetic orchard canvas");
     assert_eq!(s.meta["project_name"], "Synthetic orchard");
     assert_eq!(turn(&r).human, "Sketch the invented sensor.");

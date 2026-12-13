@@ -4,7 +4,11 @@ use serde_json::Value;
 use std::process::Command;
 impl Home {
     pub fn raw(&self, args: &[&str]) -> std::process::Output {
-        Command::new(env!("CARGO_BIN_EXE_roca"))
+        self.command(args).output().unwrap()
+    }
+    pub fn command(&self, args: &[&str]) -> Command {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_roca"));
+        command
             .env_clear()
             .env("HOME", &self.0)
             .env("USERPROFILE", &self.0)
@@ -16,9 +20,8 @@ impl Home {
             .current_dir(&self.0)
             .args(args)
             .args(["--json", "--db-path"])
-            .arg(self.0.join(".roca/roca.db"))
-            .output()
-            .unwrap()
+            .arg(self.0.join(".roca/roca.db"));
+        command
     }
     pub fn run(&self, args: &[&str]) -> Value {
         let result = self.raw(args);

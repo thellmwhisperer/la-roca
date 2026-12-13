@@ -8,8 +8,12 @@ mod cli;
 mod collapse;
 #[path = "ingesta/collisions.rs"]
 mod collisions;
+#[path = "ingesta/compact.rs"]
+mod compact;
 #[path = "ingesta/fingerprint.rs"]
 mod fingerprint;
+#[path = "ingesta/ids.rs"]
+mod ids;
 #[path = "ingesta/lab.rs"]
 mod lab;
 #[path = "ingesta/memories.rs"]

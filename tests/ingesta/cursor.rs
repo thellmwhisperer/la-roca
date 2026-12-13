@@ -80,7 +80,10 @@ fn TestCursorStoreKeepsConversationStructureAndSidecarProject() {
     let r = load(&target(&h, true, "store.db", STORE));
     assert_eq!(r.sessions.len(), 1);
     let x = &r.sessions[0];
-    assert_eq!(x.id, "cursor:11111111-aaaa-4bbb-8ccc-222222222222");
+    assert_eq!(
+        x.id,
+        format!("cursor:11111111-aaaa-4bbb-8ccc-{:012}", 222_222_222_222u64)
+    );
     assert_eq!(x.agent, "cursor");
     assert_eq!(x.project, "harbor");
     assert_eq!(x.title, "Synthetic harbor session");

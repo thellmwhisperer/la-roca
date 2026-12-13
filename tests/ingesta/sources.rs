@@ -436,7 +436,7 @@ fn TestOpenCodeTelegramBotAbsentLogsAreNamedCoverageExclusion() {
 
 const GLOBAL: &str = "Library/Application Support/Cursor/User/globalStorage/state.vscdb";
 const CHAT: &str =
-    ".cursor/chats/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/11111111-aaaa-4bbb-8ccc-222222222222";
+    ".cursor/chats/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/11111111-aaaa-7bbb-8ccc-222222222222";
 fn ingested_cursor(h: &Home, store: bool) {
     let r = h.ingest();
     assert_eq!(r["errors"], 0);
@@ -511,9 +511,12 @@ fn TestCursorStoreIngestReportsCoverageAndIsIdempotent() {
         .query_row(
             r##"SELECT e.model, s.source_surface, s.project, s.title
 		FROM exchanges e JOIN sessions s ON s.session_id = e.session_id
-		WHERE e.session_id = 'cursor:11111111-aaaa-4bbb-8ccc-222222222222'
+		WHERE e.session_id = ?
 		AND e.exchange_number = 1"##,
-            [],
+            [format!(
+                "cursor:11111111-aaaa-4bbb-8ccc-{:012}",
+                222_222_222_222u64
+            )],
             |r| {
                 Ok((
                     r.get::<_, Option<String>>(0)?,

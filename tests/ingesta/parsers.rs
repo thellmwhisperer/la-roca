@@ -864,7 +864,7 @@ fn TestCoworkAuditWithoutASidecarFallsBackToItsOwnSessionID() {
 }
 #[test]
 fn TestCodexAggregateSplitsThreadBlocksWithStableIdentity() {
-    let path = "/home/test/.codex/memories/raw_memories.md";
+    let path = "/sandbox/test/.codex/memories/raw_memories.md";
     let r = parse_file(
         "codex_memory_aggregate",
         "codex",
@@ -888,7 +888,7 @@ fn TestCodexAggregateSplitsThreadBlocksWithStableIdentity() {
 }
 #[test]
 fn TestHermesMemorySplitsBlocksAndClassifiesByNature() {
-    let path = "/synthetic/home/.hermes/memories/MEMORY.md";
+    let path = "/synthetic/test/.hermes/memories/MEMORY.md";
     let data = [
         "The operator identity is a fictional cartographer based in the cobalt archipelago.",
         "Prefer short synthetic replies. Never invent a review finding.",
