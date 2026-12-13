@@ -308,8 +308,8 @@ pub fn worker(
         let now = || Utc::now().to_rfc3339_opts(SecondsFormat::AutoSi, true);
         let start = now();
         let model = crate::option(&mut args.clone(), "--model")?.unwrap_or_else(|| MODEL.into());
-        let result = prepare_model(Path::new(db))
-            .map_err(Into::into)
+        let result = crate::calm::wait(db)
+            .and_then(|_| prepare_model(Path::new(db)).map_err(Into::into))
             .and_then(|_| federation::ingest(dir, db, args, false, true));
         let code = i32::from(result.is_err());
         let stats = result.as_ref().copied().unwrap_or_default();

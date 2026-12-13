@@ -334,6 +334,7 @@ fn amend(db: &Connection, id: i64, vector: Option<&[f32]>) -> Result<()> {
 mod tests;
 fn ingest(dir: &setup::Directories, db: &str, args: &mut Vec<String>, as_json: bool) -> Result<()> {
     setup::check_claim(&dir.state)?;
+    crate::calm::wait(db)?;
     if dir.root.join("vector-registry.json").exists() {
         return crate::federation::ingest(dir, db, args, as_json, false).map(|_| ());
     }
