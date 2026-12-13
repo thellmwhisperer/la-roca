@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{
     env, fs,
-    io::Write,
+    io::{ErrorKind, Write},
     path::{Path, PathBuf},
     process::{Command, Stdio},
 };
@@ -272,7 +272,28 @@ fn replace_with(
             drop(f)
         }
         let version = |file: &Path| -> Result<()> {
-            let answer = command(file).arg("--version").output().map_err(err)?;
+            // A concurrent fork can retain the staged writer until exec, even
+            // after this process closes it. Retry only a refused spawn, never
+            // a running probe or plugin installation. Total sleep is 255 ms.
+            let mut delays = [1, 2, 4, 8, 16, 32, 64, 128].into_iter();
+            let child = loop {
+                let start = command(file)
+                    .arg("--version")
+                    .stdin(Stdio::null())
+                    .stdout(Stdio::piped())
+                    .stderr(Stdio::piped())
+                    .spawn();
+                match start {
+                    Err(e) if e.kind() == ErrorKind::ExecutableFileBusy => {
+                        let Some(ms) = delays.next() else {
+                            return Err(err(e));
+                        };
+                        std::thread::sleep(std::time::Duration::from_millis(ms));
+                    }
+                    other => break other.map_err(err)?,
+                }
+            };
+            let answer = child.wait_with_output().map_err(err)?;
             if !answer.status.success() {
                 return Err(format!(
                     "exit status {}: {}",
