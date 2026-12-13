@@ -1,0 +1,15 @@
+Search routed database sidecars by semantic similarity
+
+Usage:
+  roca-vector query <text> [k] [flags]
+
+Flags:
+      --databases string       comma list of attached database names to narrow the default federation, or all
+      --expand-templates       embed the query plus static question templates and union the neighbors
+  -h, --help                   help for query
+      --min-score float        drop vector hits below this cosine when expanding templates
+      --template stringArray   override a static question template; repeatable; requires --expand-templates
+
+Global Flags:
+      --db-path string   La Roca database selected by the core CLI
+      --json             JSON output

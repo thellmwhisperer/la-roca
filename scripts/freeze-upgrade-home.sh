@@ -5,7 +5,7 @@ set -euo pipefail
 
 cd "$(dirname "$0")/.."
 
-versions_file="internal/distribution/release/testdata/upgrade/versions.txt"
+versions_file="testdata/upgrade/versions.txt"
 github_cli="${GH_RELEASE_CLI:-gh}"
 requested="${1:-}"
 
@@ -35,7 +35,7 @@ esac
 mkdir -p .tmp
 stage="$(mktemp -d ".tmp/freeze-upgrade-home.${requested}.XXXXXX")"
 home="$stage/home"
-destination="internal/distribution/release/testdata/upgrade/homes/$requested.tar.gz"
+destination="testdata/upgrade/homes/$requested.tar.gz"
 asset="roca-${requested}-${platform}"
 mkdir -p "$home/.roca"
 
@@ -123,7 +123,7 @@ for path in root.rglob("*"):
         db.close()
     elif path.suffix in (".json", ".toml", ".md"):
         path.write_text(normalize(path.read_text()))
-subprocess.run(["go", "run", "scripts/freeze-upgrade-vacuum.go",
+subprocess.run(["cargo", "run", "--locked", "--bin", "fixture", "--", "compact",
                 *(str(p) for p in root.rglob("*.db"))], check=True)
 origin = root / "origin.json"
 metadata = json.loads(origin.read_text())

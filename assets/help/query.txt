@@ -1,0 +1,20 @@
+Zero-inference hybrid search: rarity-selected full-text plus vector neighbors, fused with RRF. Without a vector index the same command runs full-text alone. Questions must contain text and may be at most 1000 characters. Supported flags override their corresponding config.toml [query] values, which override the built-in defaults.
+
+Usage:
+  roca query <question> [flags]
+
+Flags:
+      --databases string   comma list of attached database names to narrow the default federation, or all
+  -h, --help               help for query
+      --max-chars int      character budget per snippet (default 500)
+      --no-templates       embed only the raw question, without question wrappers
+      --oversample int     candidates each retrieval leg gathers before fusion (default 10)
+      --project string     keep retrieved hits belonging to this exact project; hits without a project are excluded
+      --require-both       keep only hits found by both FTS and vector
+      --since string       keep retrieved hits dated on or after YYYY-MM-DD (UTC); session rows use their session start, undated hits are excluded
+      --top int            number of fused hits to return (default 10)
+
+Global Flags:
+      --db-path string   database to use
+      --json             JSON output
+      --read-only        refuse database, audit, and reconciliation writes

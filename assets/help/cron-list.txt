@@ -1,0 +1,12 @@
+List registered rides and their trains
+
+Usage:
+  roca cron list [flags]
+
+Flags:
+  -h, --help   help for list
+
+Global Flags:
+      --db-path string   database to use
+      --json             JSON output
+      --read-only        refuse database, audit, and reconciliation writes

@@ -1,0 +1,22 @@
+Run read-only queries across SSH-connected Roca installations
+
+Usage:
+  roca remote [flags]
+  roca remote [command]
+
+Available Commands:
+  add         Register an SSH target
+  cross       Run one SELECT locally and remotely, then union the results in memory
+  exec        Run a gate-approved SELECT on one remote
+  list        List registered SSH targets
+  vector      Query a remote vector index
+
+Flags:
+  -h, --help   help for remote
+
+Global Flags:
+      --db-path string   database to use
+      --json             JSON output
+      --read-only        refuse database, audit, and reconciliation writes
+
+Use "roca remote [command] --help" for more information about a command.

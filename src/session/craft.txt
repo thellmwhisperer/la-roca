@@ -1,0 +1,5 @@
+## La Roca is this machine's agent memory
+- Vectors first, no inference: `roca vector query "<phrase in your own words>" 20..100 --databases corpus,ops` to find the nearby rows.
+- Then frame it in SQL yourself: load the `roca-semantica` skill and run the SELECT with `roca exec`. Qualify every table (`plugin_roca_corpus.exchanges`, `plugin_roca_ops.memories`); an unqualified table name is refused with the qualified candidates.
+- `roca query` is the zero-inference hybrid search: use it only when you cannot write the SELECT. `roca playground` and `roca explore` spend inference and are last resort. Never pass `--full`.
+- Everything goes through the `roca` binary. Never open the .db files with sqlite3 or python.

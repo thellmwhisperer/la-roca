@@ -1,106 +1,106 @@
 schema: 1
 claims:
-  internal/distribution/cli/cli.go:
+  src/main.rs:
     contract:
       file: features/distribution/cli.feature
-      item: "Help lists every command with one honest line each"
-  internal/distribution/cli/artifacts.go:
+      item: Help lists every command with one honest line each
+  src/session/skills/artifacts.rs:
     contract:
       file: features/distribution/skill.feature
-      item: "An installed skill is a registered artifact whose operator zone survives a refresh"
-  internal/distribution/cli/commands.go:
+      item: An installed skill is a registered artifact whose operator zone survives a refresh
+  src/usage.rs:
     contract:
       file: features/distribution/cli.feature
-      item: "Every command speaks human by default and JSON only when asked"
-  internal/distribution/cli/ingest.go:
+      item: Every command speaks human by default and JSON only when asked
+  src/ingest.rs:
     contract:
       file: features/ingest/report.feature
-      item: "Ingest ends with per-source counts and a total delta"
-  internal/distribution/cli/hooks/session.go:
+      item: Ingest ends with per-source counts and a total delta
+  src/session/hooks.rs:
     contract:
       file: features/distribution/skill.feature
-      item: "Nothing is ever installed into an agent without being asked"
-  internal/distribution/cli/hooks/context.go:
+      item: Nothing is ever installed into an agent without being asked
+  src/session.rs:
     contract:
       file: features/distribution/skill.feature
-      item: "Every supported harness gets the same session hook, beside the hooks it already has"
-  internal/distribution/cli/hooks/json.go:
+      item: Every supported harness gets the same session hook, beside the hooks it already has
+  src/session/hooks/roca-session.js:
     contract:
       file: features/distribution/skill.feature
-      item: "Every supported harness gets the same session hook, beside the hooks it already has"
-  internal/distribution/cli/hooks/runtimes.go:
+      item: Every supported harness gets the same session hook, beside the hooks it already has
+  src/runtime.rs:
     contract:
       file: features/distribution/skill.feature
-      item: "Every supported harness gets the same session hook, beside the hooks it already has"
-  internal/distribution/cli/hooks/script.go:
+      item: Every supported harness gets the same session hook, beside the hooks it already has
+  src/session/hooks/roca-session.ts:
     contract:
       file: features/distribution/skill.feature
-      item: "Every supported harness gets the same session hook, beside the hooks it already has"
-  internal/distribution/cli/hooks/zcode.go:
+      item: Every supported harness gets the same session hook, beside the hooks it already has
+  src/session/hooks/zcode.rs:
     contract:
       file: features/distribution/skill.feature
-      item: "Nothing is ever installed into an agent without being asked"
-  internal/distribution/cli/mcp.go:
+      item: Nothing is ever installed into an agent without being asked
+  src/mcp.rs:
     contract:
       file: features/distribution/mcp.feature
-      item: "MCP serve exposes its tools over stdio and answers a health check"
-  internal/distribution/cli/memory.go:
+      item: MCP serve exposes its tools over stdio and answers a health check
+  src/memory.rs:
     contract:
       file: features/store/write.feature
-      item: "Store writes one memory with layer, origin and project"
-  internal/distribution/cli/models.go:
+      item: Store writes one memory with layer, origin and project
+  src/doctor.rs:
     contract:
       file: features/distribution/cli.feature
-      item: "Doctor report is a privacy-safe pasteable snapshot"
-  internal/distribution/cli/migrate.go:
+      item: Doctor report is a privacy-safe pasteable snapshot
+  src/db/migration.rs:
     contract:
       file: features/distribution/cli.feature
-      item: "Help lists every command with one honest line each"
-  internal/distribution/cli/playground.go:
+      item: Help lists every command with one honest line each
+  src/packages/playground.rs:
     contract:
       file: features/distribution/cli.feature
-      item: "Playground without its optional plugin prints the install hint"
-  internal/distribution/cli/serve.go:
+      item: Playground without its optional plugin prints the install hint
+  src/mcp/resident.rs:
     contract:
       file: features/distribution/mcp-contract.feature
-      item: "The server comes up on demand over stdio and announces who it is"
-  internal/distribution/cli/session.go:
+      item: The server comes up on demand over stdio and announces who it is
+  src/mcp/config.rs:
     contract:
       file: features/distribution/cli.feature
-      item: "Help lists every command with one honest line each"
-  internal/distribution/cli/skill.go:
+      item: Help lists every command with one honest line each
+  src/session/skills.rs:
     contract:
       file: features/distribution/skill.feature
-      item: "Skill install places the skill where the chosen agent discovers it, and says where"
-  internal/distribution/cli/uninstall.go:
+      item: Skill install places the skill where the chosen agent discovers it, and says where
+  src/uninstall.rs:
     contract:
       file: features/distribution/lifecycle.feature
-      item: "Uninstall removes La Roca and keeps the data unless the operator consents"
-  internal/distribution/cli/update.go:
+      item: Uninstall removes La Roca and keeps the data unless the operator consents
+  src/update.rs:
     contract:
       file: features/distribution/lifecycle.feature
-      item: "Update without a reachable release fails plainly"
-  internal/distribution/mcpplug/tools.go:
+      item: Update without a reachable release fails plainly
+  src/mcp/tools.json:
     contract:
       file: features/distribution/mcp-contract.feature
-      item: "Discovery returns exactly the decided surface"
-  data/layers.yaml:
+      item: Discovery returns exactly the decided surface
+  src/db/schema/layers.sql:
     contract:
       file: features/store/write.feature
-      item: "Store writes one memory with layer, origin and project"
-  data/schema.sql:
+      item: Store writes one memory with layer, origin and project
+  src/db/schema/schema.sql:
     contract:
       file: features/store/init.feature
-      item: "Init creates a fresh database with the complete schema"
-  data/search.sql:
+      item: Init creates a fresh database with the complete schema
+  src/db/schema/search.sql:
     contract:
       file: features/store/search.feature
-      item: "Search matches whole words, never substrings inside other words"
-  data/vector_changes.sql:
+      item: Search matches whole words, never substrings inside other words
+  src/db/schema/vector_changes.sql:
     contract:
-      file: internal/distribution/rocacorpus/frontier_test.go
-      item: "TestCorpusChangeFrontierUpgrade"
-  internal/distribution/skill/agents.md:
+      file: features/store/hybrid-vector-companion.feature
+      item: A vector sidecar whose dimensions cannot be read fails the ingest and names the cause
+  src/ingest/skills/agents.md:
     contract:
       file: features/distribution/skill.feature
-      item: "Skill install places the skill where the chosen agent discovers it, and says where"
+      item: Skill install places the skill where the chosen agent discovers it, and says where

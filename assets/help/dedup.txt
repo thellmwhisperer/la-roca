@@ -1,0 +1,23 @@
+Dry-run is the default and never changes a database. It reports exact-certified groups and same-identity payload conflicts separately. Apply accepts one physical database, its exact dry-run manifest, and a verified VACUUM INTO backup.
+
+Usage:
+  roca dedup [database ...] [flags]
+  roca dedup [command]
+
+Available Commands:
+  sessions    Collapse historical sibling sessions to the most complete copy
+
+Flags:
+      --apply                      apply the exact manifest in one transaction
+      --backup string              verified pre-apply VACUUM INTO database
+      --backup-out string          create and verify a dry-run VACUUM INTO backup
+      --expected-manifest string   dry-run SHA-256 required by apply
+  -h, --help                       help for dedup
+      --run-id string              durable audit identity for apply
+
+Global Flags:
+      --db-path string   database to use
+      --json             JSON output
+      --read-only        refuse database, audit, and reconciliation writes
+
+Use "roca dedup [command] --help" for more information about a command.

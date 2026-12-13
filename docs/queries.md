@@ -115,7 +115,7 @@ do not require a database qualifier. This check applies to authored SQL through
 `roca exec`, MCP `roca_exec`, and remote exec/cross calls; model-backed queries
 and their keyword rescue retain their existing core-name compatibility.
 The regression contract lives in
-[`unqualified_test.go`](../internal/provider/query/sqlgate/unqualified_test.go).
+[SQL gate](../src/sql.rs).
 
 SQL returned by `roca playground --sql-only` or MCP `roca_sql` can therefore
 still contain bare table names. Before submitting it to `exec`, inspect those
@@ -329,7 +329,7 @@ time in 24-hour days. With that filter, rows with missing or invalid timestamps
 are excluded. Omitting it imposes no age cutoff. `--json` returns the script
 envelope, retaining the selected rows and their head caps. The CLI
 implementation is owned by
-[`internal/distribution/cli/session.go`](../internal/distribution/cli/session.go).
+[`src/session.rs`](../src/session.rs).
 
 ```sh
 roca pill --project '<project>'

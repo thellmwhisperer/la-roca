@@ -1,0 +1,24 @@
+Asks the release channel for the newest version, downloads the artefact
+for this platform, verifies its sha256 against checksums.txt BEFORE
+touching anything, and swaps the binary by rename. If the new one does
+not answer `--version`, the previous one comes back.
+
+A private repository needs a token in GITHUB_TOKEN: the anonymous
+route answers 404 there and no message can make that clearer than saying so.
+
+Usage:
+  roca update [flags]
+
+Flags:
+      --api string        a trusted HTTPS test/mirror API base (or ROCA_GITHUB_API)
+      --binary string     the binary to replace (default: the one running)
+      --check             report what is published without replacing anything
+      --force-artifacts   replace edited SYSTEM zones, and rewrite whole artifacts whose zone markers are broken, keeping a recovery copy
+  -h, --help              help for update
+      --repo string       the release repository, owner/name (or ROCA_REPO)
+      --version string    a specific version instead of the latest
+
+Global Flags:
+      --db-path string   database to use
+      --json             JSON output
+      --read-only        refuse database, audit, and reconciliation writes

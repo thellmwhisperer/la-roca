@@ -1,0 +1,16 @@
+Load active handoffs the project has not superseded
+
+Usage:
+  roca handoff latest [flags]
+
+Flags:
+      --all-projects     print the newest handoff head for every project
+  -h, --help             help for latest
+      --limit int        maximum handoffs to print (default: unlimited)
+      --project string   project scope (default: basename of the working directory)
+      --since string     only include --all-projects handoffs newer than this nonnegative day count, e.g. 30d
+
+Global Flags:
+      --db-path string   database to use
+      --json             JSON output
+      --read-only        refuse database, audit, and reconciliation writes

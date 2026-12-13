@@ -1,0 +1,13 @@
+Which agents have La Roca configured, and which binary they launch
+
+Usage:
+  roca mcp status [runtime] [flags]
+
+Flags:
+      --config string   the configuration file to read
+  -h, --help            help for status
+
+Global Flags:
+      --db-path string   database to use
+      --json             JSON output
+      --read-only        refuse database, audit, and reconciliation writes

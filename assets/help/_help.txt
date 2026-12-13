@@ -1,0 +1,16 @@
+Help provides help for any command in the application.
+Simply type roca help [path to command] for full details.
+
+Usage:
+  roca _help [command] [flags]
+
+Aliases:
+  _help, help
+
+Flags:
+  -h, --help   help for _help
+
+Global Flags:
+      --db-path string   database to use
+      --json             JSON output
+      --read-only        refuse database, audit, and reconciliation writes

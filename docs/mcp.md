@@ -45,7 +45,7 @@ retired resident refused is resent to the new one, since it never ran. If the
 replacement cannot be started or connected, the shim exits with an error.
 Writes attempt a WAL checkpoint after committing; contention can leave WAL
 frames until another write attempts checkpointing. The maintenance semantics
-are owned by [`store.DB.Checkpoint`](../internal/store/store.go).
+are owned by [the resident](../src/mcp/resident.rs).
 
 The resident is separate from the embedding resident. When semantic search is
 enabled, `roca-vector` is the single model holder at
@@ -187,7 +187,7 @@ such table. A tool with nothing behind it is a tool that lies.
 Every tool answers as compact TOON rows in plain text, the same shape the CLI
 prints: cheap for a model to read, with the route narration above the data.
 The server never returns row envelopes in `StructuredContent`; that contract
-is pinned by `internal/distribution/mcpplug/toon_contract_test.go`.
+is pinned by `src/toon.rs`.
 The `max_chars` argument follows the shared [text-budget contract](queries.md#text-budgets).
 See [Memory identifiers for clients](queries.md#memory-identifiers-for-clients)
 for identifier encoding and `roca_store` input compatibility.
@@ -195,11 +195,11 @@ for identifier encoding and `roca_store` input compatibility.
 ### The law of this surface
 
 Core handlers call the shared service. The optional answering handlers dispatch
-to the playground executable through `internal/distribution/mcpplug/playground.go`
+to the playground executable through `src/packages/playground.rs`
 and pass the selected database and read-only policy. TOON rendering stays in the
 MCP wrappers; the inference implementation and its acceptance scenarios belong
-to the plugin. `internal/distribution/mcpplug/plug_test.go` pins the core tool
-list; `playground_test.go` checks text budgets through the plugin boundary.
+to the plugin. `src/mcp/tools.json` pins the core tool
+list; `src/mcp.rs` checks text budgets through the plugin boundary.
 
 ### On the protocol version
 
@@ -237,7 +237,7 @@ JSONC OpenCode tolerates and the neighbouring servers. That is why the edits are
 surgical text-range edits and not a parse-and-reserialize round trip, which is
 easy and eats comments. It is measured the only way that is not a matter of
 opinion: installing and then withdrawing gives back the exact previous bytes
-(`internal/distribution/agentcfg/agentcfg_test.go`, every supported runtime).
+(`src/mcp/config.rs`, every supported runtime).
 
 Three guarantees for these MCP configuration edits: the previous bytes are
 backed up first (`<file>.roca.bak`, and an earlier copy is never overwritten);
@@ -312,9 +312,9 @@ SYSTEM zone from the operator's USER zone. Re-running is a no-op when SYSTEM
 already matches; otherwise USER is transplanted verbatim and the previous file
 is backed up. An edited SYSTEM zone is left alone unless the operator passes
 `--force`. The embedded skill sources live in
-`internal/distribution/skill/agents.md` (which generates `roca`),
-`internal/distribution/skill/OPERATIONS.md`, and
-`internal/distribution/skill/VECTOR.md`, and ship inside the
+`src/ingest/skills/agents.md` (which generates `roca`),
+`src/ingest/skills/OPERATIONS.md`, and
+`src/ingest/skills/VECTOR.md`, and ship inside the
 binary via `go:embed`; the catalog body is composed at install time from the semantic
 fragments of the installed plugin manifests, the same fragments the query
 catalog composes, and every `roca plugin install`, `update` and `uninstall`

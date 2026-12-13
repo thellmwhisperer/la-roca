@@ -1,0 +1,12 @@
+Removes duplicated version content and version full-text indexes, stores exact-payload uniqueness as a hash, and VACUUMs. Current harvest rows stay. Backup copies belong outside the database.
+
+Usage:
+  roca compact [database] [flags]
+
+Flags:
+  -h, --help   help for compact
+
+Global Flags:
+      --db-path string   database to use
+      --json             JSON output
+      --read-only        refuse database, audit, and reconciliation writes

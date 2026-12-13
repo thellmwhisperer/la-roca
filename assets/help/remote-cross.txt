@@ -1,0 +1,13 @@
+Run one SELECT locally and remotely, then union the results in memory
+
+Usage:
+  roca remote cross <SELECT> [flags]
+
+Flags:
+  -h, --help        help for cross
+      --on string   comma-separated registered remote names
+
+Global Flags:
+      --db-path string   database to use
+      --json             JSON output
+      --read-only        refuse database, audit, and reconciliation writes

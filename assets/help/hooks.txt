@@ -1,0 +1,19 @@
+Install and withdraw session-context and authorship hooks on every harness
+
+Usage:
+  roca hooks [flags]
+  roca hooks [command]
+
+Available Commands:
+  install     Install a runtime's La Roca session hooks
+  uninstall   Withdraw a runtime's La Roca hooks, leaving its other settings in place
+
+Flags:
+  -h, --help   help for hooks
+
+Global Flags:
+      --db-path string   database to use
+      --json             JSON output
+      --read-only        refuse database, audit, and reconciliation writes
+
+Use "roca hooks [command] --help" for more information about a command.

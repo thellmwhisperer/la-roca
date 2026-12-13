@@ -1,0 +1,41 @@
+La Roca is the memory your agents leave behind, made searchable.
+
+It reads what Claude, Codex, OpenCode and the rest write to disk, normalizes
+that into one local SQLite database, and answers natural-language questions
+about it. The database and search index stay on this machine. Natural-language
+questions use zero-inference FTS and vector search. Optional human answering belongs to roca-playground.
+
+Usage:
+  roca [flags]
+  roca [command]
+
+Available Commands:
+  doctor                   Diagnose the configuration and which model is going to answer
+  exec                     Run a SELECT under the read-only gate
+  explore                  Optional plugin: investigate a concept
+  handoff                  Load session-continuity handoffs
+  hooks                    Install and withdraw session-context and authorship hooks on every harness
+  ingest                   Read every source of the matrix and normalize what changed
+  init                     Choose a database, ingest history, and prepare word search
+  layers                   Register layers and repair layer drift
+  migrate                  Resume and verify DATA SPLIT custody migration
+  model                    Optional plugin: select the answering model
+  pill                     Load active pills for the current project
+  playground               Optional plugin: compile a question into SQL
+  plugin                   Install, update, or uninstall an experimental plugin
+  plugins                  List neighbor plugin executables on PATH
+  query                    Hybrid FTS and vector search with labeled evidence
+  remote                   Run read-only queries across SSH-connected Roca installations
+  store                    Write one memory
+  uninstall                Remove La Roca, and with your consent its data too
+  update                   Replace this binary with the latest published release
+  vector                   Optional local vector search for La Roca
+
+Flags:
+      --db-path string   database to use
+  -h, --help             help for roca
+      --json             JSON output
+      --read-only        refuse database, audit, and reconciliation writes
+  -v, --version          version for roca
+
+Use "roca [command] --help" for more information about a command.

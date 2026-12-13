@@ -1,0 +1,4 @@
+[env]
+# SQLite FTS5 on Apple Silicon must round each multiply and add separately.
+# The Go reference uses those IEEE-754 operations in the BM25 denominator.
+CFLAGS_aarch64_apple_darwin = "-ffp-contract=off"

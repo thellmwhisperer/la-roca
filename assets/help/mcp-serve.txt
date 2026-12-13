@@ -1,0 +1,18 @@
+Starts the MCP server on standard input and output. It is what the
+entry written by `roca mcp install` runs in an agent, and
+it exits when the agent closes the pipe.
+
+Nothing is written to standard output that is not the protocol: a print
+there would corrupt the session.
+
+Usage:
+  roca mcp serve [flags]
+
+Flags:
+  -h, --help       help for serve
+      --resident   run the shared database resident
+
+Global Flags:
+      --db-path string   database to use
+      --json             JSON output
+      --read-only        refuse database, audit, and reconciliation writes

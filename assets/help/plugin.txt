@@ -1,0 +1,24 @@
+Manages verified plugin packages from a directory, a .tar.gz release archive,
+a Git URL, or an owner/repo source. An owner/repo source uses the latest published
+release archive when one exists, and falls back to the repository tree only for a
+release-less data-only plugin. This experimental surface requires features.plugins=true.
+
+Usage:
+  roca plugin [flags]
+  roca plugin [command]
+
+Available Commands:
+  install     Verify a source and install its plugin
+  uninstall   Remove a plugin, protecting custodial data
+  update      Refresh a plugin from its recorded source, or rebase it onto a new one
+
+Flags:
+  -h, --help   help for plugin
+      --yes    accept the displayed plugin risk without prompting
+
+Global Flags:
+      --db-path string   database to use
+      --json             JSON output
+      --read-only        refuse database, audit, and reconciliation writes
+
+Use "roca plugin [command] --help" for more information about a command.

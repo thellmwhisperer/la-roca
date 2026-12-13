@@ -1,0 +1,18 @@
+Writes one entry, `roca mcp serve` over stdio, into the runtime's own
+configuration file. Everything else in that file, comments included, is
+left exactly as it was, and the previous bytes are backed up first.
+
+Supported runtimes: claude, claude-desktop, codex, hermes, opencode, pi, zcode
+
+Usage:
+  roca mcp install <runtime> [flags]
+
+Flags:
+      --config string       the configuration file to edit
+      --executable string   the binary the entry launches (default: this executable; override with ROCA_BIN)
+  -h, --help                help for install
+
+Global Flags:
+      --db-path string   database to use
+      --json             JSON output
+      --read-only        refuse database, audit, and reconciliation writes

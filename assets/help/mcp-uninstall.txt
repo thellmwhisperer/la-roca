@@ -1,0 +1,17 @@
+The reversion `roca uninstall` performs over every runtime, available on
+its own so an operator can undo one integration without touching their data.
+
+Supported runtimes: claude, claude-desktop, codex, hermes, opencode, pi, zcode
+
+Usage:
+  roca mcp uninstall [runtime] [flags]
+
+Flags:
+      --all             withdraw from every supported runtime
+      --config string   the configuration file to edit
+  -h, --help            help for uninstall
+
+Global Flags:
+      --db-path string   database to use
+      --json             JSON output
+      --read-only        refuse database, audit, and reconciliation writes

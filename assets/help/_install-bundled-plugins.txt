@@ -1,0 +1,10 @@
+Usage:
+  roca _install-bundled-plugins [flags]
+
+Flags:
+  -h, --help   help for _install-bundled-plugins
+
+Global Flags:
+      --db-path string   database to use
+      --json             JSON output
+      --read-only        refuse database, audit, and reconciliation writes

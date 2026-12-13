@@ -1,11 +1,11 @@
 # ATM's configuration for this repository. Every key is required; an empty value is a deliberate "none".
-install: ""
+install: "make prepare"
 # Unit and contract tests; the heavier suites run in delivery through no-mistakes.
 test: make test
 typecheck: make typecheck
 lint: make lint
 test_file: make test-file DIR={dir}
-test_patterns: ["**/*_test.go", "features/**", "test/**", "testdata/**"]
+test_patterns: ["src/**/*.rs", "features/**", "tests/**", "testdata/**"]
 docs_patterns: ["**/*.md", "docs/**"]
 # Delivery runs scripts/deliver.sh: no-mistakes in the foreground without --yes, so ATM's screen paints its steps
 # with no second screen. Whoever launched the run answers each gate. Pull requests target integration, the

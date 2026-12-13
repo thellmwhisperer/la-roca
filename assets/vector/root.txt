@@ -1,0 +1,22 @@
+Optional local vector search for La Roca
+
+Usage:
+  roca-vector [flags]
+  roca-vector [command]
+
+Available Commands:
+  compact     Repack live embeddings into dense storage pages
+  completion  Generate the autocompletion script for the specified shell
+  help        Help about any command
+  ingest      Embed only new or changed chunks from declared databases
+  install     Download the embedding model and build declared sidecars in the background
+  query       Search routed database sidecars by semantic similarity
+  status      Report per-database vectorization without waiting for the model
+
+Flags:
+      --db-path string   La Roca database selected by the core CLI
+  -h, --help             help for roca-vector
+      --json             JSON output
+  -v, --version          version for roca-vector
+
+Use "roca-vector [command] --help" for more information about a command.

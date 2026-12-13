@@ -4,7 +4,7 @@ set -euo pipefail
 
 cd "$(dirname "$0")/.."
 
-versions_file="internal/distribution/release/testdata/upgrade/versions.txt"
+versions_file="testdata/upgrade/versions.txt"
 
 versions=()
 while IFS= read -r listed || [ -n "$listed" ]; do
@@ -75,7 +75,7 @@ run_roca() {
 
 run_fixture() {
   version="$1"
-  fixture="internal/distribution/release/testdata/upgrade/homes/$version.tar.gz"
+  fixture="testdata/upgrade/homes/$version.tar.gz"
   mkdir -p .tmp
   work="$(mktemp -d ".tmp/upgrade-gauntlet.${version}.XXXXXX")"
   workdirs+=("$work")

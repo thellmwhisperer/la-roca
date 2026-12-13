@@ -1,0 +1,28 @@
+Reports where the data and the configuration are, which providers this
+installation declares, which of them are available and, for the ones that
+are not, the exact command that fixes it. Local agent models authenticate
+through their own CLIs; La Roca stores no secrets.
+
+`roca doctor --report` writes a privacy-safe support snapshot for pasting
+into a chat or issue. It is read-only: it never installs plugins, never
+adopts schema, and never changes the serving marker. Interactive doctor
+also reports leftover read-only snapshot copies under the temp root and
+offers to delete the abandoned ones.
+
+Usage:
+  roca doctor [flags]
+  roca doctor [command]
+
+Available Commands:
+  repair      Apply the scoped repair a failing health check names
+
+Flags:
+  -h, --help     help for doctor
+      --report   emit a privacy-safe support snapshot for pasting into a chat or issue
+
+Global Flags:
+      --db-path string   database to use
+      --json             JSON output
+      --read-only        refuse database, audit, and reconciliation writes
+
+Use "roca doctor [command] --help" for more information about a command.

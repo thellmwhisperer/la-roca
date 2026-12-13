@@ -577,7 +577,7 @@ use the installed executable at `~/.roca/plugins/roca-playground/roca-playground
 (`roca-playground.exe` on Windows).
 For `playground` and `explore`, `--transport` leaves stdout as command output,
 while stderr carries the JSON audit envelope defined by
-[`playground.Audit`](../internal/distribution/playground/plugin.go), which core
+[playground dispatch](../src/packages/playground.rs), which core
 uses to restore diagnostics and record query metadata. Model-management verbs
 retain their live stdin, stdout and stderr. The `probe` and
 `capabilities` verbs return JSON for doctor and configuration reconciliation.

@@ -1,0 +1,18 @@
+Install a runtime's La Roca session hooks. Antigravity also receives the La Roca skills.
+
+Supported runtimes: antigravity, claude, codex, cursor, opencode, pi, zcode
+
+Usage:
+  roca hooks install [runtime] [flags]
+
+Flags:
+      --executable string             the binary the hook launches (default: this executable; override with ROCA_BIN)
+      --force                         replace an edited SYSTEM fragment
+      --handoff roca handoff latest   also inject roca handoff latest on session start
+  -h, --help                          help for install
+      --pills roca pill               also inject roca pill on session start
+
+Global Flags:
+      --db-path string   database to use
+      --json             JSON output
+      --read-only        refuse database, audit, and reconciliation writes

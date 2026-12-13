@@ -1,0 +1,23 @@
+Reads the artefact families of the agents detected on this machine, plus any
+HOME-shaped remote roots declared under [[sources.remote]], normalizes
+them into the database and refreshes the search index.
+
+Pass one extracted ChatGPT or Claude export directory to import that snapshot.
+Without a directory, only live agent sources are read.
+
+It is incremental: a file whose fingerprint has not changed is not even
+opened, so running it repeatedly is cheap and produces the same state.
+`--dry-run` reports what it would read and writes nothing.
+
+Usage:
+  roca ingest [export-directory] [flags]
+
+Flags:
+      --dry-run   report what would be read without writing anything
+  -h, --help      help for ingest
+      --verbose   add up to 100 record details with paths; the ingest log has the full run report
+
+Global Flags:
+      --db-path string   database to use
+      --json             JSON output
+      --read-only        refuse database, audit, and reconciliation writes
