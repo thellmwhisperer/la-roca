@@ -196,6 +196,21 @@ pub fn local_model(db: &Path) -> Result<PathBuf, String> {
     .map_err(|_| "the embedding model is not downloaded".to_string())?;
     Ok(path)
 }
+#[cfg(unix)]
+fn transfer(done: u64, total: u64) -> String {
+    let bytes = |n: u64| match n {
+        0..=1023 => format!("{n} B"),
+        1024..=1048575 => format!("{} KB", n >> 10),
+        1048576..=1073741823 => format!("{} MB", n >> 20),
+        _ => format!("{:.1} GB", n as f64 / (1u64 << 30) as f64),
+    };
+    let pct = if total == 0 {
+        0
+    } else {
+        u128::from(done.min(total)) * 100 / u128::from(total)
+    };
+    format!("{pct}% ({} of {})", bytes(done), bytes(total))
+}
 // Only the setup worker may acquire missing bytes. Queries never fetch.
 #[cfg(unix)]
 fn prepare_model(db: &Path) -> Result<(), String> {
@@ -210,9 +225,24 @@ fn prepare_model(db: &Path) -> Result<(), String> {
             .mode(0o600)
             .open(partial)
             .map_err(|e| e.to_string())?;
-        let status=Command::new("curl").args(["-q","--proto","=https","--proto-redir","=https","-fsSL","--max-filesize",&MODEL_BYTES.to_string(),
+        let mut child=Command::new("curl").args(["-q","--proto","=https","--proto-redir","=https","-fsSL","--max-filesize",&MODEL_BYTES.to_string(),
             "https://github.com/thellmwhisperer/la-roca/releases/download/models-v1/nomic-embed-text-v2-moe.f16.gguf"])
-            .stdout(file).status().map_err(|e|e.to_string())?;
+            .stdout(file).spawn().map_err(|e|e.to_string())?;
+        let mut seen = None;
+        let status = loop {
+            let status = child.try_wait().map_err(|e| e.to_string())?;
+            if let Ok(m) = partial.metadata() {
+                let report = transfer(m.len(), MODEL_BYTES);
+                if seen.as_ref() != Some(&report) {
+                    eprintln!("downloading model {report}");
+                    seen = Some(report);
+                }
+            }
+            if let Some(s) = status {
+                break s;
+            }
+            std::thread::sleep(std::time::Duration::from_secs(1));
+        };
         if !status.success() {
             return Err(format!("download the embedding model: {status}"));
         }

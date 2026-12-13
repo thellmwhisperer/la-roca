@@ -326,3 +326,12 @@ fn TestLaunchKeepsLiveProgressConnectedAfterLauncherReturns() {
         "{out:?}"
     );
 }
+#[test]
+fn TestPercentAndByteFormatting() {
+    for (done, want) in [(0, 0), (50, 50), (100, 100), (140, 100)] {
+        assert!(transfer(done, 100).starts_with(&format!("{want}% ")));
+    }
+    assert_eq!(transfer(10, 0), "0% (10 B of 0 B)");
+    assert_eq!(transfer(1024, MODEL_BYTES), "0% (1 KB of 913 MB)");
+    assert_eq!(transfer(1 << 30, 1 << 30), "100% (1.0 GB of 1.0 GB)");
+}

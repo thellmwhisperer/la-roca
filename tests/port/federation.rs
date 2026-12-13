@@ -1364,3 +1364,15 @@ fn TestFederatedWorkerKeepsLegacyMonolithUntilEveryDeclaredSidecarCompletes() {
         migrated(&f, row);
     }
 }
+#[test]
+fn TestCoreCLIWalkSourcesMergesFamiliesNewestFirst() {
+    let rows = ["sessions", "memories", "thinking_blocks", "exchanges"].map(
+        |kind| json!({"plugin":"fixture","alias":"main","database":kind,"tables":[table(kind)]}),
+    );
+    let mut order = vec![];
+    schedule::run(&rows,|row,job|{let f=Store::new();let name=s(&row["database"]);let day=match name{"sessions"=>19,"memories"=>20,"thinking_blocks"=>21,_=>23};f.write(&format!("CREATE TABLE {name}(id TEXT,body TEXT,created TEXT);INSERT INTO {name} VALUES ('x','{name}','2026-08-{day}')"));let mut declared=row.clone();declared["plugin"]=json!("test");declared["path"]=json!("notes.db");scan(&f.dir,&f,&declared,"",setup::MODEL,false,false,|b|job.send(b),||job.pulse())},|_,b|{order.push(b.kind);Ok(vec![vector(&b.texts[0])])},|_|Ok(())).unwrap();
+    assert_eq!(
+        order,
+        ["exchanges", "thinking_blocks", "memories", "sessions"]
+    );
+}
