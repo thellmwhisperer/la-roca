@@ -207,7 +207,7 @@ pub(super) fn persist(
     reconcile::siblings(&tx, t, records, live)?;
     if !t.remote {
         for m in &records.memories {
-            save_memory(&tx, m, &mut counts)?;
+            save_memory(&tx, m, &mut counts, t.observed_project)?;
         }
     }
     if t.kind == "hermes_memory" && !t.remote {
@@ -237,12 +237,18 @@ pub(super) fn persist(
     tx.commit()?;
     Ok(counts)
 }
-fn save_memory(db: &Connection, m: &Memory, counts: &mut Value) -> rusqlite::Result<()> {
+fn save_memory(
+    db: &Connection,
+    m: &Memory,
+    counts: &mut Value,
+    observed: bool,
+) -> rusqlite::Result<()> {
     save_memory_with_origin(
         db,
         m,
         counts,
         if m.agent == "hermes" { "agent" } else { "cron" },
+        observed,
     )
 }
 fn save_memory_with_origin(
@@ -250,6 +256,7 @@ fn save_memory_with_origin(
     m: &Memory,
     counts: &mut Value,
     origin: &str,
+    observed: bool,
 ) -> rusqlite::Result<()> {
     if m.content.is_empty() {
         return Ok(());
@@ -266,7 +273,10 @@ fn save_memory_with_origin(
             && !incoming.is_empty()
             && incoming.as_bytes() < updated.as_bytes();
         if stale
-            || (content == m.content && !latest && !(project.is_empty() && !m.project.is_empty()))
+            || (content == m.content
+                && !latest
+                && !((project.is_empty() || (observed && project != m.project))
+                    && !m.project.is_empty()))
         {
             "memories_unchanged"
         } else {

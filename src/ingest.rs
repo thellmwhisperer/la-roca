@@ -334,11 +334,35 @@ fn perform(
         inc(&mut out["files_excluded"], 1);
         file_status(&mut out, "excluded", t.reason);
         skip(&mut out, &t.path, t.reason);
-        category(
-            &mut out["coverage"]["records"]["excluded"],
-            json!({"reason":t.reason}),
-        );
-        discard(&mut out, t, Discard::new(0, t.reason, true));
+        let count = if t.kind == "grok_memtrace" {
+            use std::io::BufRead;
+            let lines = fs::File::open(&t.path).and_then(|f| {
+                std::io::BufReader::new(f)
+                    .split(b'\n')
+                    .try_fold(0usize, |n, line| {
+                        Ok(n + usize::from(!line?.trim_ascii().is_empty()))
+                    })
+            });
+            lines.unwrap_or_else(|e| {
+                push(
+                    &mut out["warnings"],
+                    json!(format!(
+                        "Grok memtrace {:?} record count is unavailable: {e}",
+                        t.path
+                    )),
+                );
+                1
+            })
+        } else {
+            1
+        };
+        for _ in 0..count {
+            category(
+                &mut out["coverage"]["records"]["excluded"],
+                json!({"reason":t.reason}),
+            );
+            discard(&mut out, t, Discard::new(0, t.reason, true));
+        }
     }
     let mut read_state = true;
     if dry

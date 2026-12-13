@@ -162,6 +162,7 @@ pub struct Target {
     pub agent: &'static str,
     pub kind: &'static str,
     pub project: String,
+    pub observed_project: bool,
     pub machine: String,
     pub reason: &'static str,
     pub remote: bool,

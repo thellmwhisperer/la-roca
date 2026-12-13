@@ -306,14 +306,17 @@ fn first_claude_cwd(reader: impl std::io::BufRead) -> Option<String> {
         (!metadata_project(cwd).is_empty()).then(|| cwd.into())
     })
 }
-fn claude_project(dir: &Path, names: &[PathBuf], workspace: &[String], projects: &Value) -> String {
+fn observed_project(names: &[PathBuf]) -> Option<String> {
     for file in names {
         if let Ok(fd) = fs::File::open(file)
             && let Some(cwd) = first_claude_cwd(std::io::BufReader::new(fd))
         {
-            return metadata_project(&cwd);
+            return Some(metadata_project(&cwd));
         }
     }
+    None
+}
+fn claude_project(dir: &Path, workspace: &[String], projects: &Value) -> String {
     let name = dir.file_name().unwrap_or_default().to_string_lossy();
     if encoded_absolute(&name)
         && let Some(known) = projects.as_object()
@@ -527,7 +530,10 @@ impl Plan {
                 }
                 continue;
             }
-            let project = claude_project(&dir, &names, &self.workspace, &projects["projects"]);
+            let cwd = observed_project(&names);
+            let observed = cwd.is_some();
+            let project =
+                cwd.unwrap_or_else(|| claude_project(&dir, &self.workspace, &projects["projects"]));
             if project.is_empty() && !all.is_empty() {
                 ambiguous += 1;
             }
@@ -571,6 +577,9 @@ impl Plan {
                     &project,
                     reason,
                 );
+                if reason.is_empty() {
+                    self.targets.last_mut().unwrap().observed_project = observed;
+                }
             }
         }
         if ambiguous > 0 {
@@ -645,6 +654,19 @@ impl Plan {
                         "",
                     );
                 }
+            }
+            for path in files(&r["grok_memtrace"], false)
+                .into_iter()
+                .filter(|p| p.extension().is_some_and(|x| x == "jsonl"))
+            {
+                self.add(
+                    "grok_memtrace_files",
+                    "grok",
+                    "grok_memtrace",
+                    path,
+                    "",
+                    "Grok process memory telemetry is not conversation content",
+                );
             }
             if !r["grok_memory_v2"].is_dir() && r["grok_sessions"].exists() {
                 *self.scanned.entry("grok_memory_files".into()).or_default() += 1;

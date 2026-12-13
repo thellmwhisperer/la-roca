@@ -1307,3 +1307,195 @@ fn TestOrphanSiblingFoldEveryAgent() {
         }
     }
 }
+
+const MANIFEST: &str = ".claude/projects/-w-demo/memory/MEMORY.md";
+const NOTE: &str = ".claude/projects/-w-demo/memory/note.md";
+fn reason_count(rows: &Value, reason: &str) -> u64 {
+    rows.as_array()
+        .into_iter()
+        .flatten()
+        .filter(|r| r["reason"] == reason)
+        .map(|r| r["count"].as_u64().unwrap())
+        .sum()
+}
+#[test]
+fn TestClaudeMemoryManifestIsCoverageEvidenceNotCorpus() {
+    let h = matrix();
+    h.file(MANIFEST, "- [present](note.md)\n- [missing](missing.md)\n");
+    let r = run(&h);
+    assert_eq!(r["scanned"]["claude_memory_files"], 2);
+    let c = &r["coverage"];
+    assert_ne!(c["files"]["seen"], 0);
+    assert_eq!(
+        reason_count(
+            &c["files"]["skip_reasons"],
+            "Claude memory completeness manifest is not corpus content"
+        ),
+        1
+    );
+    assert_eq!(
+        reason_count(
+            &c["gaps"],
+            "Claude memory manifest link is absent from disk"
+        ),
+        1
+    );
+    assert_eq!(
+        h.count(r##"memories WHERE content LIKE '%[present](note.md)%'"##),
+        0
+    );
+}
+#[test]
+fn TestManifestReportsAContentFileMarkedSeenWithoutALandedMemory() {
+    let h = matrix();
+    run(&h);
+    let db = h.corpus();
+    let path = h.0.join(NOTE);
+    assert_eq!(
+        db.execute(
+            "DELETE FROM memories WHERE json_extract(metadata,'$.file_path')=?",
+            [path.to_str().unwrap()]
+        )
+        .unwrap(),
+        1
+    );
+    assert_eq!(db.query_row("SELECT count(*) FROM ingest_file_state WHERE path=? AND coalesce(last_error,'')='' AND fingerprint<>''",[path.to_str().unwrap()],|r|r.get::<_,i64>(0)).unwrap(),1);
+    let r = run(&h);
+    assert_eq!(r["files_read"], 0);
+    assert_eq!(
+        reason_count(
+            &r["coverage"]["gaps"],
+            "Claude memory manifest link is absent from corpus"
+        ),
+        1
+    );
+}
+#[test]
+fn TestDryRunReportsAbsentDiskManifestLinksWithoutCorpusTables() {
+    let h = matrix();
+    h.file(MANIFEST, "- [missing](missing.md)\n");
+    h.corpus()
+        .execute_batch("DROP TABLE memories;DROP TABLE ingest_file_state;DROP TABLE sessions;")
+        .unwrap();
+    let r = h.run(&["ingest", "web", "--dry-run"]);
+    assert_eq!(
+        reason_count(
+            &r["coverage"]["gaps"],
+            "Claude memory manifest link is absent from disk"
+        ),
+        1
+    );
+}
+fn attributed(h: &Home) -> String {
+    let cwd =
+        h.0.join(".treehouse/Here comes the sun")
+            .to_string_lossy()
+            .into_owned();
+    let encoded = cwd
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+        .collect::<String>();
+    let path = h.file(
+        &format!(".claude/projects/{encoded}/memory/fact.md"),
+        "---\nname: fact\ntype: project\n---\nA synthetic attributed fact.\n",
+    );
+    h.file(".claude.json", json!({"projects":{cwd:{}}}).to_string());
+    path.to_string_lossy().into_owned()
+}
+fn memory_project(h: &Home, path: &str) -> String {
+    h.corpus()
+        .query_row(
+            "SELECT project FROM memories WHERE json_extract(metadata,'$.file_path')=?",
+            [path],
+            |r| r.get(0),
+        )
+        .unwrap()
+}
+#[test]
+fn TestClaudeConfigAttributesExistingMemoriesOnANormalIngest() {
+    let h = matrix();
+    let path = attributed(&h);
+    let r = run(&h);
+    assert_ne!(r["sources"]["claude"]["memories_inserted"], 0);
+    assert_eq!(memory_project(&h, &path), "Here comes the sun");
+}
+fn unmark(h: &Home, path: &str, project: Option<&str>) {
+    let db = h.corpus();
+    assert_eq!(
+        db.execute(
+            "UPDATE memories SET project=? WHERE json_extract(metadata,'$.file_path')=?",
+            params![project, path]
+        )
+        .unwrap(),
+        1
+    );
+    assert_eq!(
+        db.execute(
+            r##"UPDATE ingest_file_state
+				SET fingerprint = replace(fingerprint, ':parser:claude-memory-v2', '') WHERE path = ?"##,
+            [path]
+        )
+        .unwrap(),
+        1
+    );
+}
+#[test]
+fn TestAReReadRestoresAClaudeMemoryProjectFromSessionCwd() {
+    for from in [None, Some("stale")] {
+        let h = matrix();
+        run(&h);
+        let path = h.0.join(NOTE).to_string_lossy().into_owned();
+        unmark(&h, &path, from);
+        assert_eq!(run(&h)["sources"]["claude"]["memories_updated"], 1);
+        assert_eq!(memory_project(&h, &path), "demo");
+    }
+}
+#[test]
+fn TestFallbackAttributionDoesNotClobberAnExistingClaudeMemoryProject() {
+    let h = matrix();
+    let path = attributed(&h);
+    run(&h);
+    assert_eq!(memory_project(&h, &path), "Here comes the sun");
+    unmark(&h, &path, Some("stale"));
+    run(&h);
+    assert_eq!(memory_project(&h, &path), "stale");
+}
+const EXCLUDED: &str = "Grok process memory telemetry is not conversation content";
+#[test]
+fn TestCoverageAccountsForEverySeenFileAndGrokMemtraceRecord() {
+    let h = matrix();
+    h.file(
+        ".grok/memtrace/trace.jsonl",
+        "{\"kind\":\"start\"}\n{\"kind\":\"sample\"}\n{\"kind\":\"purge\"}\n",
+    );
+    let r = run(&h);
+    let c = &r["coverage"];
+    let files = &c["files"];
+    let num = |key: &str| files[key].as_i64().unwrap();
+    assert_eq!(num("seen"), num("ingested") + num("skipped"));
+    assert_eq!(files["claimed"], r["files_read"]);
+    assert_eq!(reason_count(&files["skip_reasons"], EXCLUDED), 1);
+    assert_eq!(reason_count(&c["records"]["excluded"], EXCLUDED), 3);
+    for row in ["store", "extracted"] {
+        assert_eq!(c["opencode"][row]["sessions"], 1);
+    }
+}
+#[test]
+fn TestMemtraceRecordCountDistinguishesEmptyAndLargeFiles() {
+    for (data, want) in [
+        (String::new(), 0),
+        (
+            json!({"kind":"sample","payload":"x".repeat(70_000)}).to_string(),
+            1,
+        ),
+    ] {
+        let h = matrix();
+        h.file(".grok/memtrace/trace.jsonl", data);
+        let r = run(&h);
+        assert_eq!(
+            reason_count(&r["coverage"]["records"]["excluded"], EXCLUDED),
+            want
+        );
+        assert_eq!(reason_count(&r["discard_summary"], EXCLUDED), want);
+    }
+}

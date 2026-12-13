@@ -127,7 +127,7 @@ fn TestProjectFromMetadataCwdIgnoresTheVendorsSessionRoot() {
 fn TestProjectFromPathDecodesTheDirectoryTheFileLivesIn() {
     let p = Path::new("/fixture/u/.claude/projects/-w-demo/session.jsonl");
     assert_eq!(
-        claude_project(p.parent().unwrap(), &[], &["/w".into()], &Value::Null),
+        claude_project(p.parent().unwrap(), &["/w".into()], &Value::Null),
         "demo"
     );
 }

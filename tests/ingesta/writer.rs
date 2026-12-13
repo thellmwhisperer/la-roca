@@ -283,7 +283,7 @@ fn TestMemoryCheckConstraintRemainsAWriteError() {
         metadata: json!({"_cron_source":"fixture","file_path":"invalid-origin"}),
         ..Memory::default()
     };
-    let err = save_memory_with_origin(&db, &memory, &mut counts, "invalid").unwrap_err();
+    let err = save_memory_with_origin(&db, &memory, &mut counts, "invalid", false).unwrap_err();
     assert!(err.to_string().contains("CHECK constraint failed"));
     assert_eq!(counts["memories_unchanged"], 0);
     assert_eq!(count(&db, "memories"), 0);
