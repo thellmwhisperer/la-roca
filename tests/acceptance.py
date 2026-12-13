@@ -55,3 +55,44 @@ with tempfile.TemporaryDirectory(dir=root / ".scratch", prefix="cli") as directo
     run("doctor")
     run("health")
     print("Store, search, SQL, hooks, cron and health passed")
+
+    # The last four fixes in the reference checkout also apply after migration.
+    assert b"read-only mode" in run("--read-only", "init", fail=True)
+    assert data("exec", sql)["rows"][0]["total"] == 2
+    prefix = home / "foreign"
+    prefix.mkdir()
+    foreign = prefix / "roca"
+    before = b"#!/bin/sh\necho unrelated\n"
+    foreign.write_bytes(before)
+    foreign.chmod(0o700)
+    refused = subprocess.run(["/bin/sh", root / "install.sh", "--prefix", prefix, "--force"],
+                             cwd=home, env=dict(env, ROCA_GITHUB_API="https://127.0.0.1:1"),
+                             input=b"", capture_output=True, timeout=15)
+    assert refused.returncode and b"not a La Roca binary" in refused.stderr
+    assert foreign.read_bytes() == before
+
+    folder = home / ".roca"
+    (folder / "config.toml").write_text("[features]\nartifact_refresh=true\n")
+    run("hooks", "install", "claude")
+    run("skill", "install", "codex")
+    registry = folder / "artifacts.json"
+    records = json.loads(registry.read_text())
+    skill = home / ".codex/skills/roca"
+    shared = home / ".claude/skills/roca"
+    shared.parent.mkdir(parents=True, exist_ok=True)
+    shared.symlink_to(skill, target_is_directory=True)
+    original = next(row for row in records["artifacts"] if row["path"] == str(skill / "SKILL.md"))
+    records["artifacts"].append(dict(original, runtime="claude", path=str(shared / "SKILL.md"),
+                                      installed_version="v0.9.0", system_sha256="0"*64))
+    registry.write_text(json.dumps(records))
+    assert not data("_artifacts", "--executable", binary)["diverged"]
+    current = json.loads(registry.read_text())["artifacts"]
+    matches = [r for r in current if r["path"] in (str(skill / "SKILL.md"), str(shared / "SKILL.md"))]
+    assert len(matches) == 2 and all(row["system_sha256"] == original["system_sha256"] for row in matches)
+    assert all(row["installed_version"] == data("version")["version"] for row in matches)
+    (folder / "prompt.md").unlink()
+    (home / ".claude/settings.json").write_text("{}")
+    first = data("_artifacts", "--executable", binary)["diverged"]
+    assert len(first) == 2 and all(row["missing"] for row in first), first
+    assert not data("_artifacts", "--executable", binary)["diverged"]
+    print("Read-only init, foreign binary, shared skill and deleted artifacts passed")
