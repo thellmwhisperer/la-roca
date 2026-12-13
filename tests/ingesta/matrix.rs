@@ -416,7 +416,7 @@ fn report(h: &Home) -> Value {
 fn sidecar_error(h: &Home) -> Option<Value> {
     use std::os::unix::fs::PermissionsExt;
     let path = h.0.join("cowork/cw.json");
-    fs::set_permissions(&path, fs::Permissions::from_mode(0)).unwrap();
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o000)).unwrap();
     if fs::read(path).is_ok() {
         return None;
     }

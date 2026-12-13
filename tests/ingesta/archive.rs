@@ -69,16 +69,20 @@ fn original(db: &Connection) {
 		(12, 'divergent', 1, 'Write', 'core params', 0, NULL, 'proactive')"##,
     )
     .unwrap();
+    shared_thought(db);
+    db.execute_batch("INSERT INTO thinking_blocks(id,session_id,exchange_number,position_in_session,depth,caution_ratio,word_count,is_after_compaction,full_text)
+      VALUES(2, 'divergent', 1, 1.0, 'deep', 0.2, 2, 0, 'core thought')").unwrap();
+    file(db, "/shared/transcript", "core-older");
+    file(db, "/core/transcript", "core-only");
+}
+fn shared_thought(db: &Connection) {
     db.execute_batch(
         r##"INSERT INTO thinking_blocks
 		(id, session_id, exchange_number, position_in_session, depth, caution_ratio,
 		 word_count, is_after_compaction, full_text) VALUES
-		(1, 'exact', 1, 1.0, 'medium', 0.1, 2, 0, 'sharedthought'),
-		(2, 'divergent', 1, 1.0, 'deep', 0.2, 2, 0, 'core thought')"##,
+		(1, 'exact', 1, 1.0, 'medium', 0.1, 2, 0, 'sharedthought')"##,
     )
     .unwrap();
-    file(db, "/shared/transcript", "core-older");
-    file(db, "/core/transcript", "core-only");
 }
 fn existing(db: &Connection) {
     seed(db, "exact", "exact title");
@@ -102,13 +106,7 @@ fn existing(db: &Connection) {
 		(99, 'exact', 1, 'Read', 'shared params', 0, NULL, 'responsive')"##,
     )
     .unwrap();
-    db.execute_batch(
-        r##"INSERT INTO thinking_blocks
-		(id, session_id, exchange_number, position_in_session, depth, caution_ratio,
-		 word_count, is_after_compaction, full_text) VALUES
-		(1, 'exact', 1, 1.0, 'medium', 0.1, 2, 0, 'sharedthought')"##,
-    )
-    .unwrap();
+    shared_thought(db);
     file(db, "/shared/transcript", "corpus-newer");
     file(db, "/corpus/transcript", "corpus-only");
 }

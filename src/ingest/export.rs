@@ -380,7 +380,6 @@ fn claude(doc: &Value, design: bool, offset: usize, r: &mut Records) {
         ses.project = s(&doc["project"]["uuid"]).into();
         ses.meta["project_uuid"] = json!(ses.project);
         ses.meta["project_name"] = doc["project"]["name"].clone();
-    } else {
     }
     ses.meta = clean(ses.meta);
     let messages = list(&doc[if design { "messages" } else { "chat_messages" }]);

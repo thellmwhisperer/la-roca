@@ -69,10 +69,10 @@ impl Registration {
         (accepted, warnings)
     }
     pub fn detects(&self, path: &Path, agent: &str, source_type: &str, content: &[u8]) -> bool {
-        if !agent.is_empty()
-            && agent != self.agent
-            && !(self.name == "subagent" && agent == "claude-code")
-            && !(self.name == "session_metadata" && agent == "cowork")
+        if !(agent.is_empty()
+            || agent == self.agent
+            || self.name == "subagent" && agent == "claude-code"
+            || self.name == "session_metadata" && agent == "cowork")
         {
             return false;
         }
