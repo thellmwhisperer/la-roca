@@ -158,6 +158,8 @@ fn resilience() {
     let inputs = [
         "concurrent alpha memory about lions",
         "concurrent beta memory about tigers",
+        "concurrent gamma memory about bears",
+        "concurrent delta memory about wolves",
     ];
     let writers = inputs.map(|s| {
         h.cmd(&[

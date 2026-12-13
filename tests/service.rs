@@ -26,7 +26,8 @@ fn text(raw: &[u8]) -> String {
 fn passed(out: Output) -> String {
     assert!(
         out.status.success(),
-        "stderr: {}\nstdout: {}",
+        "status: {}\nstderr: {}\nstdout: {}",
+        out.status,
         text(&out.stderr),
         text(&out.stdout)
     );

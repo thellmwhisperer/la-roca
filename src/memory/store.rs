@@ -18,6 +18,20 @@ pub(crate) fn guide(s: String) -> String {
     }
 }
 
+// Keep the migration lock through connection close. Concurrent store
+// processes otherwise race between inspecting the layer registry's WAL
+// and opening it, while the last writer checkpoints and removes the WAL.
+fn open_store(paths: &Paths) -> Result<(Option<std::fs::File>, Connection)> {
+    let guard = if paths.data.is_dir() {
+        let file = crate::audit::prepare(paths).map_err(|e| e.to_string())?;
+        file.lock().map_err(|e| e.to_string())?;
+        Some(file)
+    } else {
+        None
+    };
+    Ok((guard, db::open(paths, false, true)?))
+}
+
 pub(super) fn cli(paths: &Paths, a: &Args, json: bool, ro: bool) -> Result<()> {
     let missing = ["content", "layer"]
         .iter()
@@ -28,11 +42,13 @@ pub(super) fn cli(paths: &Paths, a: &Args, json: bool, ro: bool) -> Result<()> {
         return Err(format!("required flag(s) {} not set", missing.join(", ")));
     }
     writable(ro, "store").map_err(guide)?;
-    let mut conn = db::open(paths, false, true)?;
+    let (_guard, mut conn) = open_store(paths)?;
     let metadata = parse_metadata(a.get("metadata"))
         .map_err(|e| format!("--metadata is not a JSON object: {e}"))?;
     let by = Author::cli(a.get("agent"), a.get("model"));
     let result = write(&mut conn, paths, a, metadata, &by).map_err(guide)?;
+    drop(conn);
+    drop(_guard);
     if json {
         print_json(&result.value(&by));
     } else {
@@ -100,7 +116,7 @@ fn store_request(paths: &Paths, input: &Value, by: &Author, ro: bool) -> Result<
     } else {
         input["metadata"].clone()
     };
-    let mut conn = db::open(paths, false, true)?;
+    let (_guard, mut conn) = open_store(paths)?;
     write(&mut conn, paths, &a, metadata, by).map_err(guide)
 }
 
