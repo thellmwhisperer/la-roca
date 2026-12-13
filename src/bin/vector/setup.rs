@@ -11,7 +11,7 @@ fn absolute(s: &str) -> Result<PathBuf, String> {
 }
 impl Directories {
     pub fn resolve(db: &str, explicit: &str) -> Result<Self, String> {
-        let home = PathBuf::from(env::var_os("HOME").unwrap_or_default());
+        let home = roca::home();
         let root = env::var("ROCA_VECTOR_PLUGIN_ROOT").unwrap_or_default();
         let root = if !root.trim().is_empty() {
             absolute(root.trim())?

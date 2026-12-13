@@ -35,13 +35,15 @@ fn payload() -> Option<PathBuf> {
     {
         return Some(PathBuf::from(path.trim()));
     }
-    let adjacent = env::current_exe().ok()?.with_file_name("roca-vector");
+    let adjacent = env::current_exe()
+        .ok()?
+        .with_file_name(roca::VECTOR_PROGRAM);
     if adjacent.is_file() {
         return Some(adjacent);
     }
     env::split_paths(&env::var_os("PATH")?)
         .filter(|d| d.is_absolute())
-        .map(|d| d.join("roca-vector"))
+        .map(|d| d.join(roca::VECTOR_PROGRAM))
         .find(|path| {
             path.metadata()
                 .is_ok_and(|m| m.is_file() && m.mode() & 0o111 != 0)

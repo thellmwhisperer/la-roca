@@ -204,7 +204,7 @@ pub(super) fn run(c: &Invocation, path: &Path, ro: bool) -> std::result::Result<
     print_json(&v);
     Ok(())
 }
-use roca::platform::fs::MetadataExt;
+
 use rusqlite::{TransactionBehavior, params};
 
 const REMAPS: [(&str, &str, &str, &str, &str); 4] = [
@@ -431,9 +431,7 @@ fn write(c: &Invocation, path: &Path) -> Result<Value> {
     let expected = required("expected-manifest")?;
     let run = required("run-id")?;
     let backup = Path::new(required("backup")?);
-    let orig = path.metadata()?;
-    let b = backup.metadata()?;
-    if (orig.dev(), orig.ino()) == (b.dev(), b.ino()) {
+    if roca::still_same(&std::fs::File::open(backup)?, path)? {
         return Err("backup must be independent".into());
     }
     if let Some(sha) = c.flag("backup-sha256") {

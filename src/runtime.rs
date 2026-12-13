@@ -21,7 +21,7 @@ pub fn read(path: &Path) -> Result<Option<String>> {
     let mut text = String::new();
     match fs::OpenOptions::new()
         .read(true)
-        .custom_flags(roca::NOFOLLOW)
+        .custom_flags(roca::NOFOLLOW | roca::NONBLOCK)
         .open(path)
     {
         Ok(mut file) => {

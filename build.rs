@@ -65,4 +65,9 @@ fn main() {
         }
     }
     link("-lm");
+    // GCC emits out-of-line atomic helpers on AArch64. Resolve them after
+    // the static ggml archives, even when rustc links with -nodefaultlibs.
+    if !apple && env::var("CARGO_CFG_TARGET_ARCH").unwrap() == "aarch64" {
+        link("-lgcc");
+    }
 }

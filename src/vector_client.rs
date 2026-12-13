@@ -5,8 +5,10 @@ fn string(v: &Value) -> &str {
     v.as_str().unwrap_or_default()
 }
 
+#[cfg(unix)]
+use roca::platform::fs::MetadataExt;
 use roca::platform::{
-    fs::{DirBuilderExt, MetadataExt, OpenOptionsExt},
+    fs::{DirBuilderExt, OpenOptionsExt},
     net::UnixStream,
     process::CommandExt,
 };

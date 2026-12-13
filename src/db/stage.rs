@@ -1,7 +1,7 @@
 //! Temporary plugin directories belong to a single writer. Their newest
 //! descendant, not just the directory mtime, determines when they are stale.
 use super::*;
-use roca::platform::fs::MetadataExt;
+
 use std::{
     collections::BTreeMap,
     fs::{File, OpenOptions, TryLockError},
@@ -9,11 +9,7 @@ use std::{
     time::SystemTime,
 };
 
-const PROGRAM: &str = if cfg!(windows) {
-    "roca-vector.exe"
-} else {
-    "roca-vector"
-};
+use roca::VECTOR_PROGRAM as PROGRAM;
 const VECTOR: &str = "roca-vector";
 const PLUGINS: [&str; 4] = ["roca-ops", "roca-corpus", "roca-cron", VECTOR];
 const MAX_AGE: Duration = Duration::from_secs(3600);
@@ -62,10 +58,7 @@ fn leftover(path: &Path) -> PathBuf {
     path.to_owned()
 }
 fn same(file: &File, path: &Path) -> bool {
-    match (file.metadata(), fs::symlink_metadata(path)) {
-        (Ok(a), Ok(b)) => a.ino() == b.ino() && a.dev() == b.dev(),
-        _ => false,
-    }
+    roca::still_same(file, path).unwrap_or(false)
 }
 fn inspect(path: &Path, remove: bool) -> Option<Value> {
     let mut report = Inventory::default();
@@ -240,10 +233,8 @@ fn start_id(pid: i32) -> Option<String> {
     let boot = fs::read_to_string("/proc/sys/kernel/random/boot_id").ok()?;
     Some(format!("{}:{ticks}", boot.trim()))
 }
-#[cfg(not(any(target_os = "linux", target_os = "macos")))]
-fn start_id(_: i32) -> Option<String> {
-    None
-}
+#[cfg(windows)]
+use roca::platform::process_start as start_id;
 
 struct Worker {
     path: PathBuf,

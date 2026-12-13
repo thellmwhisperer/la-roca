@@ -2,7 +2,9 @@
 //! its last entry disappears. Never recurse through a symbolic link.
 use crate::{Invocation, Paths, audit, capture, packages, print_json, session::skills};
 use chrono::{NaiveDate, NaiveDateTime, Utc};
-use roca::platform::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
+#[cfg(unix)]
+use roca::platform::fs::PermissionsExt;
+use roca::platform::fs::{MetadataExt, OpenOptionsExt};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{

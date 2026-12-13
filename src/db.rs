@@ -41,7 +41,7 @@ pub struct Paths {
 
 impl Paths {
     pub fn resolve(flag: Option<&str>) -> Res<Self> {
-        let home = PathBuf::from(env::var_os("HOME").unwrap_or_default());
+        let home = roca::home();
         let mut state = home.join(".roca");
         let named = flag
             .filter(|p| !p.is_empty())

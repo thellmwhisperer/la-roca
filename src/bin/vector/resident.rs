@@ -8,8 +8,10 @@ use super::{
 };
 
 use roca::platform::fs::OpenOptionsExt;
+#[cfg(unix)]
+use roca::platform::fs::PermissionsExt;
 use roca::platform::{
-    fs::{DirBuilderExt, MetadataExt, PermissionsExt},
+    fs::{DirBuilderExt, MetadataExt},
     net::{UnixListener, UnixStream},
 };
 use serde_json::{Value, json};
@@ -300,7 +302,7 @@ pub(super) fn query(
         .or_else(|| {
             env::current_exe()
                 .ok()
-                .filter(|p| p.file_name().is_some_and(|v| v == "roca-vector"))
+                .filter(|p| p.file_name().is_some_and(|v| v == roca::VECTOR_PROGRAM))
                 .map(|p| p.into_os_string())
         });
     let result = if allow_resident

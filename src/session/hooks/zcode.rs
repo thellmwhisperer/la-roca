@@ -1,5 +1,7 @@
 use super::*;
-use roca::platform::fs::{OpenOptionsExt, PermissionsExt};
+use roca::platform::fs::OpenOptionsExt;
+#[cfg(unix)]
+use roca::platform::fs::PermissionsExt;
 use std::path::PathBuf;
 
 const FILE: &str = "files.zcode-hook-wrapper";

@@ -2,8 +2,10 @@
 //! the resident, and only requests explicitly refused as unexecuted can retry.
 use super::*;
 use crate::{db, escape};
+#[cfg(unix)]
+use roca::platform::fs::PermissionsExt;
 use roca::platform::{
-    fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt},
+    fs::{DirBuilderExt, MetadataExt, OpenOptionsExt},
     net::{UnixListener, UnixStream},
     process::CommandExt,
 };

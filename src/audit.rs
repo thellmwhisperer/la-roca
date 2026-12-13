@@ -124,7 +124,6 @@ pub(crate) fn append_existing(paths: &Paths, stream: &str, v: Value) -> std::io:
 }
 
 fn append_in(dir: &std::path::Path, stream: &str, mut v: Value) -> std::io::Result<()> {
-    use roca::platform::fs::MetadataExt;
     clean(&mut v);
     let path = dir.join(".roca.lock");
     let lock = OpenOptions::new()
@@ -132,9 +131,7 @@ fn append_in(dir: &std::path::Path, stream: &str, mut v: Value) -> std::io::Resu
         .custom_flags(roca::NOFOLLOW)
         .open(&path)?;
     lock.lock()?;
-    let held = lock.metadata()?;
-    let current = std::fs::metadata(path)?;
-    if (held.dev(), held.ino()) != (current.dev(), current.ino()) {
+    if !roca::still_same(&lock, &path)? {
         return Err(std::io::ErrorKind::NotFound.into());
     }
     let mut f = OpenOptions::new()

@@ -32,6 +32,10 @@ fn neighbors(p: &Paths) -> Vec<(String, PathBuf)> {
             else {
                 continue;
             };
+            #[cfg(windows)]
+            let Some(name) = name.strip_suffix(".exe").map(str::to_owned) else {
+                continue;
+            };
             if name.is_empty() || name == "vector" && !vector {
                 continue;
             }
@@ -52,7 +56,10 @@ pub fn companion(p: &Paths, name: &str) -> Option<PathBuf> {
     if name.contains('/') || name.is_empty() {
         return None;
     }
-    let bin = p.home.join(".local/bin").join(format!("roca-{name}"));
+    let bin = p
+        .home
+        .join(".local/bin")
+        .join(format!("roca-{name}{}", std::env::consts::EXE_SUFFIX));
     if bin.is_file() && bin.metadata().ok()?.permissions().mode() & 0o111 != 0 {
         return Some(bin);
     }

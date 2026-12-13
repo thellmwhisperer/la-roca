@@ -5,7 +5,7 @@ use crate::{
     db::{self, Paths},
     distribution, escape, print_json,
 };
-use roca::platform::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt};
+use roca::platform::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{
@@ -50,7 +50,7 @@ fn safe_file(name: &str) -> bool {
 fn open(path: &Path) -> Result<File> {
     let f = OpenOptions::new()
         .read(true)
-        .custom_flags(roca::NOFOLLOW)
+        .custom_flags(roca::NOFOLLOW | roca::NONBLOCK)
         .open(path)
         .map_err(|e| {
             if path.symlink_metadata().is_ok_and(|m| m.is_file()) {
@@ -455,9 +455,7 @@ fn preserve(old: &Path, stage: &Path, name: &str, optional: bool) -> Result<()> 
     let file = open(&from)?;
     let to = stage.join(name);
     fs::hard_link(&from, &to).map_err(err)?;
-    let src = file.metadata().map_err(err)?;
-    let dst = to.symlink_metadata().map_err(err)?;
-    if src.ino() != dst.ino() || src.dev() != dst.dev() {
+    if !roca::still_same(&file, &to).map_err(err)? {
         return Err(format!("source changed while preserving {name}"));
     }
     Ok(())

@@ -111,12 +111,7 @@ fn run(mut args: Vec<String>) -> Result<(), String> {
         env::var("ROCA_DB_PATH")
             .ok()
             .filter(|v| !v.trim().is_empty())
-            .unwrap_or_else(|| {
-                PathBuf::from(env::var_os("HOME").unwrap_or_default())
-                    .join(".roca/roca.db")
-                    .display()
-                    .to_string()
-            })
+            .unwrap_or_else(|| roca::home().join(".roca/roca.db").display().to_string())
     } else {
         db
     };
