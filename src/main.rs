@@ -497,3 +497,7 @@ mod format_contract;
 #[cfg(test)]
 #[path = "../tests/port/lab.rs"]
 mod port_lab;
+
+#[cfg(test)]
+#[path = "../tests/cli/internal.rs"]
+mod cli_contracts;

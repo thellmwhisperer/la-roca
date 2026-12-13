@@ -420,8 +420,7 @@ fn install(
                 }
             }
             Err(_) => {
-                if name == "roca-semantica" || !current.starts_with(&format!("---\nname: {name}\n"))
-                {
+                if name != "roca" || !current.starts_with("---\nname: roca\n") {
                     user = current
                 }
             }

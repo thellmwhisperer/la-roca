@@ -7,6 +7,7 @@ pub(crate) fn catalog(paths: &Paths) -> String {
             == Some("cutover")
     });
     let mut body = concat!(include_str!("skills/catalog-header.md"), "\n").to_owned();
+    let mut notes = std::collections::BTreeSet::new();
     let mut names = fs::read_dir(&paths.plugins)
         .into_iter()
         .flatten()
@@ -15,10 +16,14 @@ pub(crate) fn catalog(paths: &Paths) -> String {
         .collect::<Vec<_>>();
     names.sort();
     for root in names {
-        let Ok(bytes) = fs::read(root.join("plugin.json")) else {
-            continue;
-        };
-        let Ok(mut plugin) = serde_json::from_slice::<Value>(&bytes) else {
+        let mut plugin = if let Ok(bytes) = fs::read(root.join("plugin.json")) {
+            let Ok(doc) = serde_json::from_slice::<Value>(&bytes) else {
+                continue;
+            };
+            doc
+        } else if root.join("semantic.yaml").is_file() && root.join("plugin.db").is_file() {
+            json!({"name":root.file_name().and_then(|s|s.to_str()).unwrap_or_default()})
+        } else {
             continue;
         };
         // Single-database packages (including cron) keep the description in
@@ -40,6 +45,9 @@ pub(crate) fn catalog(paths: &Paths) -> String {
                 .iter()
                 .find(|d| d["database"] == key)
             else {
+                if plugin["semantic"]["databases"].is_array() {
+                    notes.insert(format!("- plugin {name} is unavailable: semantic layer does not match its database\n"));
+                }
                 continue;
             };
             let vecs = list(&plugin["vector"]["databases"])
@@ -88,6 +96,12 @@ pub(crate) fn catalog(paths: &Paths) -> String {
                 questions(&mut body, "Questions", &table["questions"]);
                 body.push('\n');
             }
+        }
+    }
+    if !notes.is_empty() {
+        body.push_str("## Not currently queryable\n\n");
+        for note in notes {
+            body.push_str(&note);
         }
     }
     body

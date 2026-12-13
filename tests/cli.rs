@@ -157,3 +157,40 @@ impl Home {
         child.wait_with_output().unwrap()
     }
 }
+#[path = "cli/skills.rs"]
+mod skills;
+impl Home {
+    fn init(&self) -> String {
+        self.ok(&[
+            "init",
+            "--db-path",
+            self.path(".roca/roca.db").to_str().unwrap(),
+        ])
+    }
+    fn db(&self, path: &str) -> rusqlite::Connection {
+        let p = self.path(path);
+        fs::create_dir_all(p.parent().unwrap()).unwrap();
+        rusqlite::Connection::open(p).unwrap()
+    }
+    fn sql(&self, path: &str, sql: &str) {
+        self.db(path).execute_batch(sql).unwrap()
+    }
+    fn checksums(&self, dir: &str, files: &[&str]) {
+        let mut sums = String::new();
+        for f in files {
+            sums.push_str(&format!(
+                "{}  {f}\n",
+                digest(&fs::read(self.path(dir).join(f)).unwrap())
+            ));
+        }
+        self.file(&format!("{dir}/checksums.txt"), sums);
+    }
+}
+fn digest(s: impl AsRef<[u8]>) -> String {
+    use sha2::{Digest, Sha256};
+    format!("{:x}", Sha256::digest(s))
+}
+#[path = "cli/uninstall.rs"]
+mod uninstall;
+#[path = "cli/wording.rs"]
+mod wording;

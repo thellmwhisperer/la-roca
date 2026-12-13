@@ -560,11 +560,32 @@ impl Report {
                             })
                             .and_then(|r| r["system_sha256"].as_str())
                             .unwrap_or(&fallback);
-                        if let Ok((system, user)) = skills::split_zones(&raw)
-                            && skills::digest(&system) == sum
-                            && user.is_empty()
-                        {
-                            self.remove(&path)
+                        let recover = match skills::split_zones(&raw) {
+                            Ok((system, user)) if skills::digest(&system) == sum => {
+                                !user.is_empty()
+                            }
+                            Err(_) if skills::digest(&raw) == sum => false,
+                            Err(_) if skill == "roca" && raw.starts_with("---\nname: roca\n") => {
+                                true
+                            }
+                            _ => continue,
+                        };
+                        if recover {
+                            match skills::backup(&path, &raw) {
+                                Ok(file) => self.kept.push((
+                                    file.into(),
+                                    "Recovery copy of the previous skill".into(),
+                                )),
+                                Err(error) => {
+                                    self.errors.push(error);
+                                    continue;
+                                }
+                            }
+                        }
+                        self.remove(&path);
+                        if !purge {
+                            self.remove(&root.join(skill));
+                            self.remove(&root);
                         }
                     }
                     Err(e) if e.kind() != io::ErrorKind::NotFound => {
@@ -796,3 +817,6 @@ fn purge_reports_redact_paths() {
     );
     assert!(!format!("{report:?}").contains("operator"));
 }
+#[cfg(test)]
+#[path = "../tests/cli/uninstall_direct.rs"]
+mod contracts;
