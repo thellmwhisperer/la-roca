@@ -289,27 +289,36 @@ fn record(
     f: &Family,
     items: &[Item],
     report: &mut Report,
+    batch_size: usize,
+    verified: bool,
 ) -> Res<()> {
     let name = f.migration();
     let token = canonical("corpus-source", &[text(src.source), text(&src.hash)]);
     let table = f.0;
-    db.execute(
-        "INSERT OR IGNORE INTO corpus_source_snapshots VALUES (?,?,?,1000)",
-        (src.source, &src.hash, src.source == CORPUS),
-    )
-    .map_err(err)?;
-    db.execute(
-        "INSERT OR IGNORE INTO corpus_source_tables VALUES (?,?,?)",
-        (src.source, table, items.len() as i64),
-    )
-    .map_err(err)?;
-    let previous = db
-        .query_row(
-            "SELECT snapshot_digest FROM corpus_source_snapshots WHERE source_database=?",
-            [src.source],
-            |r| r.get::<_, String>(0),
+    if !verified {
+        db.execute(
+            "INSERT OR IGNORE INTO corpus_source_snapshots VALUES (?,?,?,?)",
+            (
+                src.source,
+                &src.hash,
+                src.source == CORPUS,
+                batch_size as i64,
+            ),
         )
         .map_err(err)?;
+        db.execute(
+            "INSERT OR IGNORE INTO corpus_source_tables VALUES (?,?,?)",
+            (src.source, table, items.len() as i64),
+        )
+        .map_err(err)?;
+    }
+    let (previous,batch_size)= db
+        .query_row(
+            "SELECT snapshot_digest,batch_size FROM corpus_source_snapshots WHERE source_database=?",
+            [src.source],
+            |r| Ok((r.get::<_, String>(0)?,r.get::<_,i64>(1)? as usize)),
+        ).optional()
+        .map_err(err)?.ok_or_else(||format!("{} absent from the verified archive",src.source))?;
     if previous != src.hash {
         return Err(format!("source snapshot changed for {}", src.source));
     }
@@ -319,8 +328,8 @@ fn record(
         .or_insert_with(|| (src.hash.clone(), BTreeMap::new()));
     info.1.insert(table.into(), items.len());
     let mut expected = Vec::new();
-    for i in 0..items.len().div_ceil(1000).max(1) {
-        let group = &items[1000 * i..items.len().min((i + 1) * 1000)];
+    for i in 0..items.len().div_ceil(batch_size).max(1) {
+        let group = &items[batch_size * i..items.len().min((i + 1) * batch_size)];
         let id = format!("corpus-archive-v2-{}-{table}-{i:06}", &token[..16]);
         let batch = Batch {
             migration: &name,
@@ -331,6 +340,9 @@ fn record(
         };
         let prior = ledger::receipt(db, &name, &id)?.map(|record| record.3);
         if prior.is_none() {
+            if verified {
+                return Err(format!("missing committed batch {id}"));
+            }
             batch.begin(db)?;
         }
         let mut args = vec![text(src.source), text(table), Cell::Integer(i as i64)];
@@ -338,6 +350,11 @@ fn record(
             if prior.is_none() {
                 f.insert(db, src.source, row)?;
                 batch.membership(db, &row.key, &row.digest, &row.digest)?;
+            }
+            // A pre-reconciliation schema did not retain the surface. Restore
+            // only absent coordinates from their already committed version.
+            if !verified && prior.is_some() && table == "sessions" {
+                db.execute("UPDATE session_versions SET source_surface=? WHERE version_digest=? AND source_surface IS NULL", (&row.values[2],&row.digest)).map_err(err)?;
             }
             args.extend([text(&row.key), text(&row.digest)]);
             let key = (table.to_owned(), row.key.clone(), row.digest.clone());
@@ -396,7 +413,7 @@ fn record(
         let session: Option<String> = row.get(2).map_err(err)?;
         let original = by_digest
             .get(digest.as_str())
-            .ok_or_else(|| format!("unknown {table} version {digest}"))?;
+            .ok_or_else(|| format!("custody mismatch: unknown {table} version {digest}"))?;
         let retained = plan
             .retained
             .iter()
@@ -408,7 +425,15 @@ fn record(
             .iter()
             .eq(plan.retained.iter().map(|&i| &original.values[i]))
         {
-            return Err(format!("{table} version failed verification"));
+            if table != "exchanges"
+                || retained[..6]
+                    .iter()
+                    .ne(plan.retained[..6].iter().map(|&i| &original.values[i]))
+            {
+                return Err(format!(
+                    "custody mismatch: {table} version failed verification"
+                ));
+            }
         }
         let evidence = (table.to_string(), key.clone(), digest);
         if let Some(id) = session {
@@ -428,8 +453,9 @@ fn record(
     let after = inventory("custody-table", &mut observed);
     if before != after {
         return Err(format!(
-            "DATA-3 custody mismatch for {}.{table}",
-            src.source
+            "DATA-3 custody mismatch for {}.{table}, duplicate_memberships={}",
+            src.source,
+            observed.len() - observed.iter().collect::<BTreeSet<_>>().len()
         ));
     }
     report.total += items.len();
@@ -437,7 +463,15 @@ fn record(
     Ok(())
 }
 
-fn verify(db: &Connection, report: Report) -> Res<()> {
+fn seal_once(db: &Connection, name: &str, digest: &str) -> Res<()> {
+    let held=db.query_row("SELECT verification_digest FROM plugin_migrations WHERE migration=? AND migration_state='verified'",[name],|r|r.get::<_,String>(0)).optional().map_err(err)?;
+    match held {
+        Some(h) if h == digest => Ok(()),
+        Some(_) => Err(format!("{name} verification digest changed")),
+        None => seal(db, name, digest, false),
+    }
+}
+fn verify(db: &Connection, report: Report) -> Res<Value> {
     integrity(db)?;
     if count(db, "pragma_foreign_key_check")? != 0 {
         return Err("foreign key violation".into());
@@ -450,6 +484,12 @@ fn verify(db: &Connection, report: Report) -> Res<()> {
         )?;
         let physical = count(db, dest)?;
         let unique=db.query_row("SELECT count(DISTINCT canonical_digest) FROM custody_memberships WHERE destination_table=?",[dest],|r|r.get::<_,i64>(0)).map_err(err)?;
+        if physical > unique {
+            return Err(format!(
+                "{table} duplicate physical payload: duplicate_physical_rows={}",
+                physical - unique
+            ));
+        }
         if physical != unique {
             return Err(format!("{table} physical membership mismatch"));
         }
@@ -477,7 +517,7 @@ fn verify(db: &Connection, report: Report) -> Res<()> {
     let legacy = json!({"sources":sources,"families":families,"verification_digest":""});
     let digest = canonical("corpus-archive-verification", &[text(&legacy.to_string())]);
     for family in TABLES {
-        seal(db, &family.migration(), &digest, false)?;
+        seal_once(db, &family.migration(), &digest)?;
     }
     let mut sessions = Value::Null;
     let mut observed = report.observed;
@@ -500,7 +540,10 @@ fn verify(db: &Connection, report: Report) -> Res<()> {
             || hash != observed_hash
             || provenance != observed_provenance
         {
-            return Err(format!("DATA-3 session mismatch for {database}/{id:?}"));
+            return Err(format!(
+                "DATA-3 session mismatch for {database}/{id:?}, model_provenance_preserved={}",
+                provenance == observed_provenance
+            ));
         }
         let unique = s
             .records
@@ -539,37 +582,101 @@ fn verify(db: &Connection, report: Report) -> Res<()> {
         table: "reconciliation",
         destination: "session_versions",
     };
-    batch.begin(db)?;
-    batch.commit(
-        db,
-        0,
-        &canonical("corpus-archive-reconciliation-batch", &[Cell::Integer(1)]),
-        "contract-v1",
-    )?;
-    seal(db, ARCHIVE, &final_digest, false)
+    if ledger::receipt(db, ARCHIVE, ARCHIVE)?.is_none() {
+        batch.begin(db)?;
+        batch.commit(
+            db,
+            0,
+            &canonical("corpus-archive-reconciliation-batch", &[Cell::Integer(1)]),
+            "contract-v1",
+        )?;
+    }
+    seal_once(db, ARCHIVE, &final_digest)?;
+    Ok(
+        json!({"families":legacy["families"], "verification_digest":final_digest,"ledger_digest":digest,"reconciliation":summary["reconciliation"]}),
+    )
 }
 
 pub(super) fn import(db: &Connection, sources: [&Snapshot; 2]) -> Res<()> {
+    merge(db, &sources, 1000).map(drop)
+}
+
+fn validate_source(db: &Connection, src: &Snapshot) -> Res<()> {
+    use std::io::Read;
+    let path = Path::new(src.db.path().ok_or("snapshot requires a file")?);
+    if let Some(out) = db.path()
+        && path.canonicalize().map_err(err)? == Path::new(out).canonicalize().map_err(err)?
+    {
+        return Err("source is the writable destination".into());
+    }
+    if fs::metadata(format!("{}-wal", path.display())).is_ok_and(|m| m.len() > 0) {
+        return Err("source has a nonempty -wal sidecar".into());
+    }
+    let mut header = [0; 20];
+    fs::File::open(path)
+        .and_then(|mut f| f.read_exact(&mut header))
+        .map_err(err)?;
+    if header[18..].contains(&2) {
+        return Err("raw WAL snapshot: use VACUUM INTO".into());
+    }
+    let hash = hash_file(path)?;
+    if hash != src.hash {
+        return Err(format!(
+            "{} digest is {hash}, expected {}",
+            src.source, src.hash
+        ));
+    }
+    Ok(())
+}
+
+/// A sealed archive is strictly read-only on replay. Reconcile the source
+/// identities and retained coordinates against existing receipts again.
+fn merge(db: &Connection, sources: &[&Snapshot], batch_size: usize) -> Res<Value> {
+    for src in sources {
+        validate_source(db, src)?;
+    }
     let mut aliases = Aliases::default();
     let mut report = Report::default();
-    let tx = db.unchecked_transaction().map_err(err)?;
-    for row in TABLES[0].read(&tx)? {
-        if let Cell::Text(id) = &row.values[0] {
-            aliases
-                .primary
-                .insert(canonical("session-current", &row.values[1..]), id.clone());
-        }
-    }
-    for f in TABLES {
-        prepare_ledger(&tx, &f.migration(), f.1)?;
-        for src in sources {
-            let items = f.read(&src.db)?;
-            record(&tx, src, &f, &items, &mut report)?;
-            for row in &items {
-                f.materialize(&tx, src.source, row, &mut aliases)?;
+    let verified=db.query_row("SELECT EXISTS(SELECT 1 FROM plugin_migrations WHERE migration=? AND migration_state='verified')",[ARCHIVE],|r|r.get::<_,bool>(0)).map_err(err)?;
+    if !verified {
+        for row in TABLES[0].read(db)? {
+            if let Cell::Text(id) = &row.values[0] {
+                aliases
+                    .primary
+                    .insert(canonical("session-current", &row.values[1..]), id.clone());
             }
         }
     }
-    verify(&tx, report)?;
-    tx.commit().map_err(err)
+    for f in TABLES {
+        // Commit the immutable records per family. A restart can reuse these
+        // receipts, but publication of current rows remains all-or-nothing.
+        let tx = db.unchecked_transaction().map_err(err)?;
+        if !verified {
+            prepare_ledger(&tx, &f.migration(), f.1)?;
+        }
+        for src in sources {
+            let items = f.read(&src.db)?;
+            record(&tx, src, &f, &items, &mut report, batch_size, verified)
+                .map_err(|e| format!("status=red: {e}"))?;
+        }
+        tx.commit().map_err(err)?;
+    }
+    let tx = db.unchecked_transaction().map_err(err)?;
+    if !verified {
+        for f in TABLES {
+            for src in sources {
+                for row in f.read(&src.db)? {
+                    f.materialize(&tx, src.source, &row, &mut aliases)?;
+                }
+            }
+        }
+    }
+    let report = verify(&tx, report).map_err(|e| format!("status=red: {e}"))?;
+    tx.commit().map_err(err)?;
+    Ok(report)
 }
+
+#[cfg(test)]
+#[allow(non_snake_case)]
+#[path = "../../../tests/ingesta/archive.rs"]
+mod tests;
