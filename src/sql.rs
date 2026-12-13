@@ -707,6 +707,13 @@ pub(crate) fn row_value(
     Ok(Value::Object(obj))
 }
 
+fn bind_deadline(conn: &Connection, duration: Duration) -> Result<Instant, String> {
+    let executing = Instant::now();
+    conn.progress_handler(500, Some(move || executing.elapsed() >= duration))
+        .map_err(err)?;
+    Ok(executing)
+}
+
 pub fn execute(
     p: &Paths,
     read_only: bool,
@@ -735,9 +742,7 @@ pub fn execute(
         5000
     };
     let duration = Duration::from_millis(ms);
-    let executing = Instant::now();
-    conn.progress_handler(500, Some(move || executing.elapsed() >= duration))
-        .map_err(err)?;
+    let executing = bind_deadline(&conn, duration)?;
     let deadline = || {
         let mut reason = format!("the validated SQL exceeded the time limit after {duration:?}");
         if timeout < 0

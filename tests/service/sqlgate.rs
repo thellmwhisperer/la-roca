@@ -566,3 +566,46 @@ fn TestRejectUnqualifiedSQLiteExpressionsAndScopes() {
     }
     assert!(check(&db, "SELECT content FROM (").is_err());
 }
+
+#[test]
+fn TestBoundConnectionCancelsAScanAfterTheFirstRow() {
+    use std::time::{Duration, Instant};
+    let p = crate::memory::service_tests::Lab::empty();
+    let scan = |bounded| {
+        let db = p.core();
+        let mut stmt=db.prepare("WITH RECURSIVE t(n) AS(SELECT 1 UNION ALL SELECT n+1 FROM t WHERE n<8000000) SELECT n FROM t").unwrap();
+        if bounded {
+            super::bind_deadline(&db, Duration::from_millis(25)).unwrap();
+        }
+        let start = Instant::now();
+        let mut rows = stmt.query([]).unwrap();
+        assert_eq!(rows.next().unwrap().unwrap().get::<_, i64>(0).unwrap(), 1);
+        let mut n = 1;
+        loop {
+            match rows.next() {
+                Ok(Some(_)) => n += 1,
+                Ok(None) => {
+                    assert!(!bounded);
+                    assert_eq!(n, 8_000_000);
+                    break;
+                }
+                Err(e) => {
+                    assert!(bounded);
+                    assert_eq!(
+                        e.sqlite_error_code(),
+                        Some(rusqlite::ErrorCode::OperationInterrupted)
+                    );
+                    break;
+                }
+            }
+        }
+        start.elapsed()
+    };
+    let normal = scan(false);
+    assert!(normal >= Duration::from_millis(80));
+    let bounded = scan(true);
+    assert!(
+        bounded < normal && bounded < Duration::from_secs(1),
+        "{bounded:?} vs {normal:?}"
+    )
+}

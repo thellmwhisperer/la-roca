@@ -206,7 +206,7 @@ pub(crate) fn save(path: &Path, bytes: impl AsRef<[u8]>) -> Res<()> {
 
 use crate::readonly::ro_uri;
 pub fn connect(path: &Path, read_only: bool) -> Res<Connection> {
-    let db = if read_only {
+    let mut db = if read_only {
         Connection::open_with_flags(
             ro_uri(path),
             OpenFlags::SQLITE_OPEN_READ_ONLY
@@ -216,12 +216,32 @@ pub fn connect(path: &Path, read_only: bool) -> Res<Connection> {
     } else {
         Connection::open(path)
     }
-    .map_err(err)?;
+    .map_err(|e| {
+        if !read_only && e.sqlite_error_code()==Some(rusqlite::ErrorCode::CannotOpen) {
+            let dir=path.parent().unwrap_or(Path::new("."));
+            if fs::metadata(dir).is_err_and(|e|e.kind()==io::ErrorKind::NotFound) {
+                return format!("the directory {} does not exist: create it, or name another database with --db-path",dir.display());
+            }
+            return format!("cannot open {} for writing: {e}. Check permissions or name another database with --db-path",path.display());
+        }
+        err(e)
+    })?;
     sqlite_functions(&db).map_err(err)?;
     db.busy_timeout(Duration::from_secs(15)).map_err(err)?;
     if read_only {
         db.execute_batch("PRAGMA query_only=1").map_err(err)?;
     } else {
+        // SQLite may silently fall back to a read-only handle. Do not
+        // chmod the operator's file to writable in that case.
+        if db.is_readonly("main").map_err(err)? {
+            return Err(format!(
+                "cannot write to {}: the database is read-only",
+                path.display()
+            ));
+        }
+        // Reserve the writer before the first SELECT. A WAL snapshot
+        // cannot be promoted after another writer commits.
+        db.set_transaction_behavior(rusqlite::TransactionBehavior::Immediate);
         db.execute_batch("PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON;")
             .map_err(|e| {
                 if e.sqlite_error_code() == Some(rusqlite::ErrorCode::NotADatabase) {
@@ -367,3 +387,7 @@ fn apply_id_schema() {
     bundles::schema(&path, bundles::OPS).unwrap();
     fs::remove_dir_all(root).unwrap();
 }
+
+#[cfg(test)]
+#[path = "../tests/service/connection.rs"]
+mod connection_tests;
