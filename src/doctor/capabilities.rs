@@ -190,40 +190,11 @@ fn reconcile(
         };
         let mut next = original.clone();
         for change in proposal["Changes"].as_array().into_iter().flatten() {
-            if !matches!(change["Kind"].as_str(), Some("set" | "prepend-unique")) {
-                return Err("unsupported capability change".into());
+            let mut edit = change.clone();
+            if edit["Value"] == "{operator-input}" {
+                edit["Value"] = json!(input.trim());
             }
-            let value = if change["Value"] == "{operator-input}" {
-                json!(input.trim())
-            } else {
-                change["Value"].clone()
-            };
-            let table = change["Table"].as_str().unwrap_or_default();
-            let key = change["Key"].as_str().unwrap_or_default();
-            if [table, key].iter().any(|x| {
-                x.is_empty()
-                    || !x
-                        .bytes()
-                        .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
-            }) {
-                return Err("invalid configuration key".into());
-            }
-            let mut val: toml::Value = serde_json::from_value(value).map_err(err)?;
-            if change["Kind"] == "prepend-unique" {
-                let doc = toml::from_str::<toml::Table>(&next).map_err(err)?;
-                let mut order = doc
-                    .get(table)
-                    .and_then(|t| t.get(key))
-                    .and_then(|v| v.as_array())
-                    .cloned()
-                    .unwrap_or_else(|| {
-                        serde_json::from_value(change["Default"].clone()).unwrap_or_default()
-                    });
-                order.retain(|v| v != &val);
-                order.insert(0, val);
-                val = toml::Value::Array(order);
-            }
-            next = db::config::set(&next, table, key, val)?;
+            next = db::config::change(&next, &edit)?;
         }
         save(p, &original, &next, out)?;
     }
