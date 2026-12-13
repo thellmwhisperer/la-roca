@@ -49,6 +49,12 @@ impl Proxy {
         self.agent.get_ref().shutdown(Shutdown::Write).unwrap();
         self.worker.join().unwrap().unwrap()
     }
+    fn started_request(&mut self, id: i32) -> Stream {
+        let mut first = self.handshake(true);
+        post(&self.agent, request(id));
+        assert_eq!(get(&mut first), request(id));
+        first
+    }
     fn handshake(&mut self, first: bool) -> Stream {
         let mut peer = self.accept();
         let init = json!({"jsonrpc":"2.0","id":1,"method":"initialize"});
@@ -82,9 +88,7 @@ fn TestProxyForwardsCancellationAndEOFWhileRequestIsPending() {
 #[test]
 fn TestProxyReconnectsWithoutReplayingAnUncertainWrite() {
     let mut p = proxy();
-    let mut first = p.handshake(true);
-    post(&p.agent, request(2));
-    assert_eq!(get(&mut first), request(2));
+    let first = p.started_request(2);
     drop(first);
     let v = get(&mut p.agent);
     assert_eq!(v["id"], 2);
@@ -105,9 +109,7 @@ fn refusal(id: i32) -> Value {
 #[test]
 fn TestProxyResendsARequestARetiredResidentRefused() {
     let mut p = proxy();
-    let mut first = p.handshake(true);
-    post(&p.agent, request(2));
-    assert_eq!(get(&mut first), request(2));
+    let first = p.started_request(2);
     post(&first, refusal(2));
     let mut next = p.handshake(false);
     assert_eq!(get(&mut next), request(2));

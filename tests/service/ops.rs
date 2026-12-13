@@ -96,7 +96,7 @@ fn TestHasStaleLegacyIDsHonorsCancellation() {
     let p = Lab::empty();
     let _source = sources(&p, 4);
     let c = sidecar(&p.db, OLD);
-    c.progress_handler(1, Some(|| true));
+    c.progress_handler(1, Some(|| true)).unwrap();
     assert_eq!(
         stale_legacy_ids(&c, &p.db).unwrap_err().sqlite_error_code(),
         Some(rusqlite::ErrorCode::OperationInterrupted)

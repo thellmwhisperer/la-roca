@@ -722,17 +722,9 @@ fn TestEveryDeclaredJoinExistsOnBothSides() {
         let mut s = db
             .prepare("SELECT \"from\",\"table\",\"to\" FROM pragma_foreign_key_list(?)")
             .unwrap();
-        for row in s
-            .query_map([table], |r| {
-                Ok((
-                    r.get::<_, String>(0)?,
-                    r.get::<_, String>(1)?,
-                    r.get::<_, String>(2)?,
-                ))
-            })
-            .unwrap()
-        {
-            let (from, other, to) = row.unwrap();
+        let mut keys = s.query([table]).unwrap();
+        while let Some(key) = keys.next().unwrap() {
+            let [from, other, to] = [0, 1, 2].map(|i| key.get::<_, String>(i).unwrap());
             assert!(columns.contains(&from));
             assert!(tables.iter().any(|t| t.1 == other && t.2.contains(&to)));
             n += 1
