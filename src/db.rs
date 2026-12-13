@@ -16,6 +16,7 @@ mod bootstrap;
 mod bundles;
 #[cfg(test)]
 pub(crate) use bundles::hash_indexes;
+pub(crate) use bundles::storage;
 mod migration;
 mod stage;
 pub use adoption::schema_status;

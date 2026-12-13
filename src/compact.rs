@@ -84,6 +84,10 @@ pub fn run(c: &Invocation, p: &Paths, ro: bool) -> Result<(), String> {
             "the database belongs to {owner:?}, not the roca-corpus corpus"
         ));
     }
+    drop(first);
+    let db = db::connect(&target, false)?;
+    let rewritten = db::storage::prepare_compact(&db).map_err(err)?;
+    let first = &db;
     let tables = [
         "sessions",
         "exchanges",
@@ -94,7 +98,7 @@ pub fn run(c: &Invocation, p: &Paths, ro: bool) -> Result<(), String> {
     ];
     let mut counts = vec![];
     for table in &tables {
-        counts.push(count(&first, table)?)
+        counts.push(count(first, table)?)
     }
     // Never claim a rewrite of a legacy archive that cannot be verified.
     let guards:i64=first.query_row("SELECT count(*) FROM sqlite_master WHERE type='index' AND name IN ('idx_sessions_exact_payload','idx_exchanges_exact_payload','idx_thinking_blocks_exact_payload','idx_memories_exact_payload') AND sql LIKE '%roca_payload_hash%'",[],|r|r.get(0)).map_err(err)?;
@@ -111,10 +115,7 @@ pub fn run(c: &Invocation, p: &Paths, ro: bool) -> Result<(), String> {
     if indexed != 0 {
         return Err("compact left a version full-text index installed".into());
     }
-    drop(first);
-    let db = db::connect(&target, false)?;
-    db.execute_batch("VACUUM; PRAGMA wal_checkpoint(TRUNCATE);")
-        .map_err(err)?;
+    db::storage::vacuum(&db).map_err(err)?;
     for (i, table) in tables.iter().enumerate() {
         if count(&db, table)? != counts[i] {
             return Err(format!("current rows changed during compact: {table}"));
@@ -137,7 +138,7 @@ pub fn run(c: &Invocation, p: &Paths, ro: bool) -> Result<(), String> {
         v["bytes_before"] = json!(before);
         v["bytes_after"] = json!(after);
         v["reclaimed_bytes"] = json!(reclaimed);
-        v["already_applied"] = json!(true);
+        v["already_applied"] = json!(!rewritten);
         v["version_fts_dropped"] = json!(indexed == 0);
         v["hash_indexes"] = json!(guards == 4);
         v["archive_rows_dropped"] = json!(counts[4] == 0 && counts[5] == 0);
@@ -146,7 +147,7 @@ pub fn run(c: &Invocation, p: &Paths, ro: bool) -> Result<(), String> {
     } else {
         let mb = |bytes: i64| bytes as f64 / 1048576.;
         println!(
-            "storage law: one current row per fact\ncurrent: sessions={} exchanges={} thinking={} tools={}\nsize: {:.1} MB -> {:.1} MB (reclaimed {:.1} MB)\nversion FTS: removed\npayload indexes: hash\nVACUUM freelist {free}\ncustody_memberships: archive source-to-digest map, {} rows\ncorpus_source_rows: archive coordinates, {} rows\nrewrite: already applied",
+            "storage law: one current row per fact\ncurrent: sessions={} exchanges={} thinking={} tools={}\nsize: {:.1} MB -> {:.1} MB (reclaimed {:.1} MB)\nversion FTS: removed\npayload indexes: hash\nVACUUM freelist {free}\ncustody_memberships: archive source-to-digest map, {} rows\ncorpus_source_rows: archive coordinates, {} rows\nrewrite: {}",
             counts[0],
             counts[1],
             counts[2],
@@ -155,7 +156,12 @@ pub fn run(c: &Invocation, p: &Paths, ro: bool) -> Result<(), String> {
             mb(after),
             mb(reclaimed),
             counts[4],
-            counts[5]
+            counts[5],
+            if rewritten {
+                "applied"
+            } else {
+                "already applied"
+            }
         );
     }
     Ok(())

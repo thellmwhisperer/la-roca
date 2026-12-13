@@ -1,6 +1,7 @@
 //! Install the resident data manifests. Database checksums describe the
 //! original payload only; the live store is deliberately mutable.
 use super::*;
+pub(crate) mod storage;
 mod upgrade;
 use std::collections::BTreeMap;
 use std::sync::LazyLock;
@@ -150,6 +151,10 @@ pub(super) fn schema(path: &Path, b: Bundle) -> Res<()> {
                 |row| row.get::<_, bool>(0),
             )
             .map_err(err)?;
+    if has_sessions {
+        storage::thinking(&tx).map_err(err)?;
+        storage::rewrite(&tx, false).map_err(err)?;
+    }
     tx.execute_batch(b.ddl).map_err(err)?;
     if b.name == CORPUS.name {
         let installed = super::migration::installed_version(&tx)?;
@@ -184,7 +189,19 @@ pub(super) fn schema(path: &Path, b: Bundle) -> Res<()> {
         )
         .map_err(err)?;
         tx.execute_batch(b.ddl).map_err(err)?;
-        hash_indexes(&tx).map_err(err)?;
+        tx.execute_batch("SAVEPOINT install_guards").map_err(err)?;
+        if let Err(e) = hash_indexes(&tx) {
+            tx.execute_batch("ROLLBACK TO install_guards")
+                .map_err(err)?;
+            let prior=tx.query_row("SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='index' AND name='idx_sessions_exact_payload')",[],|r|r.get::<_,bool>(0)).map_err(err)?;
+            if !prior
+                || e.sqlite_error_code() != Some(rusqlite::ErrorCode::ConstraintViolation)
+                || !e.to_string().contains("idx_sessions_exact_payload")
+            {
+                return Err(err(e));
+            }
+        }
+        tx.execute_batch("RELEASE install_guards").map_err(err)?;
     }
     tx.commit().map_err(err)?;
     if remap {
