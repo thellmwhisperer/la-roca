@@ -96,6 +96,8 @@ jobs:
       - uses: dtolnay/rust-toolchain@1.93.1
         with:
           components: rustfmt, clippy
+      - name: Clean cargo build and install without prepare
+        run: ./scripts/ci-clean-cargo.sh
       - name: Prepare pinned native sources
         run: make prepare
       - run: make native-test
@@ -113,6 +115,8 @@ jobs:
       - uses: dtolnay/rust-toolchain@1.93.1
         with:
           components: rustfmt, clippy
+      - name: Clean cargo build and install without prepare
+        run: ./scripts/ci-clean-cargo.sh
       - name: Prepare pinned native sources
         run: make prepare
       - name: Slop gate (duplication, orphans and claims)

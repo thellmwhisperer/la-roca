@@ -26,9 +26,9 @@ if test "$target" = windows-x64; then
   suffix=.exe
   directory=target/x86_64-pc-windows-gnu/release
   cargo build --locked --offline --release --bin package --bin bundle-vector
-  cargo build --locked --offline --release --target x86_64-pc-windows-gnu --bin roca --bin roca-vector
+  cargo build --locked --offline --release --target x86_64-pc-windows-gnu --features vector --bin roca --bin roca-vector
 else
-  cargo build --locked --offline --release --bins
+  cargo build --locked --offline --release --features vector --bins
 fi
 stage=$(mktemp -d "$TMPDIR/release.XXXXXXXX")
 core=roca-$version-$target$suffix

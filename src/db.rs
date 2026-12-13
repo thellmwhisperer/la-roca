@@ -232,6 +232,21 @@ pub fn connect(path: &Path, read_only: bool) -> Res<Connection> {
     Ok(db)
 }
 
+// Copy a whole database in one backup step, inside one read transaction.
+// A source opened read-only on a WAL database can look changed between
+// steps, and an incremental backup then restarts forever.
+pub(crate) fn copy_whole(source: &Connection, target: &Path) -> Res<()> {
+    let mut dst = Connection::open(target).map_err(err)?;
+    let backup = rusqlite::backup::Backup::new(source, &mut dst).map_err(err)?;
+    match backup.step(-1).map_err(err)? {
+        rusqlite::backup::StepResult::Done => Ok(()),
+        other => Err(format!(
+            "copy database to {}: backup stopped ({other:?})",
+            target.display()
+        )),
+    }
+}
+
 pub fn open(paths: &Paths, read_only: bool, store_only: bool) -> Res<Connection> {
     open_for(paths, read_only, store_only, Some(""))
 }

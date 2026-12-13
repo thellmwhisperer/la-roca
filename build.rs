@@ -12,7 +12,9 @@ fn main() {
         );
     }
 
-    if env::var("CARGO_CFG_TARGET_OS").unwrap() == "windows" {
+    if env::var_os("CARGO_FEATURE_VECTOR").is_none()
+        || env::var("CARGO_CFG_TARGET_OS").unwrap() == "windows"
+    {
         return;
     }
     println!("cargo:rerun-if-env-changed=ROCA_LLAMA_DIR");

@@ -115,30 +115,10 @@ pub(super) fn update_examples() {
     assert_eq!(fs::read_to_string(settings).unwrap(), other);
 }
 
-// Build the same CLI with an earlier version stamp. A private manifest
-// selects only the core sources to avoid compiling the native vector stack
-// a second time. Keep the project's lockfile and use only cached crates.
+// Build the same CLI with an earlier version stamp without the optional native
+// vector feature. Keep the project's manifest and lockfile and use cached crates.
 fn earlier(h: &Home) {
     let repo = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let mut manifest = include_str!("../../../Cargo.toml")
-        .parse::<toml::Table>()
-        .unwrap();
-    let package = manifest.get_mut("package").unwrap().as_table_mut().unwrap();
-    package.insert("build".into(), false.into());
-    package.insert("autobins".into(), false.into());
-    let target = |f: &str| {
-        toml::Table::from_iter([
-            ("name".into(), "roca".into()),
-            ("path".into(), repo.join(f).to_str().unwrap().into()),
-        ])
-    };
-    manifest.insert("lib".into(), target("src/lib.rs").into());
-    manifest.insert(
-        "bin".into(),
-        toml::Value::Array(vec![target("src/main.rs").into()]),
-    );
-    let file = h.file("previous/Cargo.toml", toml::to_string(&manifest).unwrap());
-    h.file("previous/Cargo.lock", include_bytes!("../../../Cargo.lock"));
     let target = h.path("previous/target");
     let r = Command::new(env!("CARGO"))
         .current_dir(&h.0)
@@ -150,7 +130,7 @@ fn earlier(h: &Home) {
             "roca",
             "--manifest-path",
         ])
-        .arg(file)
+        .arg(repo.join("Cargo.toml"))
         .arg("--target-dir")
         .arg(&target)
         .env("ROCA_BUILD_VERSION", "v0.9.0")

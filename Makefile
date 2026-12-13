@@ -24,16 +24,18 @@ prepare:
 # Exercise the release updater with Cargo's package version. Development
 # stamps from git describe deliberately block self-replacement.
 test test-file: prepare
-	env -u ROCA_BUILD_VERSION cargo test --locked --offline
+	env -u ROCA_BUILD_VERSION cargo test --locked --offline --features vector
 
 fmt:
 	cargo fmt --all --check
 
 typecheck: prepare
 	cargo check --locked --all-targets
+	cargo check --locked --all-targets --features vector
 
 vet: prepare
 	cargo clippy --locked --all-targets
+	cargo clippy --locked --all-targets --features vector
 	./scripts/portability-guard.sh
 
 slop:
@@ -56,19 +58,19 @@ published-binary:
 	@test -n "$(ROCA_PUBLISHED_BIN)" && test -x "$(ROCA_PUBLISHED_BIN)" || { echo "set ROCA_PUBLISHED_BIN to the published binary" >&2; exit 1; }
 
 upgrade-live e2e-smoke: published-binary build
-	ROCA_PUBLISHED_BIN="$(ROCA_PUBLISHED_BIN)" ROCA_BIN=bin/roca cargo test --offline --locked --test release_contract -- --ignored --exact journey::TestPublishedReleaseUpdateInitSmoke
+	ROCA_PUBLISHED_BIN="$(ROCA_PUBLISHED_BIN)" ROCA_BIN=bin/roca cargo test --offline --locked --features vector --test release_contract -- --ignored --exact journey::TestPublishedReleaseUpdateInitSmoke
 
 e2e-federation: published-binary
 	@test -n "$(ROCA_BIN)" && test -x "$(ROCA_BIN)" || { echo "set ROCA_BIN to an installed candidate" >&2; exit 1; }
 	python3 -B tests/upgrade.py "$(ROCA_PUBLISHED_BIN)" "$(ROCA_BIN)"
-	ROCA_TEST_FEDERATION_BIN="$(ROCA_BIN)" cargo test --locked --offline --test release_contract TestE2EFederationJourney
+	ROCA_TEST_FEDERATION_BIN="$(ROCA_BIN)" cargo test --locked --offline --features vector --test release_contract TestE2EFederationJourney
 
 native-test: prepare
-	cargo test --locked --bin roca-vector
-	@if test -n "$$ROCA_VECTOR_LAB_DATA_DIR"; then cargo test --locked --bin roca-vector zero_layers_and_public_equivalence -- --ignored --exact engine::tests::zero_layers_and_public_equivalence; fi
+	cargo test --locked --features vector --bin roca-vector
+	@if test -n "$$ROCA_VECTOR_LAB_DATA_DIR"; then cargo test --locked --features vector --bin roca-vector zero_layers_and_public_equivalence -- --ignored --exact engine::tests::zero_layers_and_public_equivalence; fi
 
 vector-plugin: native-test
-	cargo build --locked --bin roca-vector --bin package --bin bundle-vector
+	cargo build --locked --features vector --bin roca-vector --bin package --bin bundle-vector
 
 darwin-arm64 linux-amd64 linux-arm64: prepare
 	./scripts/dist bin "$@"
