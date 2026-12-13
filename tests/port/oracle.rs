@@ -133,7 +133,7 @@ fn command(d: &Lab, ro: bool) -> Command {
     }
     c
 }
-fn mcp(d: &Lab, ro: bool, calls: &[(&str, Value)]) -> Vec<Value> {
+pub(super) fn mcp(d: &Lab, ro: bool, calls: &[(&str, Value)]) -> Vec<Value> {
     let mut child = command(d, ro)
         .args(["mcp", "serve"])
         .stdin(Stdio::piped())

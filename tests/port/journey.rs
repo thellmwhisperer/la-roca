@@ -362,3 +362,106 @@ fn TestE2EFederationJourney() {
     pills();
     identities();
 }
+fn adopt(aged: bool) -> Lab {
+    let d = Lab::new();
+    let db = rusqlite::Connection::open(d.put(".roca/roca.db", "")).unwrap();
+    roca::payload::sqlite_functions(&db).unwrap();
+    let schema = include_str!("../../src/db/schema/schema.sql")
+        .replace(
+            "session_id    TEXT PRIMARY KEY",
+            "session_id /* existing */ TEXT\n PRIMARY KEY",
+        )
+        .replace("CREATE TABLE IF NOT EXISTS", "CREATE   TABLE IF NOT EXISTS");
+    db.execute_batch(&schema).unwrap();
+    if aged {
+        db.execute_batch(
+            "CREATE TABLE withdrawn_feature(id INT); INSERT INTO withdrawn_feature VALUES(42);",
+        )
+        .unwrap();
+    }
+    drop(db);
+    let result = cli(
+        &d,
+        &[
+            "init",
+            "--json",
+            "--db-path",
+            d.join(".roca/roca.db").to_str().unwrap(),
+        ],
+    );
+    assert_eq!(result["database"], "adopted", "{result}");
+    if aged {
+        assert!(result.to_string().contains("withdrawn_feature"), "{result}");
+    }
+    d
+}
+fn surface_count(d: &Lab) -> u64 {
+    cli(d,&["exec","SELECT (SELECT COUNT(*) FROM main.memories WHERE supersedes IS NULL) + (SELECT COUNT(*) FROM plugin_roca_ops.memories WHERE supersedes IS NULL) AS n","--json"])["rows"][0]["n"].as_u64().unwrap()
+}
+fn operator_flow(d: &Lab) {
+    let before = surface_count(d);
+    let mut requests = vec![
+        (
+            "roca_store",
+            json!({"layer":"discovery","origin":"agent","content":"synthetic release marker"}),
+        ),
+        ("roca_query", json!({})),
+    ];
+    for q in [
+        "how many memories are there",
+        "count memories by project",
+        "synthetic release marker",
+        "what feedback do we have",
+    ] {
+        requests.push(("roca_query", json!({"query":q})))
+    }
+    let results = oracle::mcp(d, false, &requests);
+    assert_ne!(results[0]["isError"], true, "{results:?}");
+    assert_eq!(results[1]["isError"], true);
+    for r in &results[2..] {
+        assert_ne!(r["isError"], true, "{r}");
+        assert!(r.get("structuredContent").is_none());
+        assert_eq!(r["content"][0]["type"], "text");
+        assert!(!r["content"][0]["text"].as_str().unwrap().is_empty());
+    }
+    assert_eq!(surface_count(d), before + 1);
+    let refused = run(
+        d,
+        &[
+            "--read-only",
+            "store",
+            "--layer",
+            "discovery",
+            "--content",
+            "this must be refused",
+        ],
+    );
+    assert!(!refused.status.success() && streams(&refused).contains("read-only"));
+    let replies = oracle::mcp(
+        d,
+        true,
+        &[
+            (
+                "roca_store",
+                json!({"layer":"discovery","content":"this must be refused","origin":"agent"}),
+            ),
+            (
+                "roca_exec",
+                json!({"sql":"WITH RECURSIVE costly(n) AS (SELECT 1 FROM plugin_roca_ops.memories UNION ALL SELECT n+1 FROM costly WHERE n<1000000000) SELECT sum(n) FROM costly"}),
+            ),
+            ("roca_exec", json!({"sql":"SELECT 99 AS recovered"})),
+        ],
+    );
+    for (i, why) in ["read-only", "time limit"].into_iter().enumerate() {
+        assert_eq!(replies[i]["isError"], true, "{replies:?}");
+        assert!(replies[i].to_string().contains(why), "{replies:?}");
+    }
+    assert!(replies[2].to_string().contains("99"));
+    assert_eq!(surface_count(d), before + 1);
+}
+#[test]
+fn TestJourneyAcceptanceSuite() {
+    drop(adopt(false));
+    let d = adopt(true);
+    operator_flow(&d);
+}
