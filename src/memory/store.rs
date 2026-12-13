@@ -27,11 +27,12 @@ pub(super) fn cli(paths: &Paths, a: &Args, json: bool, ro: bool) -> Result<()> {
     if !missing.is_empty() {
         return Err(format!("required flag(s) {} not set", missing.join(", ")));
     }
-    let mut conn = db::open(paths, ro, true)?;
+    writable(ro, "store").map_err(guide)?;
+    let mut conn = db::open(paths, false, true)?;
     let metadata = parse_metadata(a.get("metadata"))
         .map_err(|e| format!("--metadata is not a JSON object: {e}"))?;
     let by = Author::cli(a.get("agent"), a.get("model"));
-    let result = write(&mut conn, paths, a, metadata, &by, ro).map_err(guide)?;
+    let result = write(&mut conn, paths, a, metadata, &by).map_err(guide)?;
     if json {
         print_json(&result.value(&by));
     } else {
@@ -76,6 +77,7 @@ pub fn store_resident(paths: &Paths, input: &Value) -> Result<Value> {
 }
 
 fn store_request(paths: &Paths, input: &Value, by: &Author, ro: bool) -> Result<Stored> {
+    writable(ro, "store").map_err(guide)?;
     let mut a = Args::default();
     for key in ["layer", "content", "origin", "project", "status"] {
         if let Some(v) = input[key].as_str() {
@@ -98,8 +100,8 @@ fn store_request(paths: &Paths, input: &Value, by: &Author, ro: bool) -> Result<
     } else {
         input["metadata"].clone()
     };
-    let mut conn = db::open(paths, ro, true)?;
-    write(&mut conn, paths, &a, metadata, by, ro).map_err(guide)
+    let mut conn = db::open(paths, false, true)?;
+    write(&mut conn, paths, &a, metadata, by).map_err(guide)
 }
 
 struct Stored {
@@ -281,9 +283,7 @@ fn write(
     a: &Args,
     mut metadata: Value,
     by: &Author,
-    ro: bool,
 ) -> Result<Stored> {
-    writable(ro, "store")?;
     let layer = a.get("layer").trim();
     if layer.is_empty() {
         return Err("a layer is required to store a memory".into());

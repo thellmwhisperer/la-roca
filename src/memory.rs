@@ -337,3 +337,7 @@ fn resolve(paths: &Paths, id: &str, json: bool, read_only: bool) -> Result<()> {
         "memory {id} was not found directly or through an exact-dedup alias"
     ))
 }
+
+#[cfg(test)]
+#[path = "../tests/service/direct.rs"]
+pub(crate) mod service_tests;
