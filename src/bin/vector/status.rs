@@ -623,3 +623,7 @@ fn help_respects_worker_status() {
 #[cfg(all(test, unix))]
 #[path = "../../../tests/port/status.rs"]
 mod contract_tests;
+
+#[cfg(all(test, unix))]
+#[path = "../../../tests/service/registry.rs"]
+mod registry_tests;
