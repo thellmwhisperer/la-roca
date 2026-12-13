@@ -113,3 +113,7 @@ pub fn handle(args: &[String]) -> bool {
     }
     true
 }
+
+#[cfg(all(test, unix))]
+#[path = "../../../tests/port/watchdog.rs"]
+mod contract;
