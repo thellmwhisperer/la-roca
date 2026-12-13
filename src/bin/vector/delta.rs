@@ -410,6 +410,7 @@ fn ingest(dir: &setup::Directories, db: &str, args: &mut Vec<String>, as_json: b
     let (mut added, mut updated) = (0, 0);
     let began = Instant::now();
     let tx = conn.transaction()?;
+    tx.execute_batch("DROP TABLE IF EXISTS census; DROP TABLE IF EXISTS census_totals")?;
     let native = crate::engine::Native::new(db, crate::engine::Policy::writer(reembed, args));
     let embed = |model: &str, texts: &[String]| native.embed(model, texts, "ingest");
     for batch in changed.chunks(64) {

@@ -136,6 +136,7 @@ impl Page {
 }
 fn repack(source: &Connection, target: &mut Connection, dims: usize) -> Result<()> {
     let tx = target.transaction()?;
+    tx.execute_batch("DROP TABLE IF EXISTS census; DROP TABLE IF EXISTS census_totals")?;
     for name in ["embeddings", "ann_embeddings"] {
         tx.execute_batch(&format!("DELETE FROM {name}_chunks; DELETE FROM {name}_vector_chunks00;
             DELETE FROM {name}_rowids; DELETE FROM sqlite_sequence WHERE name IN ('{name}_chunks','{name}_rowids');"))?;

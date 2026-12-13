@@ -336,6 +336,7 @@ fn index(
         conn.pragma_update(None, "synchronous", "NORMAL")?;
     }
     let tx = conn.transaction()?;
+    tx.execute_batch("DROP TABLE IF EXISTS census; DROP TABLE IF EXISTS census_totals")?;
     tx.execute_batch("CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY,value TEXT NOT NULL)")?;
     let saved = metadata(&tx, "owner")?;
     if saved != owner && (!saved.is_empty() || metadata(&tx, "model")? != "") {
@@ -379,6 +380,10 @@ fn index(
         old.insert(k, v);
     }
     drop(stmt);
+    let aliases = ops_aliases(&path, row, None)?
+        .into_iter()
+        .map(|(old, new)| (new, old))
+        .collect::<BTreeMap<_, _>>();
     let mut stats = [0usize; 7];
     // Publish batches only for a fresh or interrupted installation. An
     // existing complete index must stay atomic on refresh or model change.
@@ -463,7 +468,14 @@ fn index(
                         let text = format!("{header}{window}");
                         let hash = fingerprint(vec![generation.clone(), col.clone(), text.clone()]);
                         let key = (kind.to_owned(), stable.clone(), col.clone(), pos as i64);
-                        let prev = old.remove(&key);
+                        let prev=old.remove(&key).or_else(||{
+if kind!="memories"{return None}
+let alias=aliases.get(raw)?;
+old.remove(&(kind.to_owned(),format!("memories/{}",escaped(alias)),col.clone(),pos as i64))
+});
+if kind=="memories" && aliases.contains_key(raw) && let Some((id,_))=&prev{
+tx.execute("UPDATE chunks SET source_id=? WHERE id=? AND source_id<>?",params![stable,id,stable])?;
+}
                         if prev.as_ref().is_some_and(|(_, v)| v == &hash) && !rebuild {
                             stats[4] += 1;
                             tx.execute(
@@ -648,7 +660,67 @@ pub fn ingest(
     }
     Ok(sum)
 }
+// Read only identity mappings here. Content still comes from the host
+// reader, including the current permission and column checks.
+fn ops_aliases(
+    path: &Path,
+    row: &V,
+    wanted: Option<&HashSet<&str>>,
+) -> Result<BTreeMap<String, String>> {
+    let mut aliases = BTreeMap::new();
+    if row["plugin"] != "roca-ops"
+        || !items(&row["tables"])
+            .iter()
+            .any(|t| t["name"] == "memories")
+    {
+        return Ok(aliases);
+    }
+    let db = status::open_reader(path)?;
+    for (present, mapping) in [
+        (
+            "SELECT EXISTS(SELECT 1 FROM pragma_table_info('memories') WHERE name='legacy_id')",
+            "SELECT legacy_id,id FROM memories WHERE legacy_id IS NOT NULL AND legacy_id<>id",
+        ),
+        (
+            "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE name='memory_id_remaps')",
+            "SELECT old_id,canonical_id FROM memory_id_remaps WHERE old_id<>canonical_id",
+        ),
+    ] {
+        if !db.query_row(present, [], |r| r.get::<_, bool>(0))? {
+            continue;
+        }
+        let mut sql = mapping.to_owned();
+        if let Some(ids) = wanted {
+            let digits = ids
+                .iter()
+                .filter_map(|id| id.parse::<i64>().ok())
+                .map(|id| id.to_string())
+                .collect::<Vec<_>>();
+            if digits.is_empty() {
+                break;
+            }
+            let col = if mapping.contains("legacy_id") {
+                "legacy_id"
+            } else {
+                "old_id"
+            };
+            sql += &format!(" AND {col} IN ({})", digits.join(","));
+        }
+        let mut stmt = db.prepare(&sql)?;
+        for pair in stmt.query_map([], |r| {
+            Ok((
+                r.get::<_, i64>(0)?.to_string(),
+                r.get::<_, i64>(1)?.to_string(),
+            ))
+        })? {
+            let (old, new) = pair?;
+            aliases.insert(old, new);
+        }
+    }
+    Ok(aliases)
+}
 fn nearest(
+    path: &Path,
     conn: &Connection,
     db: &(impl Reader + ?Sized),
     row: &V,
@@ -692,6 +764,21 @@ fn nearest(
         }
         if !undeclared {
             break;
+        }
+    }
+    if row["plugin"] == "roca-ops" {
+        let ids = candidates
+            .iter()
+            .filter(|v| v["table"] == "memories")
+            .map(|v| s(&v["id"]))
+            .collect();
+        let aliases = ops_aliases(path, row, Some(&ids))?;
+        for hit in &mut candidates {
+            if hit["table"] == "memories"
+                && let Some(current) = aliases.get(s(&hit["id"]))
+            {
+                hit["id"] = current.clone().into();
+            }
         }
     }
     let mut branches = vec![];
@@ -857,7 +944,7 @@ pub fn query(
             }
             let mut list = vec![];
             for vector in vectors {
-                let mut found = nearest(&conn, db, row, vector, k)?;
+                let mut found = nearest(&status::source_path(dir, row), &conn, db, row, vector, k)?;
                 let floor = req["min_score"].as_f64().unwrap_or_default();
                 if expand && floor > 0. {
                     found.retain(|r| r["score"].as_f64().unwrap() >= floor)

@@ -1151,3 +1151,75 @@ fn TestFederationReportsSchedulerStallInsteadOfWorkerCancellation() {
     .unwrap_err();
     assert!(e.to_string().contains("stalled"), "{e}");
 }
+fn legacy_ops() -> Store {
+    let mut f = Store::new();
+    f.row["plugin"] = "roca-ops".into();
+    f.row["tables"] = json!([table("memories")]);
+    fs::create_dir_all(f.dir.root.join("roca-ops")).unwrap();
+    f.registry();
+    f.write("CREATE TABLE memories(id INTEGER PRIMARY KEY,body TEXT,created TEXT);INSERT INTO memories VALUES(1152921504606853945,'green leaf','2026-03-01')");
+    assert_eq!(f.scan("")[1], 1);
+    f
+}
+fn ops_hit(f: &Store) -> V {
+    query(
+        &f.dir,
+        f,
+        &json!({"query":"green"}),
+        json!({"databases":["notes"],"selected":[{"database":"notes","source":"plugin:roca-ops"}]}),
+        |_, ts| Ok(ts.iter().map(|s| vector(s)).collect()),
+    )
+    .unwrap()["results"][0]
+        .take()
+}
+const RENUMBER: &str =
+    "ALTER TABLE memories ADD COLUMN legacy_id INTEGER; UPDATE memories SET id=1,legacy_id=id";
+#[test]
+fn TestResolveSourcesUsesOpsLegacyID() {
+    let f = legacy_ops();
+    f.write(RENUMBER);
+    assert_eq!(ops_hit(&f)["text"], "green leaf");
+}
+
+#[test]
+fn TestResolveSourcesUsesOpsRemapAlias() {
+    let f = legacy_ops();
+    f.write("CREATE TABLE memory_id_remaps(old_id INTEGER PRIMARY KEY,canonical_id INTEGER NOT NULL);INSERT INTO memory_id_remaps SELECT id,4 FROM memories;UPDATE memories SET id=4");
+    let h = ops_hit(&f);
+    assert_eq!(h["text"], "green leaf");
+    assert_eq!(h["id"], "4")
+}
+
+#[test]
+fn TestOpsLegacyIDSidecarDeltaKeepsEmbeddingsAndQueryHits() {
+    let f = legacy_ops();
+    f.write(RENUMBER);
+    let n = f.texts.borrow().len();
+    let stats = f.scan("");
+    assert_eq!(&stats[1..5], &[0, 0, 0, 1]);
+    assert_eq!(f.texts.borrow().len(), n);
+    assert_eq!(
+        f.count("SELECT count(*) FROM chunks WHERE source_id='memories/1'"),
+        1
+    );
+    assert_eq!(ops_hit(&f)["id"], "1");
+}
+
+#[test]
+fn TestRetiredCensusTablesAreDroppedByIngestAndCompact() {
+    let f = Store::new();
+    f.scan("");
+    for compact in [false, true] {
+        f.side().execute_batch("CREATE TABLE census(term TEXT PRIMARY KEY,docs INTEGER);CREATE TABLE census_totals(key TEXT PRIMARY KEY,documents INTEGER)").unwrap();
+        if compact {
+            status::compact::single(&f.side_path()).unwrap();
+        } else {
+            f.scan("");
+        }
+        assert_eq!(
+            f.count("SELECT count(*) FROM sqlite_master WHERE name LIKE 'census%'"),
+            0
+        );
+        assert_eq!(f.hits().as_array().unwrap().len(), 2)
+    }
+}
