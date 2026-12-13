@@ -25,14 +25,11 @@ fn assert_agents(report: &Value) {
         );
     }
 }
-#[test]
-fn TestZCodeAndGrokMemoryFamiliesStayIncremental() {
-    let h = Home::new();
-    h.init();
-    let header = "---\nname: synthetic-harbor\ndescription: how the synthetic harbor is kept\nmetadata:\n  type: feedback\n---\n";
+const HEADER: &str = "---\nname: synthetic-harbor\ndescription: how the synthetic harbor is kept\nmetadata:\n  type: feedback\n---\n";
+pub(super) fn seed(h: &Home) -> std::path::PathBuf {
     let path = h.file(
         ZCODE,
-        format!("{header}Keep the synthetic harbor chart in cobalt ink.\n"),
+        format!("{HEADER}Keep the synthetic harbor chart in cobalt ink.\n"),
     );
     h.file(".zcode/cli/memories/projects/synthetic-default/memory/note.md","---\nname: synthetic-default\ndescription: the other folder\n---\nA second synthetic ZCode fact.\n");
     h.file(GLOBAL, "Global synthetic tide table.\n");
@@ -42,6 +39,13 @@ fn TestZCodeAndGrokMemoryFamiliesStayIncremental() {
         ".grok/memory-v2/workspaces/cobalt-harbor/memory_state.sqlite-wal",
         "not corpus",
     );
+    path
+}
+#[test]
+fn TestZCodeAndGrokMemoryFamiliesStayIncremental() {
+    let h = Home::new();
+    h.init();
+    let path = seed(&h);
     h.file(
         ".grok/memory-v2/workspaces/cobalt-harbor/notes.txt",
         "not a memory file",
@@ -96,7 +100,7 @@ fn TestZCodeAndGrokMemoryFamiliesStayIncremental() {
     }
     h.file(
         ZCODE,
-        format!("{header}The synthetic harbor chart was revised.\n"),
+        format!("{HEADER}The synthetic harbor chart was revised.\n"),
     );
     h.file(GROK, "Workspace synthetic tide table, revised.\n");
     let third = h.ingest();

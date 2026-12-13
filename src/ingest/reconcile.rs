@@ -154,7 +154,11 @@ pub(super) fn desktop(db: &mut Connection) -> SqlResult<()> {
 
 pub(super) fn reserve(db: &Connection, ses: &Session, meta: &mut Value) -> SqlResult<()> {
     let tail = n(&meta["desktop_rewind_tail"]);
-    let last = ses.exchanges.len() as i64;
+    let last = ses
+        .exchanges
+        .last()
+        .and_then(|turn| turn.number)
+        .unwrap_or(ses.exchanges.len() as i64);
     if tail <= 0 || last < tail {
         return Ok(());
     }

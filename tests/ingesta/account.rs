@@ -5,20 +5,20 @@ use std::{
     fs,
     path::{Path, PathBuf},
 };
-fn source(path: &str) -> PathBuf {
+pub(super) fn source(path: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("internal/ingest/testdata")
         .join(path)
 }
-fn db() -> Home {
+pub(super) fn db() -> Home {
     let h = Home::new();
     h.init();
     h
 }
-fn load(h: &Home, name: &str) -> Value {
+pub(super) fn load(h: &Home, name: &str) -> Value {
     h.run(&["ingest", source(name).to_str().unwrap()])
 }
-fn delta(r: &Value, sessions: i64, exchanges: i64, memories: i64) {
+pub(super) fn delta(r: &Value, sessions: i64, exchanges: i64, memories: i64) {
     assert_eq!(r["errors"], 0, "{r}");
     assert_eq!(
         r["delta"],

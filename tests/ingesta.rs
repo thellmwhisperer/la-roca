@@ -12,6 +12,8 @@ mod collapse;
 mod collisions;
 #[path = "ingesta/compact.rs"]
 mod compact;
+#[path = "ingesta/domain.rs"]
+mod domain;
 #[path = "ingesta/fingerprint.rs"]
 mod fingerprint;
 #[path = "ingesta/hermes.rs"]

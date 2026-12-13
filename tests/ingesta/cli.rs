@@ -7,6 +7,11 @@ impl Home {
         self.command(args).output().unwrap()
     }
     pub fn command(&self, args: &[&str]) -> Command {
+        let mut cmd = self.plain(args);
+        cmd.arg("--json");
+        cmd
+    }
+    pub fn plain(&self, args: &[&str]) -> Command {
         let mut command = Command::new(env!("CARGO_BIN_EXE_roca"));
         command
             .env_clear()
@@ -19,7 +24,7 @@ impl Home {
             .env("ROCA_MODELS_ORDER", "none")
             .current_dir(&self.0)
             .args(args)
-            .args(["--json", "--db-path"])
+            .arg("--db-path")
             .arg(self.0.join(".roca/roca.db"));
         command
     }
