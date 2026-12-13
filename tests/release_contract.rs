@@ -75,3 +75,9 @@ mod acceptance;
 
 #[path = "port/journey.rs"]
 mod journey;
+
+#[path = "port/migrate.rs"]
+mod migrate;
+
+#[path = "port/history.rs"]
+mod history;
