@@ -161,6 +161,7 @@ pub(super) fn persist(
     len: usize,
     prior: Option<&str>,
     live: &HashSet<String>,
+    ops: Option<&Connection>,
 ) -> WriteResult<Value> {
     let mut counts = source_counts();
     let tx = db.transaction()?;

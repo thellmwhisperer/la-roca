@@ -552,6 +552,7 @@ fn perform(
             len,
             last.as_ref().map(|x| x.2.as_str()),
             &live,
+            ops.as_ref(),
         );
         match result {
             Ok(counts) => {
