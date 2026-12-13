@@ -61,10 +61,12 @@ struct Home {
 }
 impl Home {
     fn read(p: &Paths) -> Self {
-        let config = fs::read(&p.config).ok();
-        let binary = env::current_exe()
-            .and_then(fs::metadata)
-            .ok()
+        Self::snapshot(&p.config, env::current_exe().ok().as_deref())
+    }
+    fn snapshot(config: &Path, executable: Option<&Path>) -> Self {
+        let config = fs::read(config).ok();
+        let binary = executable
+            .and_then(|path| fs::metadata(path).ok())
             .map(|m| (m.dev(), m.ino(), m.size(), m.mtime(), m.mtime_nsec()));
         Self { config, binary }
     }
@@ -725,3 +727,7 @@ fn go_reconnect_gets_the_delimiter_with_the_connect_reply() {
     write_frame(&mut socket, &json!({"result":{}})).unwrap();
     assert_eq!(socket.0, [b"{\"result\":{}}\n"]);
 }
+
+#[cfg(test)]
+#[path = "../../tests/service/transport.rs"]
+mod transport_tests;

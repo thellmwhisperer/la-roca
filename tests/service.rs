@@ -175,3 +175,6 @@ mod health;
 mod hybrid;
 #[path = "service/launch.rs"]
 mod launch;
+#[cfg(unix)]
+#[path = "service/mcp.rs"]
+mod mcp;

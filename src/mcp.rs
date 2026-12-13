@@ -26,6 +26,13 @@ const INSTRUCTIONS: &str = "La Roca is local semantic memory for agent fleets: i
 fn string(v: &Value) -> &str {
     v.as_str().unwrap_or_default()
 }
+fn scrub_path(message: &str, path: &str) -> String {
+    if path.is_empty() {
+        message.to_owned()
+    } else {
+        message.replace(path, "the database")
+    }
+}
 fn number(v: &Value) -> usize {
     v.as_u64().unwrap_or_default() as usize
 }
@@ -166,13 +173,13 @@ fn capabilities() -> Value {
 impl Session<'_> {
     fn tools(&self) -> Vec<&'static Value> {
         let mut available = TOOLS.iter().collect::<Vec<_>>();
-        if self.vector.is_some() {
-            available.push(&*vector::TOOL);
-        }
         if playground::available(self.paths) {
             available.extend(playground::TOOLS.iter());
         }
         available.sort_by_key(|tool| string(&tool["name"]));
+        if self.vector.is_some() {
+            available.insert(0, &*vector::TOOL);
+        }
         available
     }
     fn respond(&mut self, req: &Value) -> Option<Value> {
@@ -244,7 +251,7 @@ impl Session<'_> {
             Some(def) => validate(&def["inputSchema"], args)
                 .and_then(|()| self.invoke(name, args))
                 .map_err(|e| {
-                    let e = e.replace(self.paths.db.to_string_lossy().as_ref(), "the database");
+                    let e = scrub_path(&e, &self.paths.db.to_string_lossy());
                     if name == "roca_store" {
                         memory::guide(e)
                     } else {
@@ -276,37 +283,12 @@ impl Session<'_> {
             }
             _ => (),
         }
-        if matches!(name, "roca_explore" | "roca_sql")
-            && let Ok(result) = &outcome
+        let mut outcome = outcome;
+        if let Err(err) = audit_call(self.paths, record, &mut outcome, def.is_some())
+            && !self.warned
         {
-            if let Some(meta) = result["_meta"].as_object() {
-                for (key, value) in meta {
-                    if !value.is_null() && value != "" && value != false {
-                        record[key] = value.clone();
-                    }
-                }
-            }
-            if result["isError"] == true {
-                record["ok"] = false.into();
-            }
-        }
-        let mut correlation = String::new();
-        if let Err(e) = &outcome {
-            correlation = audit::id();
-            record["correlation_id"] = json!(correlation);
-            record["error"] = json!(e);
-            record["error_type"] = json!(if def.is_some() {
-                "tool_error"
-            } else {
-                "unclassified_error"
-            });
-        }
-        if let Err(err) = audit::append_existing(self.paths, "executions", record) {
-            correlation.clear();
-            if !self.warned {
-                eprintln!("warning: MCP calls are not being written to the execution log: {err}");
-                self.warned = true;
-            }
+            eprintln!("warning: MCP calls are not being written to the execution log: {err}");
+            self.warned = true;
         }
         match outcome {
             Ok(mut v) => {
@@ -318,17 +300,7 @@ impl Session<'_> {
                 }
                 Ok(v)
             }
-            Err(mut msg) => {
-                if !correlation.is_empty() {
-                    if def.is_none() {
-                        msg.push_str(&format!(" (correlation_id: {correlation})"))
-                    } else {
-                        msg = format!(
-                            "{}\ncorrelation_id: {correlation}",
-                            msg.trim_end_matches('\n')
-                        )
-                    }
-                }
+            Err(msg) => {
                 if def.is_none() {
                     Err(msg)
                 } else {
@@ -387,3 +359,83 @@ impl Session<'_> {
         Ok(json!({"_meta":meta,"content":[{"type":"text","text":text}]}))
     }
 }
+
+// Only errors returned to a client name an audit record. A usable degraded
+// answer keeps the reason in the log without changing the visible answer.
+fn audit_call(
+    paths: &Paths,
+    mut record: Value,
+    outcome: &mut Result<Value>,
+    known: bool,
+) -> std::io::Result<()> {
+    let surfaced = match outcome {
+        Ok(v) => {
+            let meta = &v["_meta"];
+            if matches!(
+                string(&record["tool"]),
+                "roca_explore" | "roca_sql" | "roca_query"
+            ) {
+                for (key, value) in meta.as_object().into_iter().flatten() {
+                    if !matches!(
+                        key.as_str(),
+                        "engines" | "source" | "tool" | "ok" | "args" | "correlation_id"
+                    ) && !value.is_null()
+                        && value != ""
+                        && value != false
+                    {
+                        record[key] = value.clone();
+                    }
+                }
+            }
+            let surfaced = v["isError"] == true;
+            let degraded = string(&meta["degraded"]);
+            if surfaced || !degraded.is_empty() {
+                record["ok"] = json!(false);
+                let e = [string(&meta["error"]), string(&v["content"][0]["text"])]
+                    .into_iter()
+                    .find(|s| !s.is_empty());
+                if let Some(message) = e {
+                    record["error"] = json!(scrub_path(message, &paths.db.to_string_lossy()));
+                }
+                record["error_type"] = json!(
+                    [string(&meta["error_type"]), degraded]
+                        .into_iter()
+                        .find(|s| !s.is_empty())
+                        .unwrap_or("tool_error")
+                );
+            }
+            surfaced
+        }
+        Err(e) => {
+            record["error"] = json!(e);
+            record["error_type"] = json!(if known {
+                "tool_error"
+            } else {
+                "unclassified_error"
+            });
+            true
+        }
+    };
+    let id = surfaced.then(audit::id);
+    if let Some(token) = &id {
+        record["correlation_id"] = json!(token);
+    }
+    audit::append_existing(paths, "executions", record)?;
+    if let Some(token) = id {
+        let append = |s: &str| format!("{}\ncorrelation_id: {token}", s.trim_end_matches('\n'));
+        match outcome {
+            Ok(v) => {
+                if let Some(msg) = v["content"][0]["text"].as_str() {
+                    v["content"][0]["text"] = json!(append(msg))
+                }
+            }
+            Err(msg) if known => *msg = append(msg),
+            Err(msg) => msg.push_str(&format!(" (correlation_id: {token})")),
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+#[path = "../tests/service/auditing.rs"]
+mod auditing_tests;
