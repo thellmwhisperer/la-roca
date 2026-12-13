@@ -280,3 +280,5 @@ mod execution;
 mod init;
 #[path = "cli/hybrid.rs"]
 mod hybrid;
+#[path = "cli/ingest.rs"]
+mod ingest;

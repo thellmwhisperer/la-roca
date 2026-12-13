@@ -1012,3 +1012,7 @@ impl Plan {
 #[allow(non_snake_case)]
 #[path = "../../tests/ingesta/scan.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "../../tests/cli/scan.rs"]
+mod cli_sources;
