@@ -11,6 +11,8 @@ use std::{
     path::{Path, PathBuf},
 };
 
+#[path = "vector/core.rs"]
+mod core;
 #[path = "vector/delta.rs"]
 mod delta;
 #[cfg(test)]

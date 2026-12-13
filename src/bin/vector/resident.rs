@@ -13,7 +13,6 @@ use std::{
     env, fs,
     io::{self, BufRead, Write},
     path::Path,
-    process::{Command, Stdio},
     time::Instant,
 };
 #[path = "../../vector_client.rs"]
@@ -61,36 +60,11 @@ impl<'a> Session<'a> {
     }
 
     pub(super) fn scope(&self, selection: &str) -> Result<Value> {
-        let mut command = Command::new(super::setup::host());
-        command.arg("--json");
-        if !self.db.is_empty() {
-            command.args(["--db-path", self.db]);
-        }
-        let mut child = command
-            .arg("_vector-reader")
-            .env("ROCA_READ_ONLY", "1")
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .map_err(err)?;
-        let write = writeln!(
-            child.stdin.take().unwrap(),
-            "{}",
-            json!({"scope":true,"databases":selection})
-        );
-        let out = child.wait_with_output().map_err(err)?;
-        write.map_err(err)?;
-        if !out.status.success() {
-            return Err(String::from_utf8_lossy(&out.stderr).trim().to_owned());
-        }
-        let mut doc: Value = serde_json::from_slice(&out.stdout).map_err(err)?;
-        if let Some(error) = doc["error"].as_str() {
-            return Err(error.into());
-        }
-        Ok(doc["result"].take())
+        let mut reader = super::core::Core::open(self.db)?;
+        let result = reader.query(json!({"scope":true,"databases":selection}))?;
+        reader.finish()?;
+        Ok(result)
     }
-
     fn native(dir: &'a Directories, db: &'a str, warm: bool) -> Result<Self> {
         let started = Instant::now();
         let engine = Native::new(db, Policy::reader());

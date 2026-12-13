@@ -6,10 +6,7 @@ use rusqlite::{Connection, params};
 use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, HashSet},
-    env,
     fs::File,
-    io::{BufRead, BufReader, Write},
-    process::{Command, Stdio},
     sync::{
         LazyLock,
         atomic::{AtomicU64, Ordering},
@@ -128,78 +125,39 @@ fn field<'a>(v: &'a Value, key: &str) -> &'a str {
     v[key].as_str().unwrap_or_default()
 }
 fn read_sessions(db: &str, initial: bool) -> Result<Vec<Value>> {
-    let exe = env::var_os("ROCA_VECTOR_ROCA_BINARY")
-        .filter(|s| !s.is_empty())
-        .ok_or("roca executable is required")?;
-    let mut cmd = Command::new(exe);
-    cmd.arg("--json");
-    if !db.is_empty() {
-        cmd.args(["--db-path", db]);
-    }
-    let mut child = cmd
-        .arg("_vector-reader")
-        .env("ROCA_READ_ONLY", "1")
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .spawn()?;
-    let mut input = child.stdin.take().unwrap();
-    let mut output = BufReader::new(child.stdout.take().unwrap());
-    let mut query = |request: Value| -> Result<Vec<Value>> {
-        writeln!(input, "{}", wire(&request))?;
-        input.flush()?;
-        let mut raw = String::new();
-        output.read_line(&mut raw)?;
-        let mut decoded: Value = serde_json::from_str(&raw)?;
-        if let Some(message) = decoded["error"].as_str() {
-            return Err(message.into());
-        }
-        Ok(decoded["result"]["rows"]
-            .as_array_mut()
-            .map(std::mem::take)
-            .unwrap_or_default())
-    };
-    let result = (|| -> Result<Vec<Value>> {
-        if initial {
-            let body = format!(
-                "trim(COALESCE(title,'') || CASE WHEN COALESCE(title,'')<>'' AND {PROJECT}<>'' THEN char(10) ELSE '' END || {PROJECT})"
-            );
-            let count = format!(
-                "CASE WHEN {body}='' THEN 0 WHEN length({body})<=4000 THEN 1 ELSE 1+((length({body})-4000+3600-1)/3600) END"
-            );
-            let sql = format!(
-                "SELECT COALESCE(SUM({count}),0) AS total FROM plugin_roca_corpus.sessions WHERE COALESCE(title,'')<>'' OR {PROJECT}<>''"
-            );
-            let rows = query(json!({"sql":sql,"timeout_ms":0}))?;
-            if rows.len() != 1 || !rows[0]["total"].is_i64() {
-                return Err("invalid session count".into());
-            }
-        }
-        let sql = format!(
-            "SELECT session_id,COALESCE(title,'') AS title,\n\t\t\t\t\t{PROJECT} AS project_name, COALESCE(started_at,'') AS occurred_at FROM plugin_roca_corpus.sessions\n\t\t\t\t\tWHERE (COALESCE(title,'') <> '' OR {PROJECT} <> '')\n\t\t\t\t\tORDER BY COALESCE(started_at,'') DESC, session_id DESC"
+    let mut reader = super::core::Core::open(db)?;
+    if initial {
+        let body = format!(
+            "trim(COALESCE(title,'') || CASE WHEN COALESCE(title,'')<>'' AND {PROJECT}<>'' THEN char(10) ELSE '' END || {PROJECT})"
         );
-        let cursor = CURSOR.fetch_add(1, Ordering::Relaxed).to_string();
-        let mut request = json!({"cursor":cursor,"sql":sql});
-        let mut rows = vec![];
-        loop {
-            let page = query(request)?;
-            let count = page.len();
-            rows.extend(page);
-            if count < 500 {
-                break;
-            }
-            request = json!({"cursor":cursor});
+        let count = format!(
+            "CASE WHEN {body}='' THEN 0 WHEN length({body})<=4000 THEN 1 ELSE 1+((length({body})-4000+3600-1)/3600) END"
+        );
+        let sql = format!(
+            "SELECT COALESCE(SUM({count}),0) AS total FROM plugin_roca_corpus.sessions WHERE COALESCE(title,'')<>'' OR {PROJECT}<>''"
+        );
+        let rows = reader.rows(json!({"sql":sql,"timeout_ms":0}))?;
+        if rows.len() != 1 || !rows[0]["total"].is_i64() {
+            return Err("invalid session count".into());
         }
-        Ok(rows)
-    })();
-    drop(input);
-    if result.is_err() {
-        let _ = child.kill();
     }
-    let status = child.wait()?;
-    if result.is_ok() && !status.success() {
-        return Err(format!("roca reader: {status}").into());
+    let sql = format!(
+        "SELECT session_id,COALESCE(title,'') AS title,\n\t\t\t\t\t{PROJECT} AS project_name, COALESCE(started_at,'') AS occurred_at FROM plugin_roca_corpus.sessions\n\t\t\t\t\tWHERE (COALESCE(title,'') <> '' OR {PROJECT} <> '')\n\t\t\t\t\tORDER BY COALESCE(started_at,'') DESC, session_id DESC"
+    );
+    let cursor = CURSOR.fetch_add(1, Ordering::Relaxed).to_string();
+    let mut request = json!({"cursor":cursor,"sql":sql});
+    let mut rows = vec![];
+    loop {
+        let page = reader.rows(request)?;
+        let count = page.len();
+        rows.extend(page);
+        if count < 500 {
+            break;
+        }
+        request = json!({"cursor":cursor});
     }
-    result
+    reader.finish()?;
+    Ok(rows)
 }
 type Key = (String, String, i64);
 struct Chunk {

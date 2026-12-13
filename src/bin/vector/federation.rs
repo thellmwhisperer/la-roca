@@ -13,9 +13,7 @@ use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeMap, HashSet},
     fs::File,
-    io::{BufRead, BufReader, Write},
     path::Path,
-    process::{Command, Stdio},
     time::Instant,
 };
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
@@ -63,56 +61,22 @@ impl Reader for str {
         cursor: bool,
         mut visit: impl FnMut(Vec<V>) -> Result<()>,
     ) -> Result<()> {
-        let db = self;
-        let mut cmd = Command::new(setup::host());
-        cmd.arg("--json");
-        if !db.is_empty() {
-            cmd.args(["--db-path", db]);
+        let mut reader = super::core::Core::open(self)?;
+        let mut req = json!({"sql":sql});
+        if cursor {
+            req["cursor"] = "1".into()
         }
-        let mut child = cmd
-            .arg("_vector-reader")
-            .env("ROCA_READ_ONLY", "1")
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .spawn()?;
-        let mut input = child.stdin.take().unwrap();
-        let mut output = BufReader::new(child.stdout.take().unwrap());
-        let result = (|| -> Result<()> {
-            let mut req = json!({"sql":sql});
-            if cursor {
-                req["cursor"] = "1".into()
+        loop {
+            let page = reader.rows(req)?;
+            let count = page.len();
+            visit(page)?;
+            if !cursor || count < 500 {
+                break;
             }
-            loop {
-                writeln!(input, "{}", wire(&req))?;
-                input.flush()?;
-                let mut line = String::new();
-                output.read_line(&mut line)?;
-                let mut doc: V = serde_json::from_str(&line)?;
-                if let Some(msg) = doc["error"].as_str() {
-                    return Err(msg.into());
-                }
-                let page = doc["result"]["rows"]
-                    .as_array_mut()
-                    .map(std::mem::take)
-                    .unwrap_or_default();
-                let count = page.len();
-                visit(page)?;
-                if !cursor || count < 500 {
-                    break;
-                }
-                req = json!({"cursor":"1"});
-            }
-            Ok(())
-        })();
-        drop(input);
-        if result.is_err() {
-            let _ = child.kill();
+            req = json!({"cursor":"1"});
         }
-        let status = child.wait()?;
-        if result.is_ok() && !status.success() {
-            return Err(format!("roca reader: {status}").into());
-        }
-        result
+        reader.finish()?;
+        Ok(())
     }
 }
 fn select(db: &V, t: &V, ids: Option<&Vec<String>>) -> String {
