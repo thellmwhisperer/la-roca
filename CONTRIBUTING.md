@@ -70,9 +70,23 @@ llama.cpp revision in `native/revision`. It never fetches a model.
 
 To compare native embeddings with the [public vectors](tests/native/golden/public-golden-vectors.json),
 set `ROCA_VECTOR_LAB_DATA_DIR` to a disposable data directory containing the
-verified model before running `make native-test`. The separate Go comparison
-suite lives in [roca-rust](https://github.com/thellmwhisperer/roca-rust)
-and requires repository access.
+verified model before running `make native-test`. The [test inventory](tests/port/inventory.tsv)
+tracks all 1,761 named tests in the 378 Go test files at
+[950d911c](https://github.com/thellmwhisperer/la-roca/tree/950d911c).
+The four TestMain entry points set up packages and are not test cases.
+
+The Rust test function has the same name as its Go source. Each suite
+entry point can exercise multiple examples. The inventory counts named
+functions, not individual assertions or feature scenarios. To run one,
+use `cargo test --locked --offline TestJourneyAcceptanceSuite`.
+
+Linux runs the ordinary Cargo set, including two Linux-specific probes.
+The two live upgrade jobs run the additional Cargo test marked
+`upgrade-live` on macOS and Linux, using the previous published executable.
+Rows marked `N/A` explain the external prerequisites or retired code path.
+After preparation, `python3 -B scripts/test-inventory.py` checks the
+compiled test lists, duplicates, disabled cases and source inventory
+digest. The checks require neither a Go toolchain nor a Go checkout.
 
 Use `make darwin-arm64`, `make linux-amd64` or `make linux-arm64` on matching
 hosts. The Linux x64 release runner also builds the Windows compatibility

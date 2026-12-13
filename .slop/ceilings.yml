@@ -1,7 +1,7 @@
 schema: 1
 scopes:
   rust_production:
-    active_clones_ceiling: 8
+    active_clones_ceiling: 7
   rust_tests:
     active_clones_ceiling: 0
 orphan_scopes:
