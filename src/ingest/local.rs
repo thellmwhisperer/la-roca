@@ -1,4 +1,6 @@
 use super::*;
+#[path = "subagent.rs"]
+mod subagent;
 fn content(v: &Value) -> String {
     if let Some(raw) = v.as_str() {
         return raw.into();
@@ -167,6 +169,20 @@ pub(super) fn parse(t: &Target, bytes: &[u8]) -> Result<Records, String> {
     } else {
         &data
     };
+    if t.kind == "subagent" {
+        match subagent::probe(data) {
+            Some(true) => (),
+            Some(false) => return Err("it is not a Claude subagent transcript".into()),
+            None => {
+                r.discards.push(Discard::new(
+                    0,
+                    "subagent shape could not be identified in the probe window",
+                    false,
+                ));
+                return Ok(r);
+            }
+        }
+    }
     let mut lines = Vec::new();
     for (i, line) in data
         .lines()
@@ -209,7 +225,8 @@ pub(super) fn parse(t: &Target, bytes: &[u8]) -> Result<Records, String> {
         }
     }
     match t.kind {
-        "claude_session" | "cowork_audit" | "subagent" => {
+        "subagent" => subagent::read(t, &lines, &mut r),
+        "claude_session" | "cowork_audit" => {
             if lines.is_empty() && !data.trim().is_empty() && t.kind == "claude_session" {
                 return Err("the Claude transcript contains no valid JSON lines".into());
             }
@@ -326,19 +343,6 @@ fn claude(t: &Target, lines: &[(usize, Value)], r: &mut Records) {
         ses.meta["entrypoint"] = json!("claude-cowork");
         ses.title = s(&meta["title"]).trim().into();
         set(&mut ses.meta, "initial_message", &meta["initialMessage"]);
-    }
-    if t.kind == "subagent"
-        && let Some((_, line)) = lines.first()
-    {
-        ses.id = first(s(&line["agentId"]), s(&line["sessionId"]));
-        ses.meta["parent_session_id"] = line["sessionId"].clone();
-        ses.meta["source_type"] = json!(if t.filename().contains("aside_question") {
-            "aside_question"
-        } else if t.filename().contains("compact") {
-            "compact"
-        } else {
-            "subagent"
-        });
     }
     let mut open = None;
     let mut after = false;
@@ -975,9 +979,15 @@ fn grok(t: &Target, lines: &[(usize, Value)], r: &mut Records) {
         &parent.file_name().unwrap_or_default().to_string_lossy(),
         "grok",
     );
+    if let Ok(bytes) = fs::read(parent.join("summary.json"))
+        && let Ok(summary) = serde_json::from_slice::<Value>(&bytes)
+    {
+        ses.title = s(&summary["generated_title"]).trim().into();
+    }
     if let Some(dir) = parent.parent().and_then(Path::file_name) {
         let cwd = path_decode(&dir.to_string_lossy());
         if cwd.starts_with('/') {
+            ses.project = scan::base(&cwd);
             ses.meta["cwd"] = json!(cwd);
         }
     }
@@ -1102,7 +1112,10 @@ fn grok(t: &Target, lines: &[(usize, Value)], r: &mut Records) {
                 let id = s(&update["toolCallId"]);
                 if kind == "tool_call" {
                     let name = first(
-                        s(&update["_meta"]["tool"]["name"]),
+                        &first(
+                            s(&update["_meta"]["x.ai/tool"]["name"]),
+                            s(&update["_meta"]["tool"]["name"]),
+                        ),
                         &first(s(&update["kind"]), s(&update["title"])),
                     );
                     if !id.is_empty() {

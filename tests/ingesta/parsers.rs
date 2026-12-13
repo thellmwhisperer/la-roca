@@ -946,3 +946,367 @@ fn TestQwenCodeDefersATruncatedToolLoop() {
     assert!(one(&r).exchanges.is_empty());
     assert_eq!(r.deferred, 1);
 }
+
+fn sub(data: &str) -> Records {
+    parse_file("subagent", "claude-code", "agent.jsonl", data)
+}
+#[test]
+fn TestSubagentIsItsOwnSessionUnderItsParent() {
+    let r = sub(r##"
+{"type":"user","sessionId":"parent-1","agentId":"child-9","timestamp":"2026-08-01T12:00:00Z","message":{"content":[{"type":"text","text":"find the adapters"}]}}
+{"type":"assistant","sessionId":"parent-1","agentId":"child-9","timestamp":"2026-08-01T12:00:02Z","message":{"content":[{"type":"text","text":"there are nine"}]}}
+{"type":"assistant","sessionId":"parent-1","agentId":"child-9","timestamp":"2026-08-01T12:00:03Z","message":{"content":[{"type":"text","text":"and none is lost"}]}}
+{"type":"user","sessionId":"parent-1","agentId":"child-9","timestamp":"2026-08-01T12:00:10Z","message":{"content":[{"type":"text","text":"thanks"}]}}
+{"type":"assistant","sessionId":"parent-1","agentId":"child-9","timestamp":"2026-08-01T12:00:11Z","message":{"content":[{"type":"text","text":"you are welcome"}]}}
+"##);
+    let s = one(&r);
+    assert_eq!(s.id, "child-9");
+    assert_eq!(s.meta["parent_session_id"], "parent-1");
+    assert_eq!(s.exchanges.len(), 2);
+    assert_eq!(s.exchanges[0].agent, "there are nine\nand none is lost");
+    assert_eq!(s.exchanges[1].agent, "you are welcome");
+}
+#[test]
+fn TestSubagentDoesNotMergeAcrossDiscardedRecords() {
+    let r = sub(&[
+        r##"{"type":"user","sessionId":"p","agentId":"c","message":{"content":"question"}}"##,
+        r##"{"type":"assistant","sessionId":"p","agentId":"c","message":{"content":"first"}}"##,
+        r##"{"type":"progress","sessionId":"p","agentId":"c","message":{"content":"gap"}}"##,
+        r##"{"type":"assistant","sessionId":"p","agentId":"c","message":{"content":"second"}}"##,
+    ]
+    .join("\n"));
+    assert_eq!(turn(&r).agent, "first");
+}
+#[test]
+fn TestSubagentWithoutAnAgentIDKeepsTheSessionAndDeclaresNoParent() {
+    let r = sub(
+        r##"{"type":"user","sessionId":"solo-1","timestamp":"2026-08-01T12:00:00Z","message":{"content":"hello"}}
+{"type":"assistant","sessionId":"solo-1","timestamp":"2026-08-01T12:00:01Z","message":{"content":[{"type":"text","text":"bye"}]}}"##,
+    );
+    let session = one(&r);
+    assert_eq!(session.id, "solo-1");
+    assert!(s(&session.meta["parent_session_id"]).is_empty());
+}
+#[test]
+fn TestSubagentCompactLandsAsAThinkingBlock() {
+    let r = parse_file(
+        "subagent",
+        "claude-code",
+        "compact-3.jsonl",
+        r##"{"type":"system","sessionId":"parent-1","agentId":"compact-3","message":{"content":[{"type":"text","text":"summary: three decisions and a red"}]}}"##,
+    );
+    let s = one(&r);
+    assert!(s.exchanges.is_empty());
+    assert_eq!(s.context.len(), 1);
+    assert_eq!(s.context[0].0, "compact");
+    assert_eq!(s.context[0].1.split_whitespace().count(), 6);
+}
+#[test]
+fn TestClassifySubagentReadsTheKindOffTheName() {
+    for (name, kind) in [
+        ("aside_question-1", "aside_question"),
+        ("acompact-2", "compact"),
+        ("compact-3", "compact"),
+        ("agent-4", "subagent"),
+    ] {
+        assert_eq!(subagent::classify(&format!("{name}.jsonl")), kind);
+    }
+}
+#[test]
+fn TestLooksLikeSubagentRejectsAForeignTranscriptUnderASharedRoot() {
+    assert_eq!(
+        subagent::probe(r##"{"type":"user","sessionId":"s","message":{"content":"hello"}}"##),
+        Some(true)
+    );
+    assert_eq!(
+        subagent::probe(r##"{"event":"turn","payload":{"role":"user"}}"##),
+        Some(false)
+    );
+    assert_eq!(subagent::probe("no json here\n"), None);
+}
+#[test]
+fn TestSubagentCountsUnpairedTurns() {
+    for (data,expected,numbers) in [([r##"{"type":"user","sessionId":"p","agentId":"c","message":{"content":"first"}}"##,r##"{"type":"assistant","sessionId":"p","agentId":"c","message":{"content":"only answer"}}"##,r##"{"type":"user","sessionId":"p","agentId":"c","message":{"content":"second"}}"##,r##"{"type":"user","sessionId":"p","agentId":"c","message":{"content":"third"}}"##].join("\n"),1,vec![3,4]),(r##"{"type":"assistant","sessionId":"p","agentId":"c","message":{"content":"unprompted"}}"##.into(),0,vec![1])]{
+        let r=sub(&data);assert_eq!(r.sessions.iter().map(|s|s.exchanges.len()).sum::<usize>(),expected);assert_eq!(r.deferred,1);
+        assert_eq!(r.discards.iter().map(|d|d.record).collect::<Vec<_>>(),numbers);assert!(r.discards.iter().all(|d|!d.reason.is_empty()));
+    }
+}
+#[test]
+fn TestSubagentDoesNotAttachAnAnswerToAnAbandonedPrompt() {
+    let r = sub(
+        r##"{"type":"user","sessionId":"p","agentId":"c","message":{"content":"abandoned"}}
+{"type":"user","sessionId":"p","agentId":"c","message":{"content":"current"}}
+{"type":"assistant","sessionId":"p","agentId":"c","message":{"content":"answer"}}
+"##,
+    );
+    let e = turn(&r);
+    assert_eq!(e.human, "current");
+    assert_eq!(e.agent, "answer");
+    assert_eq!(r.discards.len(), 1);
+    assert_eq!(r.discards[0].record, 1);
+}
+#[test]
+fn TestUnknownSubagentProbeIsCounted() {
+    let r = sub(&format!(
+        "{}{}\n",
+        "garbage\n".repeat(50),
+        r##"{"type":"user","sessionId":"late","message":{"content":"valid tail"}}"##
+    ));
+    assert_eq!(r.discards.len(), 1);
+    assert!(r.discards[0].reason.contains("probe window"));
+}
+
+const GROK: &str = r##"
+{"method":"_x.ai/session/update","params":{"sessionId":"fixture-session","update":{"sessionUpdate":"hook_execution","event_name":"synthetic_hook"}},"timestamp":1785585600}
+{"method":"session/update","params":{"sessionId":"fixture-session","update":{"sessionUpdate":"user_message_chunk","content":{"type":"text","text":"compile the fixture"},"_meta":{"modelId":"grok-fixture-model-build","promptIndex":1}}},"timestamp":1785585601}
+{"method":"session/update","params":{"sessionId":"fixture-session","update":{"sessionUpdate":"user_message_chunk","content":{"type":"image","mimeType":"image/png","uri":"fixture://invented-image"},"_meta":{"modelId":"grok-fixture-model-build","promptIndex":1}}},"timestamp":1785585601}
+{"method":"session/update","params":{"sessionId":"fixture-session","_meta":{"promptId":"prompt-1"},"update":{"sessionUpdate":"agent_thought_chunk","content":{"type":"text","text":"inspect "}}},"timestamp":1785585602}
+{"method":"session/update","params":{"sessionId":"fixture-session","_meta":{"promptId":"prompt-1"},"update":{"sessionUpdate":"agent_thought_chunk","content":{"type":"text","text":"the target"}}},"timestamp":1785585603}
+{"method":"session/update","params":{"sessionId":"fixture-session","_meta":{"promptId":"prompt-1"},"update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"I will "}}},"timestamp":1785585604}
+{"method":"session/update","params":{"sessionId":"fixture-session","_meta":{"promptId":"prompt-1"},"update":{"sessionUpdate":"tool_call","toolCallId":"tool-1","title":"Run synthetic command","rawInput":{"command":"make fixture"},"_meta":{"x.ai/tool":{"name":"run_terminal_command"}}}},"timestamp":1785585605}
+{"method":"session/update","params":{"sessionId":"fixture-session","_meta":{"promptId":"prompt-1"},"update":{"sessionUpdate":"tool_call_update","toolCallId":"tool-1","status":"failed","rawOutput":{"message":"synthetic failure"}}},"timestamp":1785585606}
+{"method":"session/update","params":{"sessionId":"fixture-session","_meta":{"promptId":"prompt-1"},"update":{"sessionUpdate":"plan","entries":[{"content":"Inspect the fixture","status":"completed"},{"content":"Repair the fixture","status":"pending"}]}},"timestamp":1785585607}
+{"method":"session/update","params":{"sessionId":"fixture-session","_meta":{"promptId":"prompt-1"},"update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"repair it."}}},"timestamp":1785585608}
+{"method":"session/update","params":{"sessionId":"fixture-session","update":{"sessionUpdate":"user_message_chunk","content":{"type":"text","text":"verify the fixture"},"_meta":{"modelId":"grok-fixture-model-build","promptIndex":2}}},"timestamp":1785585610}
+{"method":"session/update","params":{"sessionId":"fixture-session","_meta":{"promptId":"prompt-2"},"update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"verified."}}},"timestamp":1785585611}
+"##;
+fn updates(data: &str, summary: Option<&str>, id: &str) -> Records {
+    let h = Home::new();
+    let base = format!(".grok/sessions/%2Fsynthetic%2Flighthouse/{id}");
+    if let Some(body) = summary {
+        h.file(&format!("{base}/summary.json"), body);
+    }
+    let p = h.file(&format!("{base}/updates.jsonl"), data);
+    parse_file("grok_session", "grok", p.to_str().unwrap(), data)
+}
+#[test]
+fn TestGrokSessionReassemblesTheMeasuredUpdateStream() {
+    let r = updates(GROK, None, "fixture-session");
+    let s = one(&r);
+    assert_eq!(s.id, "fixture-session");
+    assert_eq!(s.agent, "grok");
+    assert_eq!(s.project, "lighthouse");
+    assert_eq!(s.meta["cwd"], "/synthetic/lighthouse");
+    assert_eq!(s.exchanges.len(), 2);
+    let a = &s.exchanges[0];
+    assert_eq!(a.source_id, "grok-prompt:1");
+    assert_eq!(a.human, "compile the fixture");
+    assert_eq!(a.agent, "I will repair it.");
+    assert_eq!(a.start, from_epoch(&json!(1785585601)));
+    assert_eq!(a.end, from_epoch(&json!(1785585608)));
+    assert_eq!(millis(&a.start, &a.end), Some(7000));
+    assert_eq!(a.model, "grok-fixture-model");
+    assert!(a.provider.is_empty());
+    assert_eq!(
+        a.thinking,
+        [
+            "inspect the target",
+            "Inspect the fixture\nRepair the fixture"
+        ]
+    );
+    assert_eq!(a.tools.len(), 1);
+    let t = &a.tools[0];
+    assert_eq!(t.name, "run_terminal_command");
+    assert!(t.failed && t.error.contains("synthetic failure"));
+    assert_eq!(s.started, a.start);
+    assert_eq!(s.ended, s.exchanges[1].end);
+    assert_eq!(r.discards.len(), 2);
+    assert!(r.discards.iter().all(|d| d.excluded));
+}
+#[test]
+fn TestGrokUpdateShapes() {
+    for (lines, count, deferred, why, design) in [
+        (
+            vec![
+                r##"{"method":"session/update","params":{"sessionId":"fixture","update":{"sessionUpdate":"user_message_chunk","content":{"type":"text","text":"wait"},"_meta":{"promptIndex":1}}},"timestamp":1785585600}"##,
+            ],
+            0,
+            1,
+            "",
+            false,
+        ),
+        (
+            vec![
+                r##"{"method":"session/update","params":{"sessionId":"fixture","update":{"sessionUpdate":"user_message_chunk","content":{"type":"text","text":"split "}}},"timestamp":1785585600}"##,
+                r##"{"method":"session/update","params":{"sessionId":"fixture","update":{"sessionUpdate":"user_message_chunk","content":{"type":"text","text":"question"}}},"timestamp":1785585600}"##,
+                r##"{"method":"session/update","params":{"sessionId":"fixture","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"one answer"}}},"timestamp":1785585601}"##,
+            ],
+            1,
+            0,
+            "",
+            false,
+        ),
+        (
+            vec![
+                r##"{"method":"session/update","params":{"sessionId":"fixture","update":{"sessionUpdate":"user_message_chunk","content":{"type":"text","text":"first question"}}},"timestamp":1785585600}"##,
+                r##"{"method":"session/update","params":{"sessionId":"fixture","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"first answer"}}},"timestamp":1785585601}"##,
+                r##"{"method":"session/update","params":{"sessionId":"fixture","update":{"sessionUpdate":"user_message_chunk","content":{"type":"text","text":"second question"}}},"timestamp":1785585602}"##,
+                r##"{"method":"session/update","params":{"sessionId":"fixture","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"second answer"}}},"timestamp":1785585603}"##,
+            ],
+            2,
+            0,
+            "",
+            false,
+        ),
+        (
+            vec![
+                r##"{"method":"session/update","params":{"sessionId":"fixture","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"orphan answer"}}},"timestamp":1785585600}"##,
+            ],
+            0,
+            0,
+            "before any user prompt",
+            false,
+        ),
+        (
+            vec![
+                "{not-json}",
+                r##"{"method":"session/update","params":{"sessionId":"fixture","update":{"sessionUpdate":"user_message_chunk","content":{"type":"text","text":"question"},"_meta":{"promptIndex":1}}},"timestamp":1785585600}"##,
+                r##"{"method":"session/update","params":{"sessionId":"fixture","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"answer"}}},"timestamp":1785585601}"##,
+            ],
+            1,
+            0,
+            "invalid JSON",
+            false,
+        ),
+        (
+            vec![
+                r##"{"method":"session/update","params":{"sessionId":"fixture","update":{"sessionUpdate":"user_message_chunk","content":{"type":"text","text":"question"},"_meta":{"promptIndex":1}}},"timestamp":1785585600}"##,
+                r##"{"method":"session/update","params":{"sessionId":"fixture","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"resource_link","uri":"fixture://invented"}}},"timestamp":1785585601}"##,
+            ],
+            0,
+            1,
+            "grok agent attachment not ingested: resource_link",
+            true,
+        ),
+        (
+            vec![
+                r##"{"method":"session/update","params":{"sessionId":"fixture","update":{"sessionUpdate":"user_message_chunk","content":{"type":"text","text":"question"},"_meta":{"promptIndex":1}}},"timestamp":1785585600}"##,
+                r##"{"method":"session/update","params":{"sessionId":"fixture","update":{"sessionUpdate":"agent_thought_chunk","content":"not an object"}},"timestamp":1785585601}"##,
+            ],
+            0,
+            1,
+            "invalid Grok agent thought content",
+            false,
+        ),
+        (
+            vec![
+                r##"{"method":"session/update","params":{"sessionId":"fixture","update":{"sessionUpdate":"future_semantic_surface"}},"timestamp":1785585600}"##,
+            ],
+            0,
+            0,
+            "unknown Grok content update",
+            false,
+        ),
+        (
+            vec![
+                r##"{"method":"_x.ai/session/update","params":{"sessionId":"fixture","update":{"sessionUpdate":"turn_completed"}},"timestamp":1785585600}"##,
+            ],
+            0,
+            0,
+            "runtime update",
+            true,
+        ),
+    ] {
+        let r = updates(&lines.join("\n"), None, "fixture");
+        assert_eq!(one(&r).exchanges.len(), count, "{why}");
+        assert_eq!(r.deferred, deferred, "{why}");
+        if !why.is_empty() {
+            assert!(
+                r.discards
+                    .iter()
+                    .any(|d| d.reason.contains(why) && d.excluded == design),
+                "{why}"
+            );
+        }
+    }
+}
+#[test]
+fn TestGrokSessionMetadataSnapshotsTheSessionsIdentityAndSpan() {
+    let r = parse_file(
+        "grok_session_metadata",
+        "grok",
+        "summary.json",
+        r##"{
+  "info": {"id": "22222222-3333-4444-5555-666666666666", "cwd": "/w/demo"},
+  "session_summary": "Synthetic Grok fixture.",
+  "created_at": "2026-08-01T14:00:00.123456Z",
+  "updated_at": "2026-08-01T14:00:30Z",
+  "last_active_at": "2026-08-01T14:00:30Z",
+  "num_messages": 6,
+  "num_chat_messages": 6,
+  "current_model_id": "grok-fixture-model",
+  "git_root_dir": "/w/demo",
+  "git_remotes": ["https://synthetic.example/la-roca"],
+  "head_commit": "0123456789abcdef",
+  "head_branch": "main",
+  "agent_name": "grok-build",
+  "sandbox_profile": "off",
+  "reasoning_effort": "high",
+  "request_id": "req-fixture",
+  "chat_format_version": 1,
+  "generated_title": "the ninth fixture"
+}"##,
+    );
+    let s = one(&r);
+    assert_eq!(s.id, "22222222-3333-4444-5555-666666666666");
+    assert_eq!(s.agent, "grok");
+    assert!(s.exchanges.is_empty());
+    assert_eq!(s.started, "2026-08-01T14:00:00.123456Z");
+    assert_eq!(s.ended, "2026-08-01T14:00:30Z");
+    assert_eq!(millis(&s.started, &s.ended).unwrap() / 60000, 0);
+    assert_eq!(s.title, "the ninth fixture");
+    assert_eq!(s.meta["model"], "grok-fixture-model");
+    assert_eq!(s.meta["cwd"], "/w/demo");
+}
+#[test]
+fn TestGrokUpdateStreamTakesOnlyItsTitleFromTheSidecar() {
+    let r = updates(
+        GROK,
+        Some(
+            r##"{
+  "info": {"id": "another-id", "cwd": "/w/demo"},
+  "created_at": "2026-08-01T14:00:00Z",
+  "updated_at": "2026-08-01T14:00:30Z",
+  "generated_title": "the ninth fixture"
+}"##,
+        ),
+        "path-session",
+    );
+    let s = one(&r);
+    assert_eq!(s.id, "path-session");
+    assert_eq!(s.title, "the ninth fixture");
+    assert_ne!(s.started, "2026-08-01T14:00:00Z");
+    assert_ne!(s.ended, "2026-08-01T14:00:30Z");
+}
+#[test]
+fn TestGrokToolCallCarriesItsOwnFailure() {
+    let r=updates(&[r##"{"method":"session/update","params":{"sessionId":"fixture","update":{"sessionUpdate":"user_message_chunk","content":{"type":"text","text":"patch it"},"_meta":{"promptIndex":1}}},"timestamp":1785585600}"##,r##"{"method":"session/update","params":{"sessionId":"fixture","update":{"sessionUpdate":"tool_call","toolCallId":"tool-1","status":"failed","kind":"edit","content":[{"type":"diff","path":"/synthetic/fixture.go"}]}},"timestamp":1785585601}"##].join("\n"),None,"fixture");
+    let tools = &turn(&r).tools;
+    assert_eq!(tools.len(), 1);
+    assert!(tools[0].failed);
+    assert!(tools[0].error.contains("/synthetic/fixture.go"));
+}
+#[test]
+fn TestGrokSessionMetadataIdentity() {
+    for (data, path, want) in [
+        (
+            r##"{"info":{"id":"payload-id","cwd":"/w/demo"}}"##,
+            "summary.json",
+            "payload-id",
+        ),
+        (
+            r##"{"info":{"id":"payload-id","cwd":"/w/demo"}}"##,
+            "directory-session/summary.json",
+            "directory-session",
+        ),
+        (r##"{"info":{"cwd":"/w/demo"}}"##, "summary.json", ""),
+    ] {
+        let r = parse_file("grok_session_metadata", "grok", path, data);
+        if want.is_empty() {
+            assert!(r.sessions.is_empty());
+            assert_eq!(r.discards.len(), 1);
+        } else {
+            assert_eq!(one(&r).id, want);
+        }
+    }
+}
