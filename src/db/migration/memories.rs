@@ -81,12 +81,20 @@ fn pending(ops: &Connection, source: &Snapshot) -> Res<Vec<Row>> {
 }
 
 const COLUMNS: &str = "canonical_digest,provenance,layer,content,metadata,origin,source_agent,source_model,source_surface,source_session,source_sequence,project,status,supersedes,created_at,expires_at";
-fn store(ops: &Connection, source: &str, row: &Row) -> Res<i64> {
-    let existing=ops.query_row("SELECT records.id FROM memory_records records JOIN custody_memberships m
+const EXISTING:&str = "SELECT records.id FROM memory_records records JOIN custody_memberships m
                 ON m.migration=? AND m.destination_key=CAST(records.id AS TEXT)
                 WHERE records.canonical_digest=? AND m.source_database<>? AND NOT EXISTS (
                  SELECT 1 FROM custody_memberships c WHERE c.migration=? AND c.destination_key=CAST(records.id AS TEXT) AND c.source_database=?)
-                ORDER BY records.id LIMIT 1",(MEMORY,&row.digest,source,MEMORY,source),|r|r.get::<_,i64>(0)).optional().map_err(err)?;
+                ORDER BY records.id LIMIT 1";
+fn store(ops: &Connection, source: &str, row: &Row) -> Res<i64> {
+    let existing = ops
+        .query_row(
+            EXISTING,
+            (MEMORY, &row.digest, source, MEMORY, source),
+            |r| r.get::<_, i64>(0),
+        )
+        .optional()
+        .map_err(err)?;
     if let Some(id) = existing {
         return Ok(id);
     }
@@ -149,10 +157,15 @@ fn batch(ops: &Connection, source: &str, group: &[Row]) -> Res<()> {
         Ok(true)
     })
 }
-pub(super) fn import(ops: &Connection, sources: &[Snapshot], log: &dyn Fn(String)) -> Res<()> {
+pub(super) fn import(
+    ops: &Connection,
+    sources: &[Snapshot],
+    log: &dyn Fn(String),
+    batch_size: usize,
+) -> Res<()> {
     for source in sources {
         let rows = pending(ops, source)?;
-        let chunks = rows.chunks(250);
+        let chunks = rows.chunks(batch_size);
         let n = chunks.len();
         let name = source.source;
         if n > 0 {

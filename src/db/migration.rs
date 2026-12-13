@@ -222,6 +222,10 @@ fn snapshot(
             path.display()
         ));
     }
+    freeze(source, path, &file)
+}
+
+fn freeze(source: &'static str, path: &Path, file: &Path) -> Res<Snapshot> {
     let original = connect(path, true)?;
     let temp = file.with_extension(format!("db.{}.partial", std::process::id()));
     let result = (|| -> Res<()> {
@@ -238,7 +242,7 @@ fn snapshot(
         if count(&db, "memories")? != count(&original, "memories")? {
             return Err(format!("{source} memory snapshot verification failed"));
         }
-        fs::rename(&temp, &file).map_err(err)
+        fs::rename(&temp, file).map_err(err)
     })();
     if result.is_err() {
         let _ = fs::remove_file(&temp);
@@ -246,8 +250,8 @@ fn snapshot(
     result?;
     Ok(Snapshot {
         source,
-        db: connect(&file, true)?,
-        hash: hash_file(&file)?,
+        db: connect(file, true)?,
+        hash: hash_file(file)?,
     })
 }
 fn hash_file(path: &Path) -> Res<String> {
@@ -301,22 +305,7 @@ fn run(p: &Paths, as_json: bool) -> Res<()> {
         "stage=data2-snapshot detail=freezing and importing memory custody from the three sources"
             .into(),
     );
-    let already = matches!(
-        state(&p.ops, MEMORY).as_deref(),
-        Some("verified" | "verified-empty")
-    );
-    let ops = connect(&p.ops, false)?;
-    prepare_ledger(&ops, MEMORY, "memory_records")?;
-    let sources = [(OPS, &p.ops), (CORE, &p.db), (CORPUS, &p.corpus)]
-        .into_iter()
-        .map(|(name, path)| snapshot(p, name, path, already, &log))
-        .collect::<Res<Vec<_>>>()
-        .map_err(|e| format!("prepare DATA-2 memory custody: {e}"))?;
-    if !already {
-        memories::import(&ops, &sources, &log)
-            .map_err(|e| format!("prepare DATA-2 memory custody: {e}"))?;
-    }
-    drop(ops);
+    let sources = carry_memories(p, &log, 250)?;
     if !matches!(state(&p.corpus, ARCHIVE).as_deref(), Some("verified")) {
         log("stage=data3-corpus detail=merging the frozen core and corpus snapshots into corpus custody".into());
         archive::import(&connect(&p.corpus, false)?, [&sources[2], &sources[1]])
@@ -338,4 +327,23 @@ fn run(p: &Paths, as_json: bool) -> Res<()> {
     }
     log("stage=data4-legacy detail=importing legacy orphans beside corpus custody".into());
     legacy::import(p, &sources[1].db).map_err(|e| format!("prepare DATA-4 legacy custody: {e}"))
+}
+
+fn carry_memories(p: &Paths, log: &dyn Fn(String), batch_size: usize) -> Res<Vec<Snapshot>> {
+    let already = matches!(
+        state(&p.ops, MEMORY).as_deref(),
+        Some("verified" | "verified-empty")
+    );
+    let ops = connect(&p.ops, false)?;
+    prepare_ledger(&ops, MEMORY, "memory_records")?;
+    let sources = [(OPS, &p.ops), (CORE, &p.db), (CORPUS, &p.corpus)]
+        .into_iter()
+        .map(|(name, path)| snapshot(p, name, path, already, log))
+        .collect::<Res<Vec<_>>>()
+        .map_err(|e| format!("prepare DATA-2 memory custody: {e}"))?;
+    if !already {
+        memories::import(&ops, &sources, log, batch_size)
+            .map_err(|e| format!("prepare DATA-2 memory custody: {e}"))?;
+    }
+    Ok(sources)
 }
