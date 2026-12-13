@@ -69,3 +69,6 @@ mod coverage;
 
 #[path = "port/oracle.rs"]
 mod oracle;
+
+#[path = "port/acceptance.rs"]
+mod acceptance;
