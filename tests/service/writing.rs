@@ -482,3 +482,36 @@ fn TestResolveFollowsTheDeclaredAliases() {
         assert_eq!(crate::memory::registered(&p, name).unwrap(), want)
     }
 }
+
+#[test]
+fn TestRocaOpsDrainOnlyRemovesExplicitlyExpiredRows() {
+    let p = Lab::new();
+    fs::write(&p.config, "[features]\nroca_ops=true\n").unwrap();
+    for (name, when) in [
+        ("expired", "2026-08-12T00:00:00Z"),
+        ("future", "2026-08-14T00:00:00Z"),
+        ("immortal", ""),
+    ] {
+        let mut metadata = json!({});
+        if !when.is_empty() {
+            metadata["expires_at"] = json!(when);
+        }
+        p.store(json!({"layer":"discovery","content":format!("synthetic {name} handoff"),"metadata":metadata}));
+    }
+    let mut ops = db::connect(&p.ops, false).unwrap();
+    let removed =
+        roca::service::drain_roca_ops(&mut ops, "2026-08-13T00:00:00Z".parse().unwrap()).unwrap();
+    assert_eq!(removed, 1);
+    let mut q = ops
+        .prepare("SELECT content FROM memories ORDER BY id")
+        .unwrap();
+    let remaining: Vec<String> = q
+        .query_map([], |r| r.get(0))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    assert_eq!(
+        remaining,
+        ["synthetic future handoff", "synthetic immortal handoff"]
+    );
+}

@@ -77,3 +77,4 @@ pub mod log_stream;
 
 #[path = "ingest/registry.rs"]
 pub mod parser_registry;
+pub mod service;
