@@ -304,6 +304,12 @@ fn metadata(conn: &Connection, key: &str) -> Result<String> {
         .optional()?
         .unwrap_or_default())
 }
+#[path = "legacy.rs"]
+mod legacy;
+#[path = "schedule.rs"]
+mod schedule;
+use schedule::{Batch, Vectors};
+#[cfg(all(test, unix))]
 fn index(
     dir: &Directories,
     db: &(impl Reader + ?Sized),
@@ -313,6 +319,29 @@ fn index(
     model: &str,
     rebuild: bool,
     install: bool,
+) -> Result<[usize; 7]> {
+    scan(
+        dir,
+        db,
+        row,
+        source,
+        model,
+        rebuild,
+        install,
+        |b| Ok(embed(model, &b.texts)?),
+        || Ok(()),
+    )
+}
+fn scan(
+    dir: &Directories,
+    db: &(impl Reader + ?Sized),
+    row: &V,
+    source: &str,
+    model: &str,
+    rebuild: bool,
+    install: bool,
+    embed: impl Fn(Batch) -> Result<Vectors>,
+    pulse: impl Fn() -> Result<()>,
 ) -> Result<[usize; 7]> {
     let path = status::source_path(dir, row);
     let side = status::sidecar(&path);
@@ -401,6 +430,7 @@ fn index(
         None
     };
     let progress = || -> Result<()> {
+        pulse()?;
         if let Some(f) = &beat {
             f.set_modified(std::time::SystemTime::now())?;
         }
@@ -489,7 +519,7 @@ tx.execute("UPDATE chunks SET source_id=? WHERE id=? AND source_id<>?",params![s
                                 src_hash.clone(),
                                 wire(&loc),
                                 text,
-                                prev.map(|v| v.0),
+                                prev.map(|v| v.0), time.to_owned(),header.is_empty().then_some(pos as i64),
                             ))
                         }
                     }
@@ -506,8 +536,9 @@ tx.execute("UPDATE chunks SET source_id=? WHERE id=? AND source_id<>?",params![s
                     .iter()
                     .map(|v| format!("search_document: {}", v.4))
                     .collect::<Vec<_>>();
-                let vectors = embed(model, &texts)?;
-                for (((kind, stable, col, pos), hash, src_hash, loc, _, prev), vector) in
+                let vectors = embed(Batch{when:batch[0].6.clone(),kind:kind.to_owned(),texts,positions:batch.iter().map(|r|r.7).collect()})?;
+                if vectors.len()!=batch.len(){return Err("wrong number of embeddings".into())}
+                for (((kind, stable, col, pos), hash, src_hash, loc, _, prev, ..), vector) in
                     batch.iter().zip(vectors)
                 {
                     let id = if let Some(id) = prev {
@@ -619,32 +650,56 @@ pub fn ingest(
     let engine = Native::new(db, Policy::writer(rebuild || install, args));
     let mut sum = [0; 7];
     let mut databases = vec![];
-    for row in registry {
-        if !source.is_empty() && !items(&row["tables"]).iter().any(|t| t["name"] == source) {
-            continue;
-        }
-        let attempt = index(
-            dir,
-            db,
-            &row,
-            &source,
-            |m, t| engine.embed(m, t, "ingest"),
-            &model,
-            rebuild,
-            install,
-        );
-        #[cfg(unix)]
-        if install
-            && attempt.is_err()
-            && let Some(trap) = engine.trap()
-        {
-            return Err(trap.into());
-        }
-        let stats = attempt?;
+    let rows = registry
+        .into_iter()
+        .filter(|row| {
+            source.is_empty() || items(&row["tables"]).iter().any(|t| t["name"] == source)
+        })
+        .collect::<Vec<_>>();
+    let legacy = legacy::Legacy::open(dir, &model, install && source.is_empty(), rebuild)?;
+    let attempt = schedule::run(
+        &rows,
+        |row, job| {
+            scan(
+                dir,
+                db,
+                row,
+                &source,
+                &model,
+                rebuild,
+                install,
+                |b| job.send(b),
+                || job.pulse(),
+            )
+        },
+        |row, b| {
+            legacy::embed(legacy.as_ref(), row, b, |texts| {
+                Ok(engine.embed(&model, texts, "ingest")?)
+            })
+        },
+        |owner| {
+            if install {
+                schedule::activity(&dir.state, owner, engine.accelerated())
+            } else {
+                Ok(())
+            }
+        },
+    );
+    #[cfg(unix)]
+    if install
+        && attempt.is_err()
+        && let Some(trap) = engine.trap()
+    {
+        return Err(trap.into());
+    }
+    for (row, stats) in rows.iter().zip(attempt?) {
         for (i, n) in stats.iter().enumerate() {
             sum[i] += n;
         }
-        databases.push(json!({"owner":status::owner(&row),"counts":counts(stats)}));
+        databases.push(json!({"owner":status::owner(row),"counts":counts(stats)}));
+    }
+    if let Some(old) = legacy {
+        old.retire(dir, &rows)?;
     }
     if !source.is_empty() && databases.is_empty() {
         return Err(format!("unknown vector source {source:?}").into());

@@ -1236,3 +1236,131 @@ fn TestIndexQueryExpandedSupportsTheLegacyBoundary() {
     assert_eq!(expanded["results"][0]["id"], "huerto-1");
     assert!(expanded["results"][0]["score"].as_f64().unwrap() >= 0.35)
 }
+fn migration(missing: bool) -> (Store, Vec<V>, std::path::PathBuf) {
+    let f = Store::new();
+    let old = f.lab.put("state/vector.db", "legacy central index");
+    let mut rows = vec![];
+    for name in ["ops", "corpus"] {
+        let mut row = f.row.clone();
+        row["plugin"] = json!(format!("roca-{name}"));
+        row["database"] = json!(name);
+        let path = status::source_path(&f.dir, &row);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::copy(status::source_path(&f.dir, &f.row), path).unwrap();
+        rows.push(row);
+    }
+    if missing {
+        rows.push(json!({"plugin":"test","database":"missing","path":"missing.db","tables":[table("absent")]}));
+    }
+    (f, rows, old)
+}
+struct Synthetic;
+impl Reader for Synthetic {
+    fn pages(&self, _: String, _: bool, mut visit: impl FnMut(Vec<V>) -> Result<()>) -> Result<()> {
+        visit(vec![
+            json!({"source_id":"1","body":"green"}),
+            json!({"source_id":"2","body":"blue","context_title":"context"}),
+        ])
+    }
+}
+fn migrate(f: &Store, rows: &[V]) -> Result<Vec<String>> {
+    let old = legacy::Legacy::open(&f.dir, setup::MODEL, true, false)?.unwrap();
+    let mut texts = vec![];
+    let dir = &f.dir;
+    let stats = schedule::run(
+        rows,
+        |row, j| {
+            scan(
+                dir,
+                &Synthetic,
+                row,
+                "",
+                setup::MODEL,
+                false,
+                true,
+                |b| j.send(b),
+                || j.pulse(),
+            )
+        },
+        |row, b| {
+            legacy::embed(Some(&old), row, b, |input| {
+                texts.extend_from_slice(input);
+                Ok(input.iter().map(|s| vector(s)).collect())
+            })
+        },
+        |_| Ok(()),
+    )?;
+    assert!(stats.iter().all(|s| s[6] == 2));
+    old.retire(&f.dir, rows)?;
+    Ok(texts)
+}
+fn migrated(f: &Store, row: &V) -> Connection {
+    let db = status::open_reader(&status::sidecar(&status::source_path(&f.dir, row))).unwrap();
+    assert_eq!(metadata(&db, "owner").unwrap(), status::owner(row));
+    assert!(!metadata(&db, "completed_generation").unwrap().is_empty());
+    db
+}
+#[test]
+fn TestFederatedWorkerBuildsOwnedSidecarsBeforeRetiringLegacyMonolith() {
+    let (f, rows, path) = migration(false);
+    assert_eq!(migrate(&f, &rows).unwrap().len(), 4);
+    assert!(!path.exists());
+    for row in &rows {
+        migrated(&f, row);
+    }
+    assert_eq!(
+        fs::read_to_string(status::suffixed(&path, ".retired")).unwrap(),
+        "legacy central index"
+    );
+}
+
+#[test]
+fn TestFederatedWorkerReusesLegacyMonolithEmbeddingsBeforeRetiringIt() {
+    let (f, rows, path) = migration(false);
+    fs::remove_file(&path).unwrap();
+    let db = Connection::open(&path).unwrap();
+    db.execute_batch("CREATE TABLE meta(key TEXT,value TEXT);CREATE TABLE chunks(id INTEGER PRIMARY KEY,source_kind TEXT,chunk_index INT,fingerprint TEXT);CREATE VIRTUAL TABLE embeddings USING vec0(embedding float[768])").unwrap();
+    db.execute(
+        "INSERT INTO meta VALUES('dimensions','768'),('model',?)",
+        [setup::MODEL],
+    )
+    .unwrap();
+    let bytes = vec![0.125_f32; 768]
+        .into_iter()
+        .flat_map(f32::to_le_bytes)
+        .collect::<Vec<_>>();
+    db.execute(
+        "INSERT INTO chunks VALUES(99,'notes',0,?)",
+        [fingerprint(vec!["green".into()])],
+    )
+    .unwrap();
+    db.execute(
+        "INSERT INTO embeddings(rowid,embedding) VALUES(99,?)",
+        [&bytes],
+    )
+    .unwrap();
+    drop(db);
+    let sent = migrate(&f, &rows).unwrap();
+    assert_eq!(sent.len(), 2);
+    assert!(
+        sent.iter()
+            .all(|s| s.contains("blue") && s.contains("context"))
+    );
+    assert!(!path.exists());
+    for row in &rows {
+        let side = migrated(&f, row);
+        let stored:Vec<u8>=side.query_row("SELECT embedding FROM embeddings WHERE rowid=(SELECT id FROM chunks WHERE source_id='notes/1')",[],|r|r.get(0)).unwrap();
+        assert_eq!(bytes, stored);
+    }
+}
+
+#[test]
+fn TestFederatedWorkerKeepsLegacyMonolithUntilEveryDeclaredSidecarCompletes() {
+    let (f, rows, path) = migration(true);
+    let err = migrate(&f, &rows).unwrap_err();
+    assert!(err.to_string().contains("test/missing"), "{err}");
+    assert_eq!(fs::read_to_string(&path).unwrap(), "legacy central index");
+    for row in &rows[..2] {
+        migrated(&f, row);
+    }
+}
