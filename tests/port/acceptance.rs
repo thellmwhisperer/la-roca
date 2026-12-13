@@ -345,10 +345,10 @@ fn digests(d: &Lab) -> std::collections::BTreeMap<std::path::PathBuf, String> {
             } else if matches!(
                 p.extension().and_then(|s| s.to_str()),
                 Some("db" | "db-wal" | "toml")
-            ) {
-                if !p.to_string_lossy().ends_with("-wal") || fs::metadata(&p).unwrap().len() != 0 {
-                    files.push(p);
-                }
+            ) && (!p.to_string_lossy().ends_with("-wal")
+                || fs::metadata(&p).unwrap().len() != 0)
+            {
+                files.push(p);
             }
         }
     }

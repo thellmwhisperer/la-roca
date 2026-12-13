@@ -123,7 +123,11 @@ fn make(d: &Lab, target: &str) -> Command {
     script(
         d,
         "bin/cargo",
-        r#"test "$ROCA_TEST_FEDERATION_BIN" = "$HOME/installed"; echo selected"#,
+        r#"case "$*" in
+ *journey::TestPublishedReleaseUpdateInitSmoke) "$ROCA_PUBLISHED_BIN"; "$ROCA_BIN" ;;
+ *TestE2EFederationJourney) test "$ROCA_TEST_FEDERATION_BIN" = "$HOME/installed"; echo selected ;;
+ *) exit 1 ;;
+esac"#,
     );
     let mut c = isolated(d, "make");
     c.args(["-s", "-o", "build", target, "VERSION=v1", "COMMIT=test"])

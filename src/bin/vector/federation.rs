@@ -33,8 +33,15 @@ fn register() {
     static INIT: std::sync::Once = std::sync::Once::new();
     // sqlite-vec's statically linked entry point has SQLite's extension ABI.
     INIT.call_once(|| unsafe {
-        rusqlite::ffi::sqlite3_auto_extension(Some(std::mem::transmute(
-            sqlite_vec::sqlite3_vec_init as *const (),
+        rusqlite::ffi::sqlite3_auto_extension(Some(std::mem::transmute::<
+            *const (),
+            unsafe extern "C" fn(
+                *mut rusqlite::ffi::sqlite3,
+                *mut *mut std::ffi::c_char,
+                *const rusqlite::ffi::sqlite3_api_routines,
+            ) -> std::ffi::c_int,
+        >(
+            sqlite_vec::sqlite3_vec_init as *const ()
         )));
     });
 }
@@ -368,7 +375,7 @@ fn scan(
     tx.execute_batch("DROP TABLE IF EXISTS census; DROP TABLE IF EXISTS census_totals")?;
     tx.execute_batch("CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY,value TEXT NOT NULL)")?;
     let saved = metadata(&tx, "owner")?;
-    if saved != owner && (!saved.is_empty() || metadata(&tx, "model")? != "") {
+    if saved != owner && (!saved.is_empty() || !metadata(&tx, "model")?.is_empty()) {
         return Err(format!("vector sidecar owner is {saved}, want {owner}").into());
     }
     let configured = metadata(&tx, "model")?;
@@ -498,14 +505,26 @@ fn scan(
                         let text = format!("{header}{window}");
                         let hash = fingerprint(vec![generation.clone(), col.clone(), text.clone()]);
                         let key = (kind.to_owned(), stable.clone(), col.clone(), pos as i64);
-                        let prev=old.remove(&key).or_else(||{
-if kind!="memories"{return None}
-let alias=aliases.get(raw)?;
-old.remove(&(kind.to_owned(),format!("memories/{}",escaped(alias)),col.clone(),pos as i64))
-});
-if kind=="memories" && aliases.contains_key(raw) && let Some((id,_))=&prev{
-tx.execute("UPDATE chunks SET source_id=? WHERE id=? AND source_id<>?",params![stable,id,stable])?;
-}
+                        let prev = old.remove(&key).or_else(|| {
+                            if kind != "memories" {
+                                return None;
+                            }
+                            let alias = aliases.get(raw)?;
+                            old.remove(&(
+                                kind.to_owned(),
+                                format!("memories/{}", escaped(alias)),
+                                col.clone(),
+                                pos as i64,
+                            ))
+                        });
+                        if kind == "memories" && aliases.contains_key(raw)
+                            && let Some((id, _)) = &prev
+                        {
+                            tx.execute(
+                                "UPDATE chunks SET source_id=? WHERE id=? AND source_id<>?",
+                                params![stable, id, stable],
+                            )?;
+                        }
                         if prev.as_ref().is_some_and(|(_, v)| v == &hash) && !rebuild {
                             stats[4] += 1;
                             tx.execute(
@@ -519,7 +538,9 @@ tx.execute("UPDATE chunks SET source_id=? WHERE id=? AND source_id<>?",params![s
                                 src_hash.clone(),
                                 wire(&loc),
                                 text,
-                                prev.map(|v| v.0), time.to_owned(),header.is_empty().then_some(pos as i64),
+                                prev.map(|v| v.0),
+                                time.to_owned(),
+                                header.is_empty().then_some(pos as i64),
                             ))
                         }
                     }
