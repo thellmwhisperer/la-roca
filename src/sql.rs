@@ -819,11 +819,13 @@ pub fn text(v: &Value, mcp: bool) -> String {
     let scalar = n == 1 && cols.len() == 1;
     if scalar && !rows[0][&cols[0]].is_null() {
         let s = &rows[0][&cols[0]];
-        lines.push(
+        lines.push(if s.as_i64().is_some_and(|n| n.unsigned_abs() >= 1 << 53) {
+            toon::quote(&s.to_string())
+        } else {
             s.as_str()
                 .map(str::to_owned)
-                .unwrap_or_else(|| s.to_string()),
-        )
+                .unwrap_or_else(|| s.to_string())
+        });
     } else if n > 0 {
         let mut printed = rows.to_vec();
         for row in &mut printed {
@@ -837,10 +839,11 @@ pub fn text(v: &Value, mcp: bool) -> String {
         }
         lines.push(toon::rows(&cols, &printed))
     }
+    let count = v["row_count"].as_i64().unwrap_or(n as i64);
     lines.push(format!(
-        "{n} row{} · {} ms",
-        if n == 1 { "" } else { "s" },
-        v["latency_ms"]
+        "{} · {}",
+        toon::quantity(count, "row", None),
+        toon::duration(v["latency_ms"].as_i64().unwrap_or_default())
     ));
     if n > 0 && !scalar {
         lines.push(

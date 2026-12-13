@@ -77,3 +77,32 @@ pub fn rows(cols: &[String], rows: &[Value]) -> String {
     }
     out
 }
+
+pub fn duration(ms: i64) -> String {
+    match ms {
+        ..1000 => format!("{ms} ms"),
+        1000..10000 => format!("{:.1} s", ms as f64 / 1000.),
+        _ => format!("{:.0} s", ms as f64 / 1000.),
+    }
+}
+pub fn number(n: i64) -> String {
+    let digits = n.unsigned_abs().to_string();
+    let mut formatted = if n < 0 { "-".to_owned() } else { String::new() };
+    for (i, ch) in digits.char_indices() {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
+            formatted.push(',');
+        }
+        formatted.push(ch);
+    }
+    formatted
+}
+pub fn quantity(n: i64, noun: &str, plural: Option<&str>) -> String {
+    let label = if n == 1 {
+        noun.to_owned()
+    } else {
+        plural
+            .map(str::to_owned)
+            .unwrap_or_else(|| format!("{noun}s"))
+    };
+    format!("{} {label}", number(n))
+}

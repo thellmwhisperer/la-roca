@@ -395,13 +395,22 @@ pub fn text(v: &Value, mcp: bool) -> String {
         "fts,vector" => "hybrid",
         _ => "fts",
     };
-    let mut lines = vec![
-        format!(
-            "search {mode} · engines {} · {} ms",
-            engines, v["latency_ms"]
-        ),
-        format!("databases: {}", list("databases", ", ")),
-    ];
+    let mut lines = vec![format!(
+        "search {mode} · engines {} · {}",
+        if engines.is_empty() { "none" } else { &engines },
+        toon::duration(v["latency_ms"].as_i64().unwrap_or_default())
+    )];
+    if let Some(why) = v["degraded"].as_str().filter(|s| !s.is_empty()) {
+        lines.push(format!("degraded: {why}"));
+    }
+    if !databases.is_empty() {
+        lines.push(format!("databases: {}", list("databases", ", ")));
+    }
+    let databases = if databases.is_empty() {
+        "corpus,ops"
+    } else {
+        &databases
+    };
     for notice in v["notices"].as_array().into_iter().flatten() {
         lines.push(format!("notice: {}", notice.as_str().unwrap()))
     }
@@ -445,7 +454,8 @@ pub fn text(v: &Value, mcp: bool) -> String {
         }
         lines.push(toon::rows(&cols, &rendered));
     }
-    let q = shell(v["question"].as_str().unwrap());
+    let question = v["question"].as_str().unwrap_or_default();
+    let q = shell(question);
     let mut help: Vec<String> = if mcp {
         vec![
             "Call roca_vector_query for the fast semantic leg alone".into(),
@@ -461,6 +471,20 @@ pub fn text(v: &Value, mcp: bool) -> String {
             format!("Run `roca query {q} --require-both` to keep only dual-confirmed hits"),
         ]
     };
+    if mcp
+        && ["handoff", "handover", "inbox"]
+            .iter()
+            .any(|term| question.to_lowercase().contains(term))
+    {
+        help.splice(
+            0..0,
+            [
+                "Call roca_handoff_latest for the current project handoff".into(),
+                "Call roca_pill_show with a slug when the question is about an inbox or pill"
+                    .into(),
+            ],
+        );
+    }
     if !mcp
         && let Some(h) = rows
             .iter()
@@ -613,4 +637,77 @@ fn vectors(
         hit.score += 1.0 / (k + rank as f64);
     }
     Ok((ok, notes))
+}
+#[cfg(test)]
+#[allow(non_snake_case)]
+mod render_contracts {
+    use super::*;
+    fn answer(q: &str) -> Value {
+        json!({"engines":["fts"],"question":q,"hits":[{"rank":1,"source":"memory:1","legs":["fts"],"snippet":"one"}]})
+    }
+    #[test]
+    fn TestSearchKeepsHelpForOneHit() {
+        let s = text(&answer("one exact hit"), false);
+        assert!(s.contains("help[3]:"));
+        assert!(s.contains("rows[1]"));
+    }
+    #[test]
+    fn TestSearchNamesAVectorTimeoutBeforeTheHits() {
+        let mut v = answer("timed out vector");
+        v["degraded"] = "vector_timeout".into();
+        v["notices"] = json!([
+            "vector search unavailable: the validated SQL exceeded the time limit after 5s"
+        ]);
+        let body = text(&v, false);
+        let at = body.find("notice:").unwrap();
+        assert!(
+            body.find("degraded: vector_timeout").unwrap() < at && at < body.find("rows[").unwrap()
+        );
+    }
+    #[test]
+    fn TestSearchHelpLeadsWithVectorQuery() {
+        let mut v = answer("harbor lantern");
+        v["engines"] = json!(["fts", "vector"]);
+        v["databases"] = json!(["corpus", "ops"]);
+        v["hits"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"rank":2,"source":"memory:2","legs":["vector"],"snippet":"two"}));
+        let body = text(&v, false);
+        assert!(body.contains("20 --databases corpus,ops"));
+        assert!(body.contains("full-text leg and fusion"));
+        assert!(body.find("roca vector query").unwrap() < body.find("--json").unwrap());
+    }
+    #[test]
+    fn TestMCPSearchHintsHandoffTools() {
+        let s = text(&answer("latest handover for project"), true);
+        for hint in ["roca_handoff_latest", "roca_pill_show", "roca_vector_query"] {
+            assert!(s.contains(hint));
+        }
+    }
+    #[test]
+    fn TestSearchBudgetClipsSnippetsWithoutClippingCitations() {
+        let hit = Hit {
+            database: "roca_ops".into(),
+            table: "memories".into(),
+            id: "1152921504606846976".into(),
+            snippet: "x".repeat(1000),
+            fts: Some(1),
+            ..Default::default()
+        };
+        for budget in [20, 900, 0] {
+            let mut v = answer("test");
+            let mut a = hit.value(1, budget);
+            a.as_object_mut().unwrap().remove("fts_rank");
+            v["hits"][0] = a;
+            let expected = format!(
+                "\n  1,roca_ops.memories.1152921504606846976,fts,{}…",
+                "x".repeat(if budget == 0 { 499 } else { budget - 1 })
+            );
+            for mcp in [true, false] {
+                let out = text(&v, mcp);
+                assert!(out.contains(&expected), "{out}");
+            }
+        }
+    }
 }

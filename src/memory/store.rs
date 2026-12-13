@@ -460,3 +460,15 @@ fn write(
         skipped: duplicate.is_some(),
     })
 }
+#[test]
+#[allow(non_snake_case)]
+fn TestStoreRendersTheIdentityLine() {
+    let mut item = Stored {
+        id: 42,
+        layer: "discovery".into(),
+        skipped: false,
+    };
+    assert_eq!(item.text(), "stored: memory 42 in layer discovery");
+    item.skipped = true;
+    assert_eq!(item.text(), "already stored: memory 42 in layer discovery");
+}
