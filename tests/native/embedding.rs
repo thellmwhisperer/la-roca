@@ -466,3 +466,68 @@ fn TestLockCreatesPrivateFileAndExcludesSecondHolder() {
     f.lock().unwrap();
     assert!(std::fs::File::open(path).unwrap().try_lock().is_err());
 }
+fn replacement() -> std::io::Error {
+    std::io::Error::other("replacement requested")
+}
+#[test]
+fn TestWorkerNativeTrapRequestsCancellationBeforeRestart() {
+    let order = std::cell::Cell::new(0);
+    let error = Stall("sha256:worker".into()).restart(
+        "",
+        || order.set(1),
+        |_| {
+            assert_eq!(order.get(), 1);
+            order.set(2);
+            replacement()
+        },
+    );
+    assert!(error.contains("replacement requested"));
+    assert_eq!(order.get(), 2);
+}
+
+#[test]
+fn TestWorkerNativeTrapLedgerRemembersNonconsecutiveElements() {
+    let mut ledger = String::new();
+    for key in ["A", "B"] {
+        let old = ledger.clone();
+        Stall(format!("sha256:{key}")).restart(
+            &old,
+            || {},
+            |env| {
+                ledger = env;
+                replacement()
+            },
+        );
+    }
+    let e = Stall("sha256:A".into()).restart(
+        &ledger,
+        || panic!("cancelled twice"),
+        |_| panic!("restarted twice"),
+    );
+    assert!(e.contains("sha256:A") && e.contains("after 1 worker restart"));
+}
+
+#[test]
+fn TestNativeEmbedTrapRestartsAndFreesFutureCallers() {
+    let e = fake(100, |_| thread::sleep(Duration::from_millis(350)));
+    assert!(
+        e.embed(setup::MODEL, &["trapped".into()], "ingest")
+            .unwrap_err()
+            .contains("stalled")
+    );
+    let trap = e.trap().unwrap();
+    assert!(trap.0.starts_with("sha256:"));
+    let called = std::cell::Cell::new(false);
+    trap.restart(
+        "",
+        || {},
+        |_| {
+            called.set(true);
+            replacement()
+        },
+    );
+    assert!(called.get());
+    let began = Instant::now();
+    assert!(e.embed(setup::MODEL, &["again".into()], "ingest").is_err());
+    assert!(began.elapsed() < Duration::from_millis(80));
+}

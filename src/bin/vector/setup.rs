@@ -343,6 +343,29 @@ pub fn worker(
         let result = crate::calm::wait(db)
             .and_then(|_| prepare_model(Path::new(db)).map_err(Into::into))
             .and_then(|_| federation::ingest(dir, db, args, false, true));
+        // The failed ingest has already unwound, reaped the reader and
+        // released index locks. Cancel the independent watchdog before exec.
+        #[cfg(unix)]
+        let result = result.map_err(|error| -> Box<dyn std::error::Error> {
+            let Some(stall) = error.downcast_ref::<super::engine::Stall>() else {
+                return error;
+            };
+            use std::os::unix::process::CommandExt;
+            let ledger = super::engine::LEDGER;
+            stall
+                .restart(
+                    &env::var(ledger).unwrap_or_default(),
+                    || drop(_watch),
+                    |next| match env::current_exe() {
+                        Ok(path) => Command::new(path)
+                            .args(env::args_os().skip(1))
+                            .env(ledger, next)
+                            .exec(),
+                        Err(e) => e,
+                    },
+                )
+                .into()
+        });
         let code = i32::from(result.is_err());
         let stats = result.as_ref().copied().unwrap_or_default();
         let mut doc = json!({"exit_status":code,"counts":federation::counts(stats),"model":model,"started_at":start,"finished_at":now()});

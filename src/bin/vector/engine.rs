@@ -240,6 +240,9 @@ impl Native {
             loaded: Mutex::new(None),
         }
     }
+    pub(super) fn trap(&self) -> Option<Stall> {
+        self.trapped.lock().unwrap().clone().map(Stall)
+    }
     pub(super) fn unusable(&self) -> bool {
         self.trapped.lock().unwrap().is_some()
     }
@@ -363,3 +366,40 @@ impl Native {
 #[cfg(test)]
 #[path = "../../../tests/native/embedding.rs"]
 mod tests;
+
+#[derive(Debug)]
+pub(super) struct Stall(pub String);
+impl std::fmt::Display for Stall {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{STALLED} at {}", self.0)
+    }
+}
+impl std::error::Error for Stall {}
+pub(super) const LEDGER: &str = "ROCA_VECTOR_NATIVE_TRAP_DEATHS";
+impl Stall {
+    pub(super) fn restart(
+        &self,
+        prior: &str,
+        cancel: impl FnOnce(),
+        replace: impl FnOnce(String) -> std::io::Error,
+    ) -> String {
+        let mut deaths = if prior.is_empty() {
+            std::collections::BTreeMap::new()
+        } else {
+            match serde_json::from_str::<std::collections::BTreeMap<String, u8>>(prior) {
+                Ok(m) if m.values().all(|n| *n <= 1) => m,
+                _ => return format!("{self}: invalid worker restart ledger"),
+            }
+        };
+        if deaths.get(&self.0) == Some(&1) {
+            return format!("{self} after 1 worker restart");
+        }
+        if deaths.len() >= 64 && !deaths.contains_key(&self.0) {
+            return format!("{self}: native restart ledger is full");
+        }
+        deaths.insert(self.0.clone(), 1);
+        cancel();
+        let error = replace(serde_json::to_string(&deaths).expect("string keys"));
+        format!("restart vector worker after native stall: {error}")
+    }
+}

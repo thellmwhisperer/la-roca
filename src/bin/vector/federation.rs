@@ -623,7 +623,7 @@ pub fn ingest(
         if !source.is_empty() && !items(&row["tables"]).iter().any(|t| t["name"] == source) {
             continue;
         }
-        let stats = index(
+        let attempt = index(
             dir,
             db,
             &row,
@@ -632,7 +632,15 @@ pub fn ingest(
             &model,
             rebuild,
             install,
-        )?;
+        );
+        #[cfg(unix)]
+        if install
+            && attempt.is_err()
+            && let Some(trap) = engine.trap()
+        {
+            return Err(trap.into());
+        }
+        let stats = attempt?;
         for (i, n) in stats.iter().enumerate() {
             sum[i] += n;
         }
