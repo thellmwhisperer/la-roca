@@ -190,7 +190,34 @@ fn digest(s: impl AsRef<[u8]>) -> String {
     use sha2::{Digest, Sha256};
     format!("{:x}", Sha256::digest(s))
 }
+#[path = "cli/sessions.rs"]
+mod sessions;
 #[path = "cli/uninstall.rs"]
 mod uninstall;
 #[path = "cli/wording.rs"]
 mod wording;
+const OPS: &str = ".roca/plugins/roca-ops/roca-ops.db";
+const CRON: &str = ".roca/plugins/roca-cron/roca-cron.db";
+impl Home {
+    fn ready() -> Self {
+        let h = Self::new();
+        h.init();
+        h
+    }
+    fn memory(
+        &self,
+        layer: &str,
+        project: &str,
+        date: &str,
+        body: &str,
+        metadata: Value,
+        previous: Option<i64>,
+    ) -> i64 {
+        let db = self.db(OPS);
+        db.execute("INSERT INTO memories(layer,content,metadata,origin,project,status,supersedes,created_at) VALUES(?1,?2,?3,'agent',?4,'active',?5,?6)",rusqlite::params![layer,body,metadata.to_string(),(!project.is_empty()).then_some(project),previous,date]).unwrap();
+        db.last_insert_rowid()
+    }
+    fn count(&self, file: &str, s: &str) -> i64 {
+        self.db(file).query_row(s, [], |row| row.get(0)).unwrap()
+    }
+}

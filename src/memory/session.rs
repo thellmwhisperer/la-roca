@@ -69,6 +69,7 @@ fn pill_slug(metadata: &str) -> String {
         .unwrap_or_default()
 }
 
+#[derive(Clone, Default)]
 pub(super) struct Record {
     pub id: i64,
     pub supersedes: Option<i64>,
@@ -442,7 +443,7 @@ pub fn hook_view(paths: &Paths, kind: &str) -> Result<String> {
     if kind == "pills" {
         return Ok(Pills::read(&db, &scope)?.text(&scope));
     }
-    let mut rows = handoffs(&db, &scope, if kind == "zcode" { 0 } else { 1 })?;
+    let rows = handoffs(&db, &scope, if kind == "zcode" { 0 } else { 1 })?;
     if kind == "zcode" {
         return Ok(rows
             .iter()
@@ -450,16 +451,24 @@ pub fn hook_view(paths: &Paths, kind: &str) -> Result<String> {
             .collect::<Vec<_>>()
             .join("\n"));
     }
-    let mut limit = 3000;
+    Ok(handoff_heads(&scope, &rows, 3000, false))
+}
+fn handoff_heads(scope: &str, rows: &[Record], limit: usize, global_fallback: bool) -> String {
+    let mut limit = limit.max(1);
     loop {
-        for row in &mut rows {
+        let mut clipped = rows.to_vec();
+        for row in &mut clipped {
             row.content = head(&row.content, limit);
             row.project = head(&row.project, limit);
+            row.slug = head(&row.slug, limit);
             row.created_at = head(&row.created_at, limit);
         }
-        let output = handoff_text(&head(&scope, limit), &rows);
+        let mut output = handoff_text(&head(scope, limit), &clipped);
+        if global_fallback {
+            output.push_str("\nfallback: global");
+        }
         if output.len() < 4000 || limit == 1 {
-            return Ok(output);
+            return output;
         }
         limit = (limit / 2).max(1);
     }
@@ -638,3 +647,6 @@ pub(super) fn menu(paths: &Paths, json: bool) -> Result<()> {
 pub(super) fn empty_menu_json() {
     print_json(&json!({"lab":lab_json(&[],None,3000),"pills":{"project":"","pills":null}}));
 }
+#[cfg(test)]
+#[path = "../../tests/cli/sessions_direct.rs"]
+mod session_contracts;
