@@ -670,3 +670,78 @@ fn TestCursorStoreScanTargetsOnlyStoreDatabasesAndPairsMeta() {
     h.file(&format!("{root}/meta.json"), "new sidecar");
     assert_ne!(t.fingerprint("digest").unwrap(), before);
 }
+
+fn contribution(paths: &[&str]) -> roca::parser_registry::Registration {
+    roca::parser_registry::Registration {
+        name: "nova",
+        harness: "Nova",
+        agent: "nova",
+        destination: roca::parser_registry::CORPUS,
+        locations: paths.iter().map(|p| p.to_string()).collect(),
+        harvest_locations: vec![],
+    }
+}
+#[test]
+fn TestRegisteredParserLocationsFeedTheIngestPlan() {
+    let h = Home::new();
+    let wanted = h.file(
+        ".nova/sessions/nested/kept.source",
+        "synthetic-nova-session",
+    );
+    h.file(".nova/sessions/foreign.source", "another agent");
+    let route = contribution(&[".nova/sessions"]);
+    let mut plan = Plan::default();
+    plan.contribute(&h.0, &route);
+    assert_eq!(plan.targets.len(), 2);
+    let mut claimed = vec![];
+    let mut excluded = 0;
+    for t in &plan.targets {
+        assert_eq!((t.kind, t.agent), ("nova", "nova"));
+        match route
+            .parse_if(
+                &fs::read(&t.path).unwrap(),
+                |data| String::from_utf8_lossy(data).contains("synthetic-nova-session"),
+                |_| Ok(Session::new("synthetic-nova", "nova")),
+            )
+            .unwrap()
+        {
+            Some(session) => {
+                assert_eq!(session.id, "synthetic-nova");
+                claimed.push(t.path.clone())
+            }
+            None => excluded += 1,
+        }
+    }
+    assert_eq!(claimed, [wanted]);
+    assert_eq!(excluded, 1);
+    assert_eq!(plan.scanned["nova_files"], 2);
+    assert!(plan.detected.contains(&"nova"));
+    assert!(plan.warnings.is_empty());
+}
+#[test]
+fn TestContributedLocationsStayInsideTheirDeclaredStore() {
+    let h = Home::new();
+    h.file("unrelated.source", "synthetic-nova-session");
+    fs::create_dir_all(h.0.join(".nova/empty")).unwrap();
+    for (location, warn) in [
+        ("", true),
+        (".", true),
+        ("../..", true),
+        ("/", true),
+        (".nova/sessions", false),
+        (".nova/empty", false),
+    ] {
+        let mut plan = Plan::default();
+        plan.contribute(&h.0, &contribution(&[location]));
+        assert!(plan.targets.is_empty());
+        assert_eq!(plan.scanned["nova_files"], 0);
+        assert_eq!(!plan.warnings.is_empty(), warn, "{location}");
+    }
+}
+#[test]
+fn TestContributedRelativeLocationWithoutHomeIsReported() {
+    let mut plan = Plan::default();
+    plan.contribute(Path::new(""), &contribution(&[".nova/sessions"]));
+    assert_eq!(plan.scanned["nova_files"], 0);
+    assert_eq!(plan.warnings.len(), 1);
+}

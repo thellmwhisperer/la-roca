@@ -288,7 +288,7 @@ fn markdown(t: &Target, data: &str, r: &mut Records) {
                 "memory"
             });
         }
-        "grok_memory" => layer = "pattern".into(),
+        "grok_memory" => layer.clear(),
         "glm_skill" => meta["source_type"] = json!("skill"),
         _ => (),
     }
@@ -861,6 +861,9 @@ fn qwen_messages(t: &Target, lines: &[(usize, Value)], r: &mut Records) -> Resul
             continue;
         }
         set(&mut ses.meta, "cwd", &line["cwd"]);
+        if ses.project.is_empty() {
+            ses.project = scan::base(s(&ses.meta["cwd"]));
+        }
         set(&mut ses.meta, "git_branch", &line["gitBranch"]);
         set(&mut ses.meta, "qwen_version", &line["version"]);
         let parts = list(&line["message"]["parts"]);
@@ -943,12 +946,15 @@ pub(super) fn path_decode(input: &str) -> String {
 }
 
 fn grok_summary(t: &Target, data: &Value, r: &mut Records) {
-    let id = t
-        .path
-        .parent()
-        .and_then(Path::file_name)
-        .and_then(|p| p.to_str())
-        .unwrap_or_else(|| s(&data["info"]["id"]));
+    let id = if t.path.ends_with("summary.json") {
+        t.path
+            .parent()
+            .and_then(Path::file_name)
+            .and_then(|p| p.to_str())
+            .unwrap_or_else(|| s(&data["info"]["id"]))
+    } else {
+        s(&data["info"]["id"])
+    };
     if id.is_empty() {
         r.discards.push(Discard::new(
             1,
@@ -1346,7 +1352,7 @@ fn aggregate(t: &Target, data: &str, r: &mut Records) {
             layer: "feedback".into(),
             content: block.into(),
             created: stamp.into(),
-            project: scan::base(cwd),
+            project: t.project.clone(),
             metadata: meta,
         });
     }

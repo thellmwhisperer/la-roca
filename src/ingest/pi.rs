@@ -164,6 +164,7 @@ impl Turn {
             let failed = m["cancelled"] == true || m["exitCode"].as_i64().is_some_and(|v| v != 0);
             self.exchange.tools.push(Tool {
                 id: format!("bash:{id}"),
+                initiative: String::new(),
                 name: "bash".into(),
                 params: s(&m["command"]).chars().take(500).collect(),
                 failed,

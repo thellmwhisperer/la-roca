@@ -59,6 +59,7 @@ pub(super) struct Tool {
     pub params: String,
     pub error: String,
     pub failed: bool,
+    pub initiative: String,
 }
 #[derive(Default)]
 #[cfg_attr(test, derive(Debug, PartialEq))]
@@ -70,7 +71,7 @@ pub(super) struct Memory {
     pub metadata: Value,
     pub created: String,
 }
-fn surface(agent: &str) -> &str {
+pub(super) fn surface(agent: &str) -> &str {
     match agent {
         "claude" | "claude-code" => "Claude Code",
         "claude-desktop" => "Claude Desktop",
@@ -210,7 +211,10 @@ pub(super) fn persist(
     }
     reconcile::siblings(&tx, t, records, live)?;
     if !t.remote {
-        for m in &records.memories {
+        for m in &mut records.memories {
+            if t.kind == "codex_memory_aggregate" && m.project.is_empty() {
+                m.project = scan::base(s(&m.metadata["cwd"]));
+            }
             save_memory(&tx, m, &mut counts, t.observed_project)?;
         }
     }
@@ -778,7 +782,7 @@ fn replace_orphans(
     desired: &[Tool],
     meta: &mut Value,
 ) -> rusqlite::Result<bool> {
-    let mut q=db.prepare("SELECT id,tool_name,coalesce(tool_params_summary,''),coalesce(error_message,''),coalesce(had_error,0) FROM tool_uses WHERE session_id=? AND exchange_number IS NULL ORDER BY id")?;
+    let mut q=db.prepare("SELECT id,tool_name,coalesce(tool_params_summary,''),coalesce(error_message,''),coalesce(had_error,0),coalesce(initiative_type,'') FROM tool_uses WHERE session_id=? AND exchange_number IS NULL ORDER BY id")?;
     let stored = q
         .query_map([id], |r| {
             let key = r.get::<_, i64>(0)?.to_string();
@@ -788,6 +792,7 @@ fn replace_orphans(
                 params: r.get(2)?,
                 error: r.get(3)?,
                 failed: r.get(4)?,
+                initiative: r.get(5)?,
             };
             Ok((key, tool))
         })?
@@ -852,8 +857,8 @@ fn tools(
     c: &mut Value,
 ) -> rusqlite::Result<()> {
     for tool in tools {
-        let inserted=db.execute("INSERT OR IGNORE INTO tool_uses(session_id,exchange_number,tool_name,tool_params_summary,had_error,error_message,machine) VALUES(?,?,?,?,?,?,?)",
-            params![id,number,tool.name,nullable(&tool.params),tool.failed,nullable(&tool.error),t.machine])?;
+        let inserted=db.execute("INSERT OR IGNORE INTO tool_uses(session_id,exchange_number,tool_name,tool_params_summary,had_error,error_message,machine,initiative_type) VALUES(?,?,?,?,?,?,?,?)",
+            params![id,number,tool.name,nullable(&tool.params),tool.failed,nullable(&tool.error),t.machine,nullable(&tool.initiative)])?;
         inc(&mut c["tool_uses"], inserted as i64);
         if inserted > 0 && !tool.id.is_empty() {
             meta["source_tool_ids"][db.last_insert_rowid().to_string()] = json!(tool.id);

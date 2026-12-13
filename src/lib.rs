@@ -74,3 +74,6 @@ pub fn still_same(file: &std::fs::File, path: &std::path::Path) -> std::io::Resu
 }
 pub mod index_lock;
 pub mod log_stream;
+
+#[path = "ingest/registry.rs"]
+pub mod parser_registry;

@@ -2,6 +2,8 @@
 #![allow(non_snake_case)]
 #[path = "ingesta/account.rs"]
 mod account;
+#[path = "ingesta/api.rs"]
+mod api;
 #[path = "ingesta/cli.rs"]
 mod cli;
 #[path = "ingesta/collapse.rs"]

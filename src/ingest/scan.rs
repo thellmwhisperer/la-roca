@@ -946,64 +946,45 @@ impl Plan {
                 self.add("hermes_files", "hermes", "hermes_memory", memory, "", "");
             }
         }
-        for (root, kind, agent) in [
-            (".qwen/projects", "qwen_code", "qwen-code"),
-            (
-                ".gemini/antigravity-cli/brain",
-                "antigravity_session",
-                "antigravity",
-            ),
-            (
-                ".gemini/antigravity/brain",
-                "antigravity_session",
-                "antigravity",
-            ),
-            (".glm/skills", "glm_skill", "glm"),
-        ] {
-            if self.remote && agent == "glm" {
-                continue;
+        for route in roca::parser_registry::registered() {
+            if !route.locations.is_empty()
+                && (!self.remote || route.destination != roca::parser_registry::STORE)
+            {
+                self.contribute(home, &route);
             }
-            let dir = home.join(root);
-            self.detect(agent, dir.exists());
-            for path in files(&dir, true) {
-                if agent == "qwen-code"
-                    && !path
+        }
+    }
+    fn contribute(&mut self, home: &Path, route: &roca::parser_registry::Registration) {
+        let counter = format!("{}_files", route.name);
+        self.scanned.entry(counter.clone()).or_default();
+        let (paths, issues) = route.resolve(home, false);
+        self.warnings.extend(issues);
+        for path in paths {
+            if route.agent != "cursor" {
+                self.detect(route.agent, path.exists());
+            }
+            let candidates = if path.is_file() {
+                vec![path]
+            } else {
+                files(&path, true)
+            };
+            for file in candidates {
+                let accept = match route.name {
+                    "qwen_code" => file
                         .extension()
-                        .is_some_and(|ext| ext.eq_ignore_ascii_case("jsonl"))
-                {
-                    continue;
+                        .is_some_and(|ext| ext.eq_ignore_ascii_case("jsonl")),
+                    "antigravity_session" => file.ends_with("transcript_full.jsonl"),
+                    "cursor_database" => {
+                        file.ends_with("state.vscdb") || file.ends_with("ai-code-tracking.db")
+                    }
+                    "cursor_store" => file.ends_with("store.db"),
+                    _ => true,
+                };
+                if accept {
+                    self.detect(route.agent, true);
+                    self.add(&counter, route.agent, route.name, file, "", "");
                 }
-                if agent == "antigravity" && !path.ends_with("transcript_full.jsonl") {
-                    continue;
-                }
-                self.add(&format!("{kind}_files"), agent, kind, path, "", "");
             }
-        }
-        let root = home.join("Library/Application Support/Cursor/User");
-        let mut cursor_dbs = vec![root.join("globalStorage/state.vscdb")];
-        cursor_dbs.extend(
-            files(&root.join("workspaceStorage"), true)
-                .into_iter()
-                .filter(|p| p.ends_with("state.vscdb")),
-        );
-        cursor_dbs.push(home.join(".cursor/ai-tracking/ai-code-tracking.db"));
-        for path in cursor_dbs.into_iter().filter(|p| p.is_file()) {
-            self.detect("cursor", true);
-            self.add(
-                "cursor_database_files",
-                "cursor",
-                "cursor_database",
-                path,
-                "",
-                "",
-            );
-        }
-        for path in files(&home.join(".cursor/chats"), true)
-            .into_iter()
-            .filter(|p| p.ends_with("store.db"))
-        {
-            self.detect("cursor", true);
-            self.add("cursor_store_files", "cursor", "cursor_store", path, "", "");
         }
     }
 }
@@ -1016,3 +997,8 @@ mod tests;
 #[cfg(test)]
 #[path = "../../tests/cli/scan.rs"]
 mod cli_sources;
+
+#[cfg(test)]
+#[allow(non_snake_case)]
+#[path = "../../tests/ingesta/conformance.rs"]
+mod conformance;
