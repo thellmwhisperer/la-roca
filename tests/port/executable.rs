@@ -22,19 +22,14 @@ pub fn copy_to(path: &Path) {
 // provide CARGO_BIN_EXE_* for them. Build the real binary and return its path.
 pub fn tool(name: &str) -> std::path::PathBuf {
     let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
-    let output = std::process::Command::new(cargo)
+    let mut build = std::process::Command::new(cargo);
+    build
         .current_dir(env!("CARGO_MANIFEST_DIR"))
-        .args([
-            "build",
-            "--locked",
-            "--offline",
-            "-p",
-            "roca-tools",
-            "--bin",
-            name,
-        ])
-        .output()
-        .unwrap();
+        .args(["build", "--locked", "--offline", "-p", "roca-tools"]);
+    if cfg!(feature = "vector") {
+        build.args(["--features", "roca/vector"]);
+    }
+    let output = build.args(["--bin", name]).output().unwrap();
     assert!(output.status.success(), "{output:?}");
     let exe = std::env::current_exe().unwrap();
     // target/<profile>/deps/<test> -> target/<profile>/<name>
