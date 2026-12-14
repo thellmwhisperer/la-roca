@@ -99,6 +99,9 @@ pub fn fetch_to(req: &Request, out: &mut dyn std::io::Write) -> Result<u16, Erro
     let mut remaining = req.redirects;
     let start = Instant::now();
     let response = loop {
+        if !matches!(url.scheme(), "http" | "https") {
+            return Err(format!("unsupported URL scheme: {}", url.scheme()).into());
+        }
         let mut request = http::Request::builder().uri(url.as_str());
         if let Some(accept) = req.accept {
             request = request.header(header::ACCEPT, accept);

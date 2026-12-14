@@ -48,16 +48,12 @@ pub(crate) fn get(url: &str, repo: &str, what: &str, asset: bool) -> Result<Vec<
     Channel::new(false).get(url, repo, what, asset)
 }
 struct Channel {
-    #[cfg(all(test, unix))]
-    ca_override: Option<std::ffi::OsString>,
     token: String,
     bounded: bool,
 }
 impl Channel {
     fn new(bounded: bool) -> Self {
         Self {
-            #[cfg(all(test, unix))]
-            ca_override: None,
             token: env::var("GITHUB_TOKEN").unwrap_or_default(),
             bounded,
         }
@@ -71,10 +67,6 @@ impl Channel {
             return Err("invalid release credential".into());
         }
         let mut request = roca::http::Request::get(url, Some(MAX as u64));
-        #[cfg(all(test, unix))]
-        if let Some(path) = &self.ca_override {
-            request.ca = Some(path.clone());
-        }
         request.accept = Some(if asset {
             "application/octet-stream"
         } else {
