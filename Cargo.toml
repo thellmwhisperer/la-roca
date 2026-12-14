@@ -10,8 +10,7 @@ rust-version = "1.93"
 default-run = "roca"
 
 [workspace]
-members = [".", "tools"]
-default-members = ["."]
+members = ["tools"]
 
 [features]
 default = []
