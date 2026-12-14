@@ -3,6 +3,10 @@ name = "roca"
 version = "1.97.1"
 edition = "2024"
 license = "MIT"
+description = "AI agent memory: a local SQLite database of everything your agents ever did, searchable by SQL, full text and optional local vectors"
+repository = "https://github.com/thellmwhisperer/la-roca"
+readme = "README.md"
+rust-version = "1.93"
 default-run = "roca"
 
 [features]
