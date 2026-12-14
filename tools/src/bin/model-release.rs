@@ -124,10 +124,10 @@ fn publish(out: &Path, assets: &[Asset]) -> Result<()> {
     result
 }
 #[cfg(test)]
-#[path = "../../tests/port/model.rs"]
+#[path = "../../../tests/port/model.rs"]
 mod contract;
 #[cfg(test)]
-#[path = "../../tests/port/lab.rs"]
+#[path = "../../../tests/port/lab.rs"]
 mod lab;
 fn main() {
     if let Err(e) = run() {

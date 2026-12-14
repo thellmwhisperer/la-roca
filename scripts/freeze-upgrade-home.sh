@@ -123,7 +123,7 @@ for path in root.rglob("*"):
         db.close()
     elif path.suffix in (".json", ".toml", ".md"):
         path.write_text(normalize(path.read_text()))
-subprocess.run(["cargo", "run", "--locked", "--bin", "fixture", "--", "compact",
+subprocess.run(["cargo", "run", "--locked", "-p", "roca-tools", "--bin", "fixture", "--", "compact",
                 *(str(p) for p in root.rglob("*.db"))], check=True)
 origin = root / "origin.json"
 metadata = json.loads(origin.read_text())

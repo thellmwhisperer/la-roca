@@ -69,7 +69,8 @@ native-test: prepare
 	@if test -n "$$ROCA_VECTOR_LAB_DATA_DIR"; then cargo test --locked --features vector --bin roca-vector zero_layers_and_public_equivalence -- --ignored --exact engine::tests::zero_layers_and_public_equivalence; fi
 
 vector-plugin: native-test
-	cargo build --locked --features vector --bin roca-vector --bin package --bin bundle-vector
+	cargo build --locked --features vector --bin roca-vector
+	cargo build --locked -p roca-tools --bin package --bin bundle-vector
 
 darwin-arm64 linux-amd64 linux-arm64: prepare
 	./scripts/dist bin "$@"

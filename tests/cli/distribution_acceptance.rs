@@ -403,7 +403,7 @@ fn session_context() {
 // Neither dry-run nor the updater should ever execute this script.
 fn bundle(h: &Home, path: &Path) {
     let payload = h.file("inert-vector", "#!/bin/sh\nexit 91\n");
-    let out = Command::new(env!("CARGO_BIN_EXE_bundle-vector"))
+    let out = Command::new(crate::executable::tool("bundle-vector"))
         .env_clear()
         .current_dir(&h.0)
         .arg("--binary")

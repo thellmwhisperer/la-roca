@@ -17,3 +17,30 @@ pub fn copy_to(path: &Path) {
         fs::copy(source, path).unwrap();
     }
 }
+
+// Packaging tools live in the roca-tools workspace member, so Cargo does not
+// provide CARGO_BIN_EXE_* for them. Build the real binary and return its path.
+pub fn tool(name: &str) -> std::path::PathBuf {
+    let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
+    let output = std::process::Command::new(cargo)
+        .current_dir(env!("CARGO_MANIFEST_DIR"))
+        .args([
+            "build",
+            "--locked",
+            "--offline",
+            "-p",
+            "roca-tools",
+            "--bin",
+            name,
+        ])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let exe = std::env::current_exe().unwrap();
+    // target/<profile>/deps/<test> -> target/<profile>/<name>
+    exe.parent()
+        .unwrap()
+        .parent()
+        .unwrap()
+        .join(format!("{name}{}", std::env::consts::EXE_SUFFIX))
+}

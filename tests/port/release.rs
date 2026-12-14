@@ -336,7 +336,7 @@ fn TestUpgradeGauntletExecutesAgainstAnIsolatedFixture() {
 fn TestPackageContainsOnlyExecutableManifestAndChecksums() {
     let d = Lab::new();
     d.put("input", "payload");
-    ok(isolated(&d, env!("CARGO_BIN_EXE_package"))
+    ok(isolated(&d, crate::executable::tool("package"))
         .args(["--binary", "input", "--out", "plugin", "--version", "v1"])
         .output()
         .unwrap());

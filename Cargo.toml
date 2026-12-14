@@ -9,6 +9,10 @@ readme = "README.md"
 rust-version = "1.93"
 default-run = "roca"
 
+[workspace]
+members = [".", "tools"]
+default-members = ["."]
+
 [features]
 default = []
 vector = ["dep:sqlite-vec"]
