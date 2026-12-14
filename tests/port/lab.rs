@@ -3,6 +3,9 @@ use std::{
     path::{Path, PathBuf},
     sync::atomic::{AtomicUsize, Ordering},
 };
+#[cfg(unix)]
+#[path = "socket_dir.rs"]
+mod socket_dir;
 pub struct Lab(PathBuf);
 impl Lab {
     pub fn new() -> Self {
@@ -16,6 +19,12 @@ impl Lab {
         ));
         fs::create_dir(&path).unwrap();
         Self(path)
+    }
+    /// A socket path short enough for any checkout depth.
+    #[cfg(unix)]
+    #[allow(dead_code)]
+    pub fn socket(&self, name: &str) -> PathBuf {
+        socket_dir::path(&self.0, name)
     }
     pub fn put(&self, name: &str, bytes: impl AsRef<[u8]>) -> PathBuf {
         let path = self.join(name);
@@ -32,6 +41,8 @@ impl std::ops::Deref for Lab {
 }
 impl Drop for Lab {
     fn drop(&mut self) {
+        #[cfg(unix)]
+        socket_dir::remove(&self.0);
         fs::remove_dir_all(&self.0).unwrap();
     }
 }
