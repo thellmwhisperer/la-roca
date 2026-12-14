@@ -89,8 +89,7 @@ fn TestVectorQueryResidentDelegatesUnavailable() {
 fn response(result: Value, err: bool, json_mode: bool) -> Output {
     let h = prepare();
     h.file("vector-registry.json", "{}");
-    let path = h.path("socket/r.sock");
-    fs::set_permissions(h.mkdir("socket"), fs::Permissions::from_mode(0o700)).unwrap();
+    let path = socket_dir::path(&h.0, "r.sock");
     let listener = UnixListener::bind(&path).unwrap();
     fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
     listener.set_nonblocking(true).unwrap();
@@ -123,6 +122,7 @@ fn response(result: Value, err: bool, json_mode: bool) -> Output {
     });
     let mut c = query(&h);
     c.arg("3")
+        .env("ROCA_VECTOR_RESIDENT_SOCKET", &path)
         .env("ROCA_VECTOR_PLUGIN_ROOT", &h.0)
         .env("ROCA_VECTOR_STATE_DIR", &h.0);
     if json_mode {

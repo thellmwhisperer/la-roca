@@ -24,7 +24,7 @@ fn ordered(raw: &str, parts: &[&str]) {
             .1;
     }
 }
-fn dragon(d: &Lab, path: &str, rule: &str) -> Output {
+fn dragon(d: &Lab, path: &str, rule: &str) -> Result<usize, String> {
     d.put(path, "retired");
     d.put(
         ".slop/dragons/sample.yaml",
@@ -33,16 +33,12 @@ fn dragon(d: &Lab, path: &str, rule: &str) -> Output {
     for args in [vec!["init", "-q"], vec!["add", "--", path]] {
         ok(isolated(d, "git").args(args).output().unwrap());
     }
-    isolated(d, "ruby")
-        .arg(root().join("scripts/check-dragons.rb"))
-        .output()
-        .unwrap()
+    super::dragons::check(d)
 }
 #[test]
 fn TestRemovedDragons() {
-    let d = Lab::new();
-    let result = ok(script_cmd(&d, "check-dragons.sh").output().unwrap());
-    assert!(result.contains("adjacent features"));
+    let records = super::dragons::check(root()).unwrap();
+    assert!(records > 0);
 }
 
 #[test]
@@ -50,11 +46,25 @@ fn TestGateScopeAndRemovedForbid() {
     for (path, pass) in [("src/old.rs", false), ("tests/old.rs", true)] {
         let d = Lab::new();
         let o = dragon(&d, path, "paths: ['src/**']");
-        assert_eq!(o.status.success(), pass, "{}", streams(&o));
+        assert_eq!(o.is_ok(), pass, "{o:?}");
     }
     let d = Lab::new();
     let o = dragon(&d, "src/a.rs", "strings: ['']");
-    assert!(streams(&o).contains("empty forbid"));
+    assert!(o.unwrap_err().contains("empty forbid"));
+    // Block lists, double-quoted escapes and globs read like the registry.
+    let d = Lab::new();
+    let o = dragon(&d, "src/a/b.rs", "paths:\n    - \"src/*/b.rs\"");
+    assert!(o.unwrap_err().contains("forbidden path src/a/b.rs"));
+    let d = Lab::new();
+    let o = dragon(&d, "src/a/b.rs", "paths:\n    - \"src/*.rs\"");
+    assert!(o.is_ok(), "{o:?}");
+    let d = Lab::new();
+    let o = dragon(
+        &d,
+        "src/a.rs",
+        "symbols: []\n  strings:\n    - \"re\\u0074ired\"",
+    );
+    assert!(o.unwrap_err().contains("forbidden content in src/a.rs"));
 }
 
 #[test]
@@ -66,7 +76,7 @@ fn TestScopedPublishedBinaryForbid() {
     ] {
         let d = Lab::new();
         let o = dragon(&d, path, "strings: ['scripts/**.sh::retired']");
-        assert_eq!(o.status.success(), pass, "{}", streams(&o));
+        assert_eq!(o.is_ok(), pass, "{o:?}");
     }
 }
 
