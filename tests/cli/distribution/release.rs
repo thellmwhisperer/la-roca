@@ -1,47 +1,12 @@
 //! Local HTTPS release channel. The core under test performs the download,
 //! checksum validation, atomic replacement, and artifact refresh.
-use super::resident::Process;
 use super::*;
-use std::{
-    io::{BufRead, BufReader},
-    os::unix::fs::symlink,
-    process::Stdio,
-};
+use crate::https::{Server, serve};
+use std::os::unix::fs::symlink;
 
-struct Mirror {
-    _server: Process,
-    address: String,
-    ca: PathBuf,
-}
-impl Mirror {
-    fn new(h: &Home, tag: &str, asset: Option<&Path>) -> Self {
-        let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/release_server.py");
-        let mut c = Command::new("/usr/bin/python3");
-        c.env_clear()
-            .env("HOME", &h.0)
-            .env("TMPDIR", h.path("tmp"))
-            .current_dir(&h.0)
-            .args(["-I", "-B"])
-            .arg(script)
-            .arg(tag)
-            .stdout(Stdio::piped());
-        if let Some(file) = asset {
-            c.arg(file);
-        }
-        let mut server = Process(c.spawn().unwrap());
-        let mut address = String::new();
-        BufReader::new(server.0.stdout.take().unwrap())
-            .read_line(&mut address)
-            .unwrap();
-        assert!(address.starts_with("https://127.0.0.1:"), "{address}");
-        Self {
-            _server: server,
-            address: address.trim().to_owned(),
-            ca: h.path("tls-ca.pem"),
-        }
-    }
+impl Server {
     fn update(&self, h: &Home, args: &[&str]) -> Output {
-        h.cmd(&["update", "--api", &self.address, "--repo", "example/roca"])
+        h.cmd(&["update", "--api", &self.base, "--repo", "example/roca"])
             .args(args)
             .env("SSL_CERT_FILE", &self.ca)
             .env("no_proxy", "127.0.0.1")
@@ -51,10 +16,9 @@ impl Mirror {
     }
 }
 
-#[test]
-fn update_examples() {
+pub(super) fn update_examples() {
     let server = Home::new();
-    let mirror = Mirror::new(&server, "v99.0.0", None);
+    let mirror = serve(&server.0, "v99.0.0", None);
     let (human, value) = paired(
         mirror.update(&prepared(), &["--check"]),
         mirror.update(&prepared(), &["--check", "--json"]),
@@ -81,7 +45,7 @@ fn update_examples() {
     let other =
         r#"{"hooks":{"PreToolUse":[{"hooks":[{"type":"command","command":"other-tool"}]}]}}"#;
     let settings = h.file(".claude/settings.json", other);
-    let current = Mirror::new(&h, VERSION, None);
+    let current = serve(&h.0, VERSION, None);
     let first = current.update(&h, &[]);
     let registry = h.read(skills::REG);
     let entries = parse(&registry);
@@ -149,8 +113,7 @@ fn earlier(h: &Home) -> PathBuf {
     target.join("debug/roca")
 }
 
-#[test]
-fn TestReleaseUpgrades() {
+pub(super) fn upgrades() {
     let build = Home::new();
     let previous = earlier(&build);
     shared_skill(&previous);
@@ -162,7 +125,7 @@ fn TestReleaseUpgrades() {
 fn tar_gz(previous: &Path) {
     let h = prepared();
     let published = h.path("release");
-    fs::copy(h.exe(), &published).unwrap();
+    executable::copy_from(&h.exe(), &published);
     bundle(&h, &published);
     let binary = fs::read(&published).unwrap();
     let archive = h.path("release.tar.gz");
@@ -182,7 +145,7 @@ fn tar_gz(previous: &Path) {
     member.set_cksum();
     tar.append_data(&mut member, "roca", &binary[..]).unwrap();
     tar.into_inner().unwrap().finish().unwrap();
-    fs::copy(previous, h.exe()).unwrap();
+    executable::copy_from(previous, &h.exe());
     has(&h.ok(&["--version"]), &["roca v0.9.0 "]);
     let installed = fs::read(h.exe()).unwrap();
 
@@ -203,12 +166,12 @@ fn tar_gz(previous: &Path) {
         (&empty, "carries no \"roca\" inside it"),
         (&corrupt, "read the artefact"),
     ] {
-        let mirror = Mirror::new(&h, VERSION, Some(file));
+        let mirror = serve(&h.0, VERSION, Some(file));
         has(&failure(&mirror.update(&h, &[])), &[message]);
         assert_eq!(fs::read(h.exe()).unwrap(), installed);
     }
 
-    let mirror = Mirror::new(&h, VERSION, Some(&archive));
+    let mirror = serve(&h.0, VERSION, Some(&archive));
     let out = mirror.update(&h, &[]);
     let all = success(&out) + &stderr(&out);
     has(&all, &[&format!("roca {VERSION} installed at ")]);
@@ -222,9 +185,9 @@ fn tar_gz(previous: &Path) {
 fn shared_skill(previous: &Path) {
     let h = prepared();
     let published = h.path("release");
-    fs::copy(h.exe(), &published).unwrap();
+    executable::copy_from(&h.exe(), &published);
     bundle(&h, &published);
-    fs::copy(previous, h.exe()).unwrap();
+    executable::copy_from(previous, &h.exe());
     has(&h.ok(&["--version"]), &["roca v0.9.0 "]);
     let old = "Skill text from before either runtime was refreshed.\n";
     let shared = h.mkdir("shared-skill");
@@ -243,7 +206,7 @@ fn shared_skill(previous: &Path) {
     // The other runtime has a stale checksum. The shared file is already
     // current, so the update must touch only the registration.
     let before = file.metadata().unwrap().modified().unwrap();
-    let mirror = Mirror::new(&h, VERSION, Some(&published));
+    let mirror = serve(&h.0, VERSION, Some(&published));
     let out = mirror.update(&h, &[]);
     let all = success(&out) + &stderr(&out);
     has(&all, &[&format!("roca {VERSION} installed at ")]);

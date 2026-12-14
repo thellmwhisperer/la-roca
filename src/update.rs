@@ -70,7 +70,7 @@ impl Channel {
         if token.contains(['\r', '\n']) {
             return Err("invalid release credential".into());
         }
-        let mut request = roca::http::Request::get(url, MAX as u64);
+        let mut request = roca::http::Request::get(url, Some(MAX as u64));
         #[cfg(all(test, unix))]
         if let Some(path) = &self.ca_override {
             request.ca = Some(path.clone());
@@ -88,7 +88,7 @@ impl Channel {
         };
         let response = match roca::http::fetch(&request) {
             Ok(r) => r,
-            Err(e) if asset && self.bounded && e.contains("redirect") => {
+            Err(roca::http::Error::TooManyRedirects) if asset && self.bounded => {
                 return Err(
                     "release channel refused more than 3 redirects. Nothing was replaced".into(),
                 );

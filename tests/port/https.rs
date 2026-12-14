@@ -16,17 +16,23 @@ impl Drop for Server {
         let _ = self.child.wait();
     }
 }
-pub fn serve(dir: &Path) -> Server {
-    let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/release_server.py");
+pub fn command(dir: &Path, program: &Path) -> Command {
     std::fs::create_dir_all(dir.join("tmp")).unwrap();
-    let mut child = Command::new("/usr/bin/python3")
+    let mut command = Command::new(program);
+    command
         .env_clear()
         .env("HOME", dir)
         .env("TMPDIR", dir.join("tmp"))
-        .current_dir(dir)
+        .current_dir(dir);
+    command
+}
+pub fn serve(dir: &Path, tag: &str, asset: Option<&Path>) -> Server {
+    let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/release_server.py");
+    let mut child = command(dir, Path::new("/usr/bin/python3"))
         .args(["-I", "-B"])
         .arg(script)
-        .arg("v0")
+        .arg(tag)
+        .args(asset)
         .stdout(Stdio::piped())
         .spawn()
         .unwrap();

@@ -35,6 +35,8 @@ class Channel(BaseHTTPRequestHandler):
             self.end_headers()
         elif what == "ok":
             self.reply(b"complete")
+        elif what == "missing-location":
+            self.reply(b"", 302)
         elif what == "bytes":
             self.reply(b"bytes")
         elif what == "cut":

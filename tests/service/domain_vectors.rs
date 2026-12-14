@@ -175,30 +175,33 @@ fn installer() {
     // proves the worker itself asked for the model release.
     let fixture = || {
         let h = harbor();
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let proxy = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
-        let record = h.path("download");
-        std::thread::spawn(move || {
-            use std::io::{BufRead, BufReader, Write};
-            for stream in listener.incoming() {
-                let Ok(mut stream) = stream else { return };
-                let mut line = String::new();
-                let _ = BufReader::new(stream.try_clone().unwrap()).read_line(&mut line);
-                let _ = fs::write(&record, line);
-                let _ = stream.write_all(
-                    b"HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
-                );
-            }
-        });
         let dst = h.path("bin/roca-vector");
         let source = env!("CARGO_BIN_EXE_roca-vector");
         if fs::hard_link(source, &dst).is_err() {
             fs::copy(source, &dst).unwrap();
         }
         enable(&h);
-        (h, proxy)
+        h
     };
-    let (h, proxy) = fixture();
+    let h = fixture();
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let proxy = format!("http://{addr}");
+    let record = h.path("download");
+    let server = std::thread::spawn(move || {
+        use std::io::{BufRead, BufReader, Write};
+        for stream in listener.incoming() {
+            let Ok(mut stream) = stream else { return };
+            let mut line = String::new();
+            if BufReader::new(&stream).read_line(&mut line).unwrap() == 0 {
+                return;
+            }
+            let _ = fs::write(&record, line);
+            let _ = stream.write_all(
+                b"HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+            );
+        }
+    });
     let run = |args: &[&str]| h.cmd(args).env("https_proxy", &proxy).output().unwrap();
     let state = h.data("plugins/roca-vector/state");
     assert!(!state.exists());
@@ -217,7 +220,9 @@ fn installer() {
         fs::read_to_string(h.path("download")).unwrap().trim(),
         "CONNECT github.com:443 HTTP/1.1"
     );
-    let (h, _) = fixture();
+    drop(std::net::TcpStream::connect(addr).unwrap());
+    server.join().unwrap();
+    let h = fixture();
     Connection::open(h.data("plugins/roca-corpus/roca-corpus.vector.db")).unwrap().execute_batch(
         "CREATE TABLE meta(key TEXT PRIMARY KEY,value TEXT NOT NULL);
         INSERT INTO meta(key,value) VALUES('owner','roca-corpus/corpus'),('model','m'),('dimensions','eight')").unwrap();

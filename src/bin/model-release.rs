@@ -28,7 +28,7 @@ fn stage(dir: &Path, spec: &Asset) -> Result<()> {
     if let Some(path) = local {
         io::copy(&mut fs::File::open(path)?, &mut out)?;
     } else {
-        let mut request = roca::http::Request::get(url, size);
+        let mut request = roca::http::Request::get(url, Some(size));
         request.timeout = None;
         let status =
             roca::http::fetch_to(&request, &mut out).map_err(|e| format!("fetch {name}: {e}"))?;
