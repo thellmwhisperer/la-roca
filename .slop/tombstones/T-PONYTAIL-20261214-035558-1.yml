@@ -1,0 +1,18 @@
+schema: 1
+id: T-PONYTAIL-20261214-035558-1
+status: accepted
+category: alien_code
+title: "Dropped the round-trip of the HTTP status through `to_string().into_bytes()` and `String::from_utf8_lossy`. `Channel::get` now matches on the integer status (200 and 404) and prints it directly."
+created_at: 2026-12-14
+incident:
+  pattern: "Dropped the round-trip of the HTTP status through `to_string().into_bytes()` and `String::from_utf8_lossy`. `Channel::get` now matches on the integer status (200 and 404) and prints it directly."
+  what_went_wrong: "A coding agent wrote it and the ponytail pass cut it before delivery."
+  root_cause: "The coding agent wrote more than the issue needed."
+  rule_established: "Cut by the ponytail pass; it does not come back."
+  evidence:
+    - family: speculative_hardening
+      example: "Dropped the round-trip of the HTTP status through `to_string().into_bytes()` and `String::from_utf8_lossy`. `Channel::get` now matches on the integer status (200 and 404) and prints it directly."
+      artifact: "src/update.rs"
+match:
+  family: speculative_hardening
+  artifact: "src/update.rs"
