@@ -60,6 +60,9 @@ fn script(d: &Lab, name: &str, body: &str) {
 #[path = "port/removal.rs"]
 mod removal;
 
+#[path = "port/dragons.rs"]
+mod dragons;
+
 #[path = "port/release.rs"]
 mod release;
 

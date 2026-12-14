@@ -40,7 +40,6 @@ vet: prepare
 
 slop:
 	./scripts/slopslint.sh check --classify --enforce
-	./scripts/check-dragons.sh
 
 lint: fmt vet slop
 
