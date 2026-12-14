@@ -1,0 +1,12 @@
+[package]
+name = "roca-tools"
+version = "0.0.0"
+edition = "2024"
+publish = false
+rust-version = "1.93"
+
+[dependencies]
+roca = { path = ".." }
+rusqlite = {version="0.38", features=["bundled","functions","backup","limits","hooks","column_decltype"]}
+serde_json = {version="1",features=["preserve_order","arbitrary_precision"]}
+sha2 = "0.10"

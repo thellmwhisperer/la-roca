@@ -24,18 +24,18 @@ prepare:
 # Exercise the release updater with Cargo's package version. Development
 # stamps from git describe deliberately block self-replacement.
 test test-file: prepare
-	env -u ROCA_BUILD_VERSION cargo test --locked --offline --features vector
+	env -u ROCA_BUILD_VERSION cargo test --locked --offline --workspace --features vector
 
 fmt:
 	cargo fmt --all --check
 
 typecheck: prepare
-	cargo check --locked --all-targets
-	cargo check --locked --all-targets --features vector
+	cargo check --locked --workspace --all-targets
+	cargo check --locked --workspace --all-targets --features vector
 
 vet: prepare
-	cargo clippy --locked --all-targets
-	cargo clippy --locked --all-targets --features vector
+	cargo clippy --locked --workspace --all-targets
+	cargo clippy --locked --workspace --all-targets --features vector
 	./scripts/portability-guard.sh
 
 slop:
@@ -69,7 +69,8 @@ native-test: prepare
 	@if test -n "$$ROCA_VECTOR_LAB_DATA_DIR"; then cargo test --locked --features vector --bin roca-vector zero_layers_and_public_equivalence -- --ignored --exact engine::tests::zero_layers_and_public_equivalence; fi
 
 vector-plugin: native-test
-	cargo build --locked --features vector --bin roca-vector --bin package --bin bundle-vector
+	cargo build --locked --features vector --bin roca-vector
+	cargo build --locked -p roca-tools --features roca/vector --bin package --bin bundle-vector
 
 darwin-arm64 linux-amd64 linux-arm64: prepare
 	./scripts/dist bin "$@"

@@ -418,6 +418,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "roca-tools"
+version = "0.0.0"
+dependencies = [
+ "roca",
+ "rusqlite",
+ "serde_json",
+ "sha2",
+]
+
+[[package]]
 name = "rsqlite-vfs"
 version = "0.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"

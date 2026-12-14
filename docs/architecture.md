@@ -76,6 +76,7 @@ running process.
 | Package verification, playground and lifecycle | `src/packages.rs`, `src/packages/playground.rs`, `src/update.rs`, `src/uninstall.rs` |
 | Context and runtime hooks | `src/session.rs`, `src/session/hooks.rs`, `src/session/hooks/zcode.rs`, `src/session/hooks/roca-session.js`, `src/session/hooks/roca-session.ts` |
 | Managed skills and ownership | `src/session/skills.rs`, `src/session/skills/artifacts.rs` |
+| Internal packaging and test tools (not installed by `cargo install --path .`) | `tools/src/bin/package.rs`, `tools/src/bin/bundle-vector.rs`, `tools/src/bin/model-release.rs`, `tools/src/bin/fixture.rs` |
 
 The skill generator embeds [the session prompt](../src/db/schema/prompt.md),
 [the catalog header](../src/ingest/skills/catalog-header.md), [agent instructions](../src/ingest/skills/agents.md),
