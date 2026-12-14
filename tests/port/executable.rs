@@ -23,9 +23,13 @@ pub fn copy_to(path: &Path) {
 pub fn tool(name: &str) -> std::path::PathBuf {
     let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
     let mut build = std::process::Command::new(cargo);
-    build
-        .current_dir(env!("CARGO_MANIFEST_DIR"))
-        .args(["build", "--locked", "--offline", "-p", "roca-tools"]);
+    build.current_dir(env!("CARGO_MANIFEST_DIR")).args([
+        "build",
+        "--locked",
+        "--offline",
+        "-p",
+        "roca-tools",
+    ]);
     if cfg!(feature = "vector") {
         build.args(["--features", "roca/vector"]);
     }
