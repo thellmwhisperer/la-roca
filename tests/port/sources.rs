@@ -96,6 +96,7 @@ fn TestResolveAcceptsVerifiedReleaseArchivesFromDiskAndHTTP() {
         let output = crate::update::https::command(&d, &env::current_exe().unwrap())
             .args(["--exact", name])
             .env("ROCA_TEST_HTTP_ARCHIVE", name)
+            .env("HTTP_PROXY", "http://127.0.0.1:1")
             .output()
             .unwrap();
         assert!(
