@@ -87,7 +87,6 @@ pub fn fetch_to(req: &Request, out: &mut dyn std::io::Write) -> Result<u16, Erro
     let mut config = ureq::Agent::config_builder()
         .https_only(req.https_only)
         .max_redirects(0)
-        .max_redirects_will_error(false)
         .http_status_as_error(false);
     if req.no_proxy {
         config = config.proxy(None);
@@ -134,7 +133,7 @@ pub fn fetch_to(req: &Request, out: &mut dyn std::io::Write) -> Result<u16, Erro
             None => agent.run(request),
         }
         .map_err(|e| e.to_string())?;
-        if req.redirects == 0 || req.post.is_some() || !response.status().is_redirection() {
+        if req.redirects == 0 || !response.status().is_redirection() {
             break response;
         }
         let location = response
@@ -158,15 +157,24 @@ pub fn fetch_to(req: &Request, out: &mut dyn std::io::Write) -> Result<u16, Erro
     if !(200..300).contains(&status) {
         return Ok(status);
     }
-    let mut body = response.into_body().into_reader();
+    let body = response.into_body();
     if let Some(limit) = req.max_bytes {
-        let copied = std::io::copy(&mut body.take(limit.saturating_add(1)), out)
-            .map_err(|e| e.to_string())?;
-        if copied > limit {
-            return Err(format!("response is larger than {limit} bytes").into());
+        let too_large = || Error::Other(format!("response is larger than {limit} bytes"));
+        if body.content_length().is_some_and(|length| length > limit) {
+            return Err(too_large());
+        }
+        let mut reader = body.into_reader();
+        let copied =
+            std::io::copy(&mut (&mut reader).take(limit), out).map_err(|e| e.to_string())?;
+        if copied == limit
+            && std::io::copy(&mut reader.take(1), &mut std::io::sink())
+                .map_err(|e| e.to_string())?
+                != 0
+        {
+            return Err(too_large());
         }
     } else {
-        std::io::copy(&mut body, out).map_err(|e| e.to_string())?;
+        std::io::copy(&mut body.into_reader(), out).map_err(|e| e.to_string())?;
     }
     Ok(status)
 }
