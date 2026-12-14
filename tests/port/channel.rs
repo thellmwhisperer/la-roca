@@ -5,7 +5,7 @@ const REPO: &str = "owner/tool";
 use super::https::{Server, serve};
 fn channel(server: &Server, auth: bool) -> Channel {
     Channel {
-        ca: Some(server.ca.clone().into()),
+        ca_override: Some(server.ca.clone().into()),
         token: if auth {
             "example".into()
         } else {
@@ -83,14 +83,16 @@ fn TestAnAssetWithNoDeclaredSizeIsStillDownloaded() {
 fn TestReleaseDownloadBoundsRedirectChains() {
     let d = Lab::new();
     let s = serve(&d);
-    let mut c = channel(&s, false);
-    c.bounded = true;
-    assert!(
-        asset(&s, &c, "redirect/5", 0)
-            .unwrap_err()
-            .contains("refused more than 3 redirects")
-    );
-    assert_eq!(asset(&s, &c, "redirect/2", 0).unwrap(), b"complete");
+    for auth in [false, true] {
+        let mut c = channel(&s, auth);
+        c.bounded = true;
+        assert!(
+            asset(&s, &c, "redirect/5", 0)
+                .unwrap_err()
+                .contains("refused more than 3 redirects")
+        );
+        assert_eq!(asset(&s, &c, "redirect/2", 0).unwrap(), b"complete");
+    }
 }
 
 #[test]
@@ -100,6 +102,26 @@ fn TestReleaseDownloadKeepsPreviousRedirectBehaviorWhenBoundIsOff() {
     assert_eq!(
         asset(&s, &channel(&s, false), "redirect/5", 0).unwrap(),
         b"complete"
+    );
+}
+
+#[test]
+fn TestReleaseDownloadForwardsCredentialsOnlyWithinTheOrigin() {
+    let d = Lab::new();
+    let other = Lab::new();
+    let s = serve(&d);
+    let next = serve(&other);
+    let mut bundle = fs::read(&s.ca).unwrap();
+    bundle.extend(fs::read(&next.ca).unwrap());
+    let mut c = channel(&s, true);
+    c.ca_override = Some(d.put("ca-bundle.pem", bundle).into());
+    assert_eq!(
+        asset(&s, &c, "redirect-to//t/headers", 0).unwrap(),
+        b"application/octet-stream|Bearer example"
+    );
+    assert_eq!(
+        asset(&s, &c, &format!("redirect-to/{}/t/headers", next.base), 0).unwrap(),
+        b"application/octet-stream|None"
     );
 }
 
@@ -130,7 +152,7 @@ fn TestTheLatestReleaseIsReadOverTheAuthenticatedAPI() {
 #[test]
 fn TestWithNoRepositoryTheCommandSaysWhichFlagNamesIt() {
     let c = Channel {
-        ca: None,
+        ca_override: None,
         token: String::new(),
         bounded: false,
     };

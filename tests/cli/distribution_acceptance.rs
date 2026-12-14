@@ -45,9 +45,6 @@ fn TestDistributionAcceptance() {
     session_context();
     // cron.feature (3)
     cron();
-    release::update_examples();
-    release::shared_skill();
-    release::tar_gz();
 }
 
 fn project_and_pills() {

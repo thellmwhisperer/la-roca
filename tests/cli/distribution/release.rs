@@ -51,7 +51,8 @@ impl Mirror {
     }
 }
 
-pub(super) fn update_examples() {
+#[test]
+fn update_examples() {
     let server = Home::new();
     let mirror = Mirror::new(&server, "v99.0.0", None);
     let (human, value) = paired(
@@ -117,7 +118,7 @@ pub(super) fn update_examples() {
 
 // Build the same CLI with an earlier version stamp without the optional native
 // vector feature. Keep the project's manifest and lockfile and use cached crates.
-fn earlier(h: &Home) {
+fn earlier(h: &Home) -> PathBuf {
     let repo = Path::new(env!("CARGO_MANIFEST_DIR"));
     let target = h.path("previous/target");
     let r = Command::new(env!("CARGO"))
@@ -145,13 +146,20 @@ fn earlier(h: &Home) {
         .output()
         .unwrap();
     success(&r);
-    fs::rename(target.join("debug/roca"), h.exe()).unwrap();
-    has(&h.ok(&["--version"]), &["roca v0.9.0 "]);
+    target.join("debug/roca")
+}
+
+#[test]
+fn TestReleaseUpgrades() {
+    let build = Home::new();
+    let previous = earlier(&build);
+    shared_skill(&previous);
+    tar_gz(&previous);
 }
 
 // The artefact is a .tar.gz: the update unpacks it in process, takes only the
 // member named "roca" and installs it where the running binary lives.
-pub(super) fn tar_gz() {
+fn tar_gz(previous: &Path) {
     let h = prepared();
     let published = h.path("release");
     fs::copy(h.exe(), &published).unwrap();
@@ -174,15 +182,8 @@ pub(super) fn tar_gz() {
     member.set_cksum();
     tar.append_data(&mut member, "roca", &binary[..]).unwrap();
     tar.into_inner().unwrap().finish().unwrap();
-    let mirror = Mirror::new(&h, "v99.0.0", Some(&archive));
-    let out = mirror.update(&h, &[]);
-    let all = success(&out) + &stderr(&out);
-    has(&all, &["roca v99.0.0 installed at "]);
-    assert_eq!(fs::read(h.exe()).unwrap(), binary);
-    assert_eq!(
-        h.ok(&["--version"]).split_whitespace().nth(1),
-        Some(VERSION)
-    );
+    fs::copy(previous, h.exe()).unwrap();
+    has(&h.ok(&["--version"]), &["roca v0.9.0 "]);
     let installed = fs::read(h.exe()).unwrap();
 
     // An archive with no "roca" inside is refused and nothing is replaced.
@@ -194,19 +195,37 @@ pub(super) fn tar_gz() {
     tar.append_data(&mut other, "README", &b"other"[..])
         .unwrap();
     tar.into_inner().unwrap().finish().unwrap();
-    let mirror = Mirror::new(&h, "v99.1.0", Some(&empty));
+    let mut bad_crc = fs::read(&archive).unwrap();
+    let crc = bad_crc.len() - 8;
+    bad_crc[crc] ^= 1;
+    let corrupt = h.file("corrupt.tar.gz", bad_crc);
+    for (file, message) in [
+        (&empty, "carries no \"roca\" inside it"),
+        (&corrupt, "read the artefact"),
+    ] {
+        let mirror = Mirror::new(&h, VERSION, Some(file));
+        has(&failure(&mirror.update(&h, &[])), &[message]);
+        assert_eq!(fs::read(h.exe()).unwrap(), installed);
+    }
+
+    let mirror = Mirror::new(&h, VERSION, Some(&archive));
     let out = mirror.update(&h, &[]);
-    assert!(!out.status.success());
-    has(&stderr(&out), &["carries no \"roca\" inside it"]);
-    assert_eq!(fs::read(h.exe()).unwrap(), installed);
+    let all = success(&out) + &stderr(&out);
+    has(&all, &[&format!("roca {VERSION} installed at ")]);
+    assert_eq!(fs::read(h.exe()).unwrap(), binary);
+    assert_eq!(
+        h.ok(&["--version"]).split_whitespace().nth(1),
+        Some(VERSION)
+    );
 }
 
-pub(super) fn shared_skill() {
+fn shared_skill(previous: &Path) {
     let h = prepared();
     let published = h.path("release");
     fs::copy(h.exe(), &published).unwrap();
     bundle(&h, &published);
-    earlier(&h);
+    fs::copy(previous, h.exe()).unwrap();
+    has(&h.ok(&["--version"]), &["roca v0.9.0 "]);
     let old = "Skill text from before either runtime was refreshed.\n";
     let shared = h.mkdir("shared-skill");
     let user = "Local instructions for both runtimes.\n";

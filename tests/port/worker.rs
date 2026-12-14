@@ -207,6 +207,7 @@ fn TestOllamaPullAndBatchEmbeddingContract() {
                 .unwrap(),
             [vec![1., 0.], vec![0., 1.]]
         );
+        assert_eq!(available(model).unwrap_err(), "HTTP status 302");
         return;
     }
     use std::io::{BufRead, BufReader, Read, Write};
@@ -216,7 +217,7 @@ fn TestOllamaPullAndBatchEmbeddingContract() {
     let port = listener.local_addr().unwrap().port();
     let dir = d.to_path_buf();
     let server = std::thread::spawn(move || {
-        for _ in 0..3 {
+        for request in 0..4 {
             let (mut stream, _) = listener.accept().unwrap();
             let mut reader = BufReader::new(stream.try_clone().unwrap());
             let mut line = String::new();
@@ -235,6 +236,13 @@ fn TestOllamaPullAndBatchEmbeddingContract() {
             }
             let mut body = vec![0; length];
             reader.read_exact(&mut body).unwrap();
+            if request == 3 {
+                assert_eq!(route, "/api/show");
+                stream.write_all(
+                    b"HTTP/1.1 302 Found\r\nLocation: /api/pull\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                ).unwrap();
+                continue;
+            }
             let (name, answer) = match route.as_str() {
                 "/api/show" => ("show", "{}"),
                 "/api/pull" => ("pull", "{}"),
@@ -255,6 +263,7 @@ fn TestOllamaPullAndBatchEmbeddingContract() {
         .current_dir(&*d)
         .env("HOME", &*d)
         .env("OLLAMA_HOST", format!("127.0.0.1:{port}/"))
+        .env("HTTPS_PROXY", "http://127.0.0.1:1")
         .env("TEST_OLLAMA_WIRE", "1")
         .args([
             "--exact",

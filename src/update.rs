@@ -48,14 +48,16 @@ pub(crate) fn get(url: &str, repo: &str, what: &str, asset: bool) -> Result<Vec<
     Channel::new(false).get(url, repo, what, asset)
 }
 struct Channel {
-    ca: Option<std::ffi::OsString>,
+    #[cfg(all(test, unix))]
+    ca_override: Option<std::ffi::OsString>,
     token: String,
     bounded: bool,
 }
 impl Channel {
     fn new(bounded: bool) -> Self {
         Self {
-            ca: env::var_os("SSL_CERT_FILE"),
+            #[cfg(all(test, unix))]
+            ca_override: None,
             token: env::var("GITHUB_TOKEN").unwrap_or_default(),
             bounded,
         }
@@ -69,7 +71,10 @@ impl Channel {
             return Err("invalid release credential".into());
         }
         let mut request = roca::http::Request::get(url, MAX as u64);
-        request.ca = self.ca.clone();
+        #[cfg(all(test, unix))]
+        if let Some(path) = &self.ca_override {
+            request.ca = Some(path.clone());
+        }
         request.accept = Some(if asset {
             "application/octet-stream"
         } else {
@@ -214,28 +219,30 @@ fn replace_with(
         if name.ends_with(".tar.gz") {
             // Stream exactly the named member to an already-open file.
             let missing = || format!("the artefact {name} carries no \"roca\" inside it");
-            let mut archive = tar::Archive::new(flate2::read::GzDecoder::new(raw));
+            let invalid = |e| format!("read the artefact {name}: {e}. Nothing was replaced");
+            let mut archive = tar::Archive::new(crate::gzip::Gzip::new(raw));
             let mut found = false;
-            for entry in archive.entries().map_err(|_| missing())? {
-                let mut entry = entry.map_err(|_| missing())?;
-                if entry.header().entry_type().is_file()
+            for entry in archive.entries().map_err(invalid)? {
+                let mut entry = entry.map_err(invalid)?;
+                if !found
+                    && entry.header().entry_type().is_file()
                     && entry.path().is_ok_and(|p| p == Path::new("roca"))
                 {
-                    std::io::copy(&mut entry, &mut f).map_err(err)?;
+                    if std::io::copy(&mut entry, &mut f).map_err(invalid)? != entry.size() {
+                        return Err(invalid(std::io::ErrorKind::UnexpectedEof.into()));
+                    }
                     found = true;
-                    break;
                 }
             }
+            std::io::copy(&mut archive.into_inner(), &mut std::io::sink()).map_err(invalid)?;
             if !found {
                 return Err(missing());
             }
-            f.sync_all().map_err(err)?;
-            drop(f)
         } else {
             f.write_all(raw).map_err(err)?;
-            f.sync_all().map_err(err)?;
-            drop(f)
         }
+        f.sync_all().map_err(err)?;
+        drop(f);
         let version = |file: &Path| -> Result<()> {
             // A concurrent fork can retain the staged writer until exec, even
             // after this process closes it. Retry only a refused spawn, never

@@ -26,6 +26,8 @@ fn post(path: &str, body: Value) -> Result<Value> {
     let mut request = roca::http::Request::get(&url, 64 << 20);
     request.post = Some(payload.as_bytes());
     request.https_only = false;
+    request.bypass_loopback_proxy = true;
+    request.redirects = 0;
     request.timeout = None;
     let answer = roca::http::fetch(&request)?;
     if !(200..300).contains(&answer.status) {
