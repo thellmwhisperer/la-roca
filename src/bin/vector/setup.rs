@@ -225,26 +225,42 @@ fn prepare_model(db: &Path) -> Result<(), String> {
             .mode(0o600)
             .open(partial)
             .map_err(|e| e.to_string())?;
-        let mut child=Command::new("curl").args(["-q","--proto","=https","--proto-redir","=https","-fsSL","--max-filesize",&MODEL_BYTES.to_string(),
-            "https://github.com/thellmwhisperer/la-roca/releases/download/models-v1/nomic-embed-text-v2-moe.f16.gguf"])
-            .stdout(file).spawn().map_err(|e|e.to_string())?;
-        let mut seen = None;
-        let status = loop {
-            let status = child.try_wait().map_err(|e| e.to_string())?;
-            if let Ok(m) = partial.metadata() {
-                let report = transfer(m.len(), MODEL_BYTES);
-                if seen.as_ref() != Some(&report) {
+        struct Progress {
+            file: fs::File,
+            done: u64,
+            seen: Option<String>,
+        }
+        impl std::io::Write for Progress {
+            fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+                let n = self.file.write(buf)?;
+                self.done += n as u64;
+                let report = transfer(self.done, MODEL_BYTES);
+                if self.seen.as_ref() != Some(&report) {
                     eprintln!("downloading model {report}");
-                    seen = Some(report);
+                    self.seen = Some(report);
                 }
+                Ok(n)
             }
-            if let Some(s) = status {
-                break s;
+            fn flush(&mut self) -> std::io::Result<()> {
+                self.file.flush()
             }
-            std::thread::sleep(std::time::Duration::from_secs(1));
+        }
+        let mut out = Progress {
+            file,
+            done: 0,
+            seen: None,
         };
-        if !status.success() {
-            return Err(format!("download the embedding model: {status}"));
+        let mut request = roca::http::Request::get(
+            "https://github.com/thellmwhisperer/la-roca/releases/download/models-v1/nomic-embed-text-v2-moe.f16.gguf",
+            MODEL_BYTES,
+        );
+        request.timeout = None;
+        let status = roca::http::fetch_to(&request, &mut out)
+            .map_err(|e| format!("download the embedding model: {e}"))?;
+        if status != 200 {
+            return Err(format!(
+                "download the embedding model: HTTP status {status}"
+            ));
         }
         Ok(())
     })

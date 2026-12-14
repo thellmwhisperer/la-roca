@@ -19,6 +19,7 @@ pub fn socket_file(metadata: &std::fs::Metadata) -> bool {
     return metadata.is_socket();
 }
 
+pub mod http;
 pub mod payload;
 
 #[cfg(unix)]

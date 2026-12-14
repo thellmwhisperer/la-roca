@@ -48,14 +48,14 @@ pub(crate) fn get(url: &str, repo: &str, what: &str, asset: bool) -> Result<Vec<
     Channel::new(false).get(url, repo, what, asset)
 }
 struct Channel {
-    curl: PathBuf,
+    ca: Option<std::ffi::OsString>,
     token: String,
     bounded: bool,
 }
 impl Channel {
     fn new(bounded: bool) -> Self {
         Self {
-            curl: "/usr/bin/curl".into(),
+            ca: env::var_os("SSL_CERT_FILE"),
             token: env::var("GITHUB_TOKEN").unwrap_or_default(),
             bounded,
         }
@@ -64,78 +64,39 @@ impl Channel {
         if repo.trim().is_empty() {
             return Err("name a release repository with --repo owner/name".into());
         }
-        let accept = if asset {
-            "application/octet-stream"
-        } else {
-            "application/vnd.github+json"
-        };
-        let mut curl = Command::new(&self.curl);
-        curl.args([
-            "-q",
-            "-sS",
-            "--globoff",
-            "--proto",
-            "=https",
-            "--max-time",
-            "60",
-            "--max-filesize",
-            "268435456",
-            "--write-out",
-            "%{http_code}",
-            "-H",
-            &format!("Accept: {accept}"),
-        ]);
-        if let Some(path) = env::var_os("SSL_CERT_FILE") {
-            curl.arg("--cacert").arg(path);
-        }
-        if asset {
-            curl.args([
-                "--location",
-                "--proto-redir",
-                "=https",
-                "--max-redirs",
-                if self.bounded { "3" } else { "9" },
-            ]);
-        }
         let token = &self.token;
         if token.contains(['\r', '\n']) {
             return Err("invalid release credential".into());
         }
-        if !token.is_empty() {
-            curl.args(["-H", "@-"]);
-        }
-        let mut child = curl
-            .arg("--url")
-            .arg(url)
-            .env_remove("GITHUB_TOKEN")
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .map_err(err)?;
-        if !token.is_empty() {
-            writeln!(child.stdin.take().unwrap(), "Authorization: Bearer {token}").map_err(err)?
-        }
-        let out = child.wait_with_output().map_err(err)?;
-        if asset && self.bounded && out.status.code() == Some(47) {
-            return Err(
-                "release channel refused more than 3 redirects. Nothing was replaced".into(),
-            );
-        }
-        if !out.status.success() || out.stdout.len() < 3 {
-            if asset {
+        let mut request = roca::http::Request::get(url, MAX as u64);
+        request.ca = self.ca.clone();
+        request.accept = Some(if asset {
+            "application/octet-stream"
+        } else {
+            "application/vnd.github+json"
+        });
+        request.bearer = (!token.is_empty()).then_some(token.as_str());
+        request.redirects = match (asset, self.bounded) {
+            (false, _) => 0,
+            (true, true) => 3,
+            (true, false) => 9,
+        };
+        let response = match roca::http::fetch(&request) {
+            Ok(r) => r,
+            Err(e) if asset && self.bounded && e.contains("redirect") => {
+                return Err(
+                    "release channel refused more than 3 redirects. Nothing was replaced".into(),
+                );
+            }
+            Err(e) if asset => {
                 return Err(format!(
-                    "download {what}: the transfer was cut. Nothing was replaced: {}",
-                    String::from_utf8_lossy(&out.stderr).trim()
+                    "download {what}: the transfer was cut. Nothing was replaced: {e}"
                 ));
             }
-            return Err(format!(
-                "ask the release channel: Get {url:?}: {}",
-                String::from_utf8_lossy(&out.stderr).trim()
-            ));
-        }
-        let mut bytes = out.stdout;
-        let status = bytes.split_off(bytes.len() - 3);
+            Err(e) => return Err(format!("ask the release channel: Get {url:?}: {e}")),
+        };
+        let bytes = response.body;
+        let status = response.status.to_string().into_bytes();
         match status.as_slice() {
             b"200" => (),
             b"404" if token.is_empty() => {
@@ -255,17 +216,24 @@ fn replace_with(
     let result = (|| {
         if name.ends_with(".tar.gz") {
             // Stream exactly the named member to an already-open file.
-            let mut tar = Command::new("/usr/bin/tar")
-                .args(["-xzOf", "-", "roca"])
-                .stdin(Stdio::piped())
-                .stdout(Stdio::from(f))
-                .stderr(Stdio::piped())
-                .spawn()
-                .map_err(err)?;
-            tar.stdin.take().unwrap().write_all(raw).map_err(err)?;
-            if !tar.wait_with_output().map_err(err)?.status.success() {
-                return Err(format!("the artefact {name} carries no \"roca\" inside it"));
+            let missing = || format!("the artefact {name} carries no \"roca\" inside it");
+            let mut archive = tar::Archive::new(flate2::read::GzDecoder::new(raw));
+            let mut found = false;
+            for entry in archive.entries().map_err(|_| missing())? {
+                let mut entry = entry.map_err(|_| missing())?;
+                if entry.header().entry_type().is_file()
+                    && entry.path().is_ok_and(|p| p == Path::new("roca"))
+                {
+                    std::io::copy(&mut entry, &mut f).map_err(err)?;
+                    found = true;
+                    break;
+                }
             }
+            if !found {
+                return Err(missing());
+            }
+            f.sync_all().map_err(err)?;
+            drop(f)
         } else {
             f.write_all(raw).map_err(err)?;
             f.sync_all().map_err(err)?;
@@ -594,6 +562,10 @@ fn published_names() {
 #[cfg(all(test, unix))]
 #[path = "../tests/port/swap.rs"]
 mod swap_contract;
+
+#[cfg(all(test, unix))]
+#[path = "../tests/port/https.rs"]
+mod https;
 
 #[cfg(all(test, unix))]
 #[path = "../tests/port/channel.rs"]
