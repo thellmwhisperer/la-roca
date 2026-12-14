@@ -159,6 +159,26 @@ fn TestATarballWithoutTheBinaryIsRefused() {
 }
 
 #[test]
+fn TestATarballWithAnIncompleteBinaryIsRefused() {
+    let (_d, p) = installed();
+    let mut header = tar::Header::new_gnu();
+    header.set_path("roca").unwrap();
+    header.set_mode(0o755);
+    header.set_size(512);
+    header.set_cksum();
+    let mut gzip = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+    gzip.write_all(header.as_bytes()).unwrap();
+    gzip.write_all(OK).unwrap();
+    let raw = gzip.finish().unwrap();
+    assert!(
+        replace(&p, &raw, "core.tar.gz", "v1")
+            .unwrap_err()
+            .contains("Nothing was replaced")
+    );
+    assert_eq!(fs::read(p).unwrap(), b"old");
+}
+
+#[test]
 fn TestTheSwapLeavesTheNewBinaryInPlace() {
     let (d, p) = installed();
     replace(&p, OK, "core", "v1").unwrap();

@@ -50,6 +50,7 @@ fn TestModelReleaseTagIsExact() {
 
 // The remote path downloads in process from an HTTPS server the test trusts
 // through SSL_CERT_FILE, and refuses a non-200 answer.
+#[cfg(unix)]
 #[test]
 fn TestStageReleaseDownloadsRemoteAssetInProcess() {
     let d = Lab::new();
@@ -59,22 +60,18 @@ fn TestStageReleaseDownloadsRemoteAssetInProcess() {
     unsafe { env::set_var("SSL_CERT_FILE", &server.ca) };
     let hash = format!("{:x}", Sha256::digest("bytes"));
     let url = format!("{base}/t/bytes");
-    let spec = |url: &'static str, size| Asset {
+    let missing = format!("{base}/t/status/404");
+    let mut spec = Asset {
         name: FILE,
         local: None,
-        url,
-        size,
-        sha: Box::leak(hash.clone().into_boxed_str()),
+        url: &url,
+        size: 5,
+        sha: &hash,
     };
     let out = d.join("out");
-    publish(&out, &[spec(Box::leak(url.into_boxed_str()), 5)]).unwrap();
+    publish(&out, std::slice::from_ref(&spec)).unwrap();
     assert_eq!(fs::read(out.join(FILE)).unwrap(), b"bytes");
-    let missing = format!("{base}/t/status/404");
-    let err = publish(
-        &d.join("none"),
-        &[spec(Box::leak(missing.into_boxed_str()), 5)],
-    )
-    .unwrap_err()
-    .to_string();
+    spec.url = &missing;
+    let err = publish(&d.join("none"), &[spec]).unwrap_err().to_string();
     assert!(err.contains("404"), "{err}");
 }

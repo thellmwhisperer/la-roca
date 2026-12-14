@@ -91,7 +91,11 @@ fn TestResolveAcceptsVerifiedReleaseArchivesFromDiskAndHTTP() {
     use std::net::TcpListener;
     let d = Lab::new();
     let pkg = packaged(&d);
-    let bytes = archive(&pkg);
+    let mut bytes = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast())
+        .finish()
+        .unwrap();
+    bytes.extend(archive(&pkg));
+    bytes.extend([0; 512]);
     let file = d.put("sample.tar.gz", &bytes);
     let disk = inspect(file.to_str().unwrap(), &paths(&d)).unwrap();
     assert_eq!(disk.files, pkg.files);

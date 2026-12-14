@@ -84,6 +84,7 @@ mod db;
 mod dedup;
 mod distribution;
 mod doctor;
+mod gzip;
 mod health;
 mod ingest;
 mod mcp;

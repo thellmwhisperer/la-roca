@@ -23,10 +23,14 @@ class Channel(BaseHTTPRequestHandler):
         what = parts[2]
         if what == "status":
             self.send_error(int(parts[3]))
-        elif what == "redirect":
-            n = int(parts[3])
+        elif what in ("redirect", "redirect-to"):
+            if what == "redirect":
+                n = int(parts[3])
+                location = "/t/ok" if n == 0 else f"/t/redirect/{n - 1}"
+            else:
+                location = self.path[len("/t/redirect-to/"):]
             self.send_response(302)
-            self.send_header("Location", "/t/ok" if n == 0 else f"/t/redirect/{n - 1}")
+            self.send_header("Location", location)
             self.send_header("Content-Length", "0")
             self.end_headers()
         elif what == "ok":
@@ -86,7 +90,7 @@ def certificate(lab):
             '-days', '1', '-config', ca_config)
     openssl('req', '-new', '-nodes', '-newkey', 'rsa:2048', '-keyout', key, '-out', request,
             '-config', leaf_config)
-    openssl('x509', '-req', '-in', request, '-CA', ca, '-CAkey', ca_key, '-CAcreateserial',
+    openssl('x509', '-req', '-in', request, '-CA', ca, '-CAkey', ca_key, '-set_serial', '1',
             '-out', cert, '-days', '1', '-extfile', leaf_config, '-extensions', 'ext')
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     context.load_cert_chain(cert, key)

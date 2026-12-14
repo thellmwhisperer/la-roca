@@ -36,8 +36,7 @@ fn extract(bytes: &[u8], target: &Path) -> Result<()> {
     if !bytes.starts_with(&[0x1f, 0x8b]) {
         return Err("open gzip stream: gzip: invalid header".into());
     }
-    // The decoder is bounded so a compression bomb cannot outrun the limit.
-    let mut out = flate2::read::MultiGzDecoder::new(bytes).take(LIMIT as u64 + (2 << 20));
+    let mut out = crate::gzip::Gzip::new(bytes);
     unpack(&mut out, target)
 }
 fn field(b: &[u8]) -> Result<&str> {

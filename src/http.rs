@@ -1,8 +1,11 @@
 //! In-process HTTPS client (ureq with rustls). Honours `SSL_CERT_FILE` as the
 //! only trust anchors, like `curl --cacert`. Proxy variables (`https_proxy`, `no_proxy`) are honoured.
+use std::borrow::Cow;
 use std::io::Read;
-use std::time::Duration;
-use ureq::tls::{Certificate, RootCerts, TlsConfig};
+use std::time::{Duration, Instant};
+use ureq::http::{self, header};
+use ureq::tls::{Certificate, PemItem, RootCerts, TlsConfig, parse_pem};
+use url::{Host, Url};
 
 pub struct Response {
     pub status: u16,
@@ -14,6 +17,7 @@ pub struct Request<'a> {
     pub bearer: Option<&'a str>,
     pub post: Option<&'a [u8]>,
     pub https_only: bool,
+    pub bypass_loopback_proxy: bool,
     pub redirects: u32,
     pub max_bytes: u64,
     pub timeout: Option<Duration>,
@@ -28,6 +32,7 @@ impl<'a> Request<'a> {
             bearer: None,
             post: None,
             https_only: true,
+            bypass_loopback_proxy: false,
             redirects: 9,
             max_bytes,
             timeout: Some(Duration::from_secs(60)),
@@ -36,12 +41,11 @@ impl<'a> Request<'a> {
     }
 }
 fn certificates(path: &std::ffi::OsStr) -> Result<Vec<Certificate<'static>>, String> {
-    let text = std::fs::read_to_string(path).map_err(|e| format!("read SSL_CERT_FILE: {e}"))?;
-    let end = "-----END CERTIFICATE-----";
+    let bytes = std::fs::read(path).map_err(|e| format!("read SSL_CERT_FILE: {e}"))?;
     let mut out = Vec::new();
-    for part in text.split_inclusive(end) {
-        if part.contains("-----BEGIN CERTIFICATE-----") {
-            out.push(Certificate::from_pem(part.as_bytes()).map_err(|e| e.to_string())?);
+    for item in parse_pem(&bytes) {
+        if let PemItem::Certificate(cert) = item.map_err(|e| e.to_string())? {
+            out.push(cert);
         }
     }
     if out.is_empty() {
@@ -49,8 +53,7 @@ fn certificates(path: &std::ffi::OsStr) -> Result<Vec<Certificate<'static>>, Str
     }
     Ok(out)
 }
-/// Fetch a URL. `bearer` is sent only to the first host: ureq drops
-/// `Authorization` when a redirect crosses origins.
+/// Fetch a URL, dropping `Authorization` when a redirect crosses origins.
 pub fn fetch(req: &Request) -> Result<Response, String> {
     let mut body = Vec::new();
     let status = fetch_to(req, &mut body)?;
@@ -66,41 +69,84 @@ pub fn fetch_to(req: &Request, out: &mut dyn std::io::Write) -> Result<u16, Stri
     if let Some(path) = &req.ca {
         tls = tls.root_certs(RootCerts::new_with_certs(&certificates(path)?));
     }
-    let agent: ureq::Agent = ureq::Agent::config_builder()
+    let authenticated_redirects = req.bearer.is_some() && req.post.is_none() && req.redirects > 0;
+    let redirects = if authenticated_redirects {
+        0
+    } else {
+        req.redirects
+    };
+    let mut config = ureq::Agent::config_builder()
         .tls_config(tls.build())
         .https_only(req.https_only)
-        .max_redirects(req.redirects)
-        .max_redirects_will_error(req.redirects > 0)
+        .max_redirects(redirects)
+        .max_redirects_will_error(redirects > 0)
         .http_status_as_error(false)
-        .timeout_global(req.timeout)
-        .build()
-        .into();
-    let mut headers = Vec::new();
-    if let Some(a) = req.accept {
-        headers.push(("Accept", a.to_string()));
-    }
-    if let Some(t) = req.bearer {
-        headers.push(("Authorization", format!("Bearer {t}")));
-    }
-    let response = match req.post {
-        Some(body) => {
-            let mut r = agent
-                .post(req.url)
-                .header("Content-Type", "application/json");
-            for (k, v) in &headers {
-                r = r.header(*k, v);
+        .timeout_global(req.timeout);
+    if req.bypass_loopback_proxy
+        && Url::parse(req.url).is_ok_and(|url| match url.host() {
+            Some(Host::Domain("localhost" | "localhost.")) => true,
+            Some(Host::Ipv4(ip)) => ip.is_loopback(),
+            Some(Host::Ipv6(ip)) => {
+                ip.is_loopback() || ip.to_ipv4_mapped().is_some_and(|ip| ip.is_loopback())
             }
-            r.send(body)
-        }
-        None => {
-            let mut r = agent.get(req.url);
-            for (k, v) in &headers {
-                r = r.header(*k, v);
-            }
-            r.call()
-        }
+            _ => false,
+        })
+    {
+        config = config.proxy(None);
     }
-    .map_err(|e| e.to_string())?;
+    let agent: ureq::Agent = config.build().into();
+    let mut url = Cow::Borrowed(req.url);
+    let mut bearer = req.bearer.map(|token| format!("Bearer {token}"));
+    let mut remaining = req.redirects;
+    let start = Instant::now();
+    let response = loop {
+        let mut request = http::Request::builder().uri(url.as_ref());
+        if let Some(accept) = req.accept {
+            request = request.header(header::ACCEPT, accept);
+        }
+        if let Some(auth) = &bearer {
+            request = request.header(header::AUTHORIZATION, auth.as_str());
+        }
+        let response = match req.post {
+            Some(body) => {
+                let post = request
+                    .method(http::Method::POST)
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(body)
+                    .map_err(|e| e.to_string())?;
+                agent.run(post)
+            }
+            None => {
+                let get = request.body(()).map_err(|e| e.to_string())?;
+                let get = agent
+                    .configure_request(get)
+                    .timeout_global(req.timeout.map(|t| t.saturating_sub(start.elapsed())))
+                    .build();
+                agent.run(get)
+            }
+        }
+        .map_err(|e| e.to_string())?;
+        if !authenticated_redirects || !response.status().is_redirection() {
+            break response;
+        }
+        if remaining == 0 {
+            return Err(ureq::Error::TooManyRedirects.to_string());
+        }
+        let location = response
+            .headers()
+            .get(header::LOCATION)
+            .ok_or("redirect has no Location header")?
+            .to_str()
+            .map_err(|e| e.to_string())?;
+        let base = Url::parse(&url).map_err(|e| e.to_string())?;
+        let mut next = base.join(location).map_err(|e| e.to_string())?;
+        if next.origin() != base.origin() {
+            bearer = None;
+        }
+        next.set_fragment(None);
+        url = Cow::Owned(next.into());
+        remaining -= 1;
+    };
     let status = response.status().as_u16();
     if !(200..300).contains(&status) {
         return Ok(status);

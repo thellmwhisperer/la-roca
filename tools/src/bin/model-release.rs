@@ -116,7 +116,7 @@ fn publish(out: &Path, assets: &[Asset]) -> Result<()> {
 #[cfg(test)]
 #[path = "../../../tests/port/model.rs"]
 mod contract;
-#[cfg(test)]
+#[cfg(all(test, unix))]
 #[path = "../../../tests/port/https.rs"]
 mod https;
 #[cfg(test)]
