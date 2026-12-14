@@ -52,7 +52,8 @@ Run `python3 scripts/public-text-test.py` for the synthetic acceptance/cost chec
 
 ## Build and test
 
-Use Rust 1.93.1, rustfmt, Clippy, Git, Make, CMake, a C++17 compiler,
+Use rustup: it installs the Rust version pinned in `rust-toolchain.toml`.
+Also install rustfmt, Clippy, Git, Make, CMake, a C++17 compiler,
 Python 3.9 or newer, OpenSSL, Ruby, and Bun 1.3.5 or npm. On a clean checkout,
 `cargo build`, `cargo test`, and `cargo install --path .` work without
 `make prepare`, CMake, or a C++ compiler and build core `roca` without the
