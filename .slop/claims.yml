@@ -1,6 +1,6 @@
 schema: 1
 claims:
-  src/main.rs:
+  src/lib.rs:
     contract:
       file: features/distribution/cli.feature
       item: Help lists every command with one honest line each

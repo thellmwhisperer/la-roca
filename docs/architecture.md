@@ -66,7 +66,7 @@ running process.
 
 | Responsibility | Source |
 |---|---|
-| Dispatch, command pages and local configuration | `src/main.rs`, `src/usage.rs`, `src/runtime.rs` |
+| Dispatch, command pages and local configuration | `src/lib.rs`, `src/usage.rs`, `src/runtime.rs` |
 | Ingest, identity, and unchanged files | `src/ingest.rs`, `src/ingest/write.rs`, `src/incrementality.rs` |
 | Adoption and custody | `src/db/adoption.rs`, `src/db/migration.rs`, `src/db/bundles.rs` |
 | Schema and indexing | `src/db/schema/schema.sql`, `src/db/schema/layers.sql`, `src/db/schema/search.sql`, `src/db/schema/vector_changes.sql` |
