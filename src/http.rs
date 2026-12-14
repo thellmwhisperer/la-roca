@@ -72,6 +72,36 @@ fn certificates(path: &std::ffi::OsStr) -> Result<Vec<Certificate<'static>>, Str
     }
     Ok(out)
 }
+
+#[cfg(unix)]
+fn unix_http_proxy(
+    inherited: Option<&ureq::Proxy>,
+    uri: &http::Uri,
+) -> Result<Option<ureq::Proxy>, Error> {
+    if inherited.is_some_and(|proxy| proxy.is_no_proxy(uri)) {
+        return Ok(None);
+    }
+    // On Unix, curl's HTTP downloads use lowercase http_proxy or ALL_PROXY.
+    let Some(value) = ["http_proxy", "all_proxy", "ALL_PROXY"]
+        .into_iter()
+        .filter_map(|name| std::env::var(name).ok())
+        .find(|value| !value.is_empty())
+    else {
+        return Ok(None);
+    };
+    let proxy = ureq::Proxy::new(&value).map_err(|e| e.to_string())?;
+    if let Some(inherited) = inherited.filter(|p| p.uri() == proxy.uri()) {
+        return Ok(Some(inherited.clone()));
+    }
+    if !matches!(
+        proxy.protocol(),
+        ureq::ProxyProtocol::Http | ureq::ProxyProtocol::Https
+    ) {
+        return Err("unsupported HTTP proxy protocol".to_owned().into());
+    }
+    Ok(Some(proxy))
+}
+
 /// Fetch a URL, dropping `Authorization` when a redirect crosses origins.
 pub fn fetch(req: &Request) -> Result<Response, Error> {
     let mut body = Vec::new();
@@ -115,9 +145,19 @@ pub fn fetch_to(req: &Request, out: &mut dyn std::io::Write) -> Result<u16, Erro
                 .header(header::CONTENT_TYPE, "application/json");
         }
         let request = request.body(()).map_err(|e| e.to_string())?;
+        #[cfg(unix)]
+        let http_proxy = if !req.no_proxy && url.scheme() == "http" {
+            Some(unix_http_proxy(agent.config().proxy(), request.uri())?)
+        } else {
+            None
+        };
         let mut config = agent
             .configure_request(request)
             .timeout_global(req.timeout.map(|t| t.saturating_sub(start.elapsed())));
+        #[cfg(unix)]
+        if let Some(proxy) = http_proxy {
+            config = config.proxy(proxy);
+        }
         if url.scheme() == "https"
             && let Some(path) = &req.ca
         {
