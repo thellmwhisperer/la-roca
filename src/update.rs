@@ -569,7 +569,7 @@ mod swap_contract;
 
 #[cfg(all(test, unix))]
 #[path = "../tests/port/https.rs"]
-mod https;
+pub(crate) mod https;
 
 #[cfg(all(test, unix))]
 #[path = "../tests/port/channel.rs"]

@@ -39,7 +39,7 @@ sha2 = "0.10"
 regex = "1"
 sqlite-vec = { version = "=0.1.6", optional = true }
 flate2 = "1.1.11"
-tar = "0.4.46"
+tar = { version = "0.4.46", default-features = false }
 ureq = { version = "3.6.0", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 url = "2"
