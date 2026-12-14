@@ -13,6 +13,9 @@ use std::{
 
 #[path = "cli/agentcfg.rs"]
 mod agentcfg;
+#[cfg(unix)]
+#[path = "port/socket_dir.rs"]
+mod socket_dir;
 
 struct Home(PathBuf);
 impl Home {
@@ -94,6 +97,8 @@ impl Home {
 }
 impl Drop for Home {
     fn drop(&mut self) {
+        #[cfg(unix)]
+        socket_dir::remove(&self.0);
         let _ = fs::remove_dir_all(&self.0);
     }
 }
