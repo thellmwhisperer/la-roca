@@ -47,6 +47,7 @@ fn TestDistributionAcceptance() {
     cron();
     release::update_examples();
     release::shared_skill();
+    release::tar_gz();
 }
 
 fn project_and_pills() {

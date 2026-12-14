@@ -1,14 +1,11 @@
 #![allow(non_snake_case)]
 use super::*;
 use crate::port_lab::Lab;
-use std::os::unix::fs::PermissionsExt;
 const REPO: &str = "owner/tool";
-const API: &str = "https://example.invalid";
-fn channel(d: &Lab, body: &str, auth: bool) -> Channel {
-    let curl = d.put("transport", format!("#!/bin/sh\nset -eu\n{body}\n"));
-    fs::set_permissions(&curl, fs::Permissions::from_mode(0o700)).unwrap();
+use super::https::{Server, serve};
+fn channel(server: &Server, auth: bool) -> Channel {
     Channel {
-        curl,
+        ca: Some(server.ca.clone().into()),
         token: if auth {
             "example".into()
         } else {
@@ -17,18 +14,26 @@ fn channel(d: &Lab, body: &str, auth: bool) -> Channel {
         bounded: false,
     }
 }
-fn asset(c: &Channel, size: usize) -> Result<Vec<u8>> {
+fn asset(s: &Server, c: &Channel, path: &str, size: usize) -> Result<Vec<u8>> {
     c.download(
-        API,
+        &s.base,
         REPO,
-        &json!({"name":"program","url":format!("{API}/asset"),"size":size}),
+        &json!({"name":"program","url":format!("{}/t/{path}",s.base),"size":size}),
     )
 }
 #[test]
 fn TestATagNobodyPublishedIsNotBlamedOnTheCredential() {
     let d = Lab::new();
-    let c = channel(&d, "cat >/dev/null; printf 404", true);
-    let msg = c.get(API, REPO, "release v0", false).unwrap_err();
+    let s = serve(&d);
+    let c = channel(&s, true);
+    let msg = c
+        .get(
+            &format!("{}/t/status/404", s.base),
+            REPO,
+            "release v0",
+            false,
+        )
+        .unwrap_err();
     assert!(
         msg.contains("release v0")
             && msg.contains("does not publish")
@@ -39,9 +44,10 @@ fn TestATagNobodyPublishedIsNotBlamedOnTheCredential() {
 #[test]
 fn TestWithNoCredentialThe404StillNamesTheToken() {
     let d = Lab::new();
-    let c = channel(&d, "printf 404", false);
+    let s = serve(&d);
+    let c = channel(&s, false);
     assert!(
-        c.get(API, REPO, "latest", false)
+        c.get(&format!("{}/t/status/404", s.base), REPO, "latest", false)
             .unwrap_err()
             .contains("export GITHUB_TOKEN")
     );
@@ -50,75 +56,86 @@ fn TestWithNoCredentialThe404StillNamesTheToken() {
 #[test]
 fn TestADownloadTheNetworkCutIsReportedAsWhatItIs() {
     let d = Lab::new();
-    let err = asset(&channel(&d, "printf partial; exit 18", false), 0).unwrap_err();
+    let s = serve(&d);
+    let err = asset(&s, &channel(&s, false), "cut", 0).unwrap_err();
     assert!(err.contains("program") && err.contains("Nothing was replaced") && err.contains("cut"));
 }
 
 #[test]
 fn TestAnArtefactShorterThanTheChannelDeclaredIsRefused() {
     let d = Lab::new();
-    let err = asset(&channel(&d, "printf half200", false), 4096).unwrap_err();
-    assert!(err.contains("4096") && err.contains("4 bytes"));
+    let s = serve(&d);
+    let err = asset(&s, &channel(&s, false), "bytes", 4096).unwrap_err();
+    assert!(err.contains("4096") && err.contains("5 bytes"));
 }
 
 #[test]
 fn TestAnAssetWithNoDeclaredSizeIsStillDownloaded() {
     let d = Lab::new();
+    let s = serve(&d);
     assert_eq!(
-        asset(&channel(&d, "printf bytes200", false), 0).unwrap(),
+        asset(&s, &channel(&s, false), "bytes", 0).unwrap(),
         b"bytes"
     );
 }
 
-const REDIRECT: &str = r#"while [ "$1" != "--max-redirs" ]; do shift; done
-if [ "$2" -lt 4 ]; then exit 47; fi
-printf complete200"#;
 #[test]
 fn TestReleaseDownloadBoundsRedirectChains() {
     let d = Lab::new();
-    let mut c = channel(&d, REDIRECT, false);
+    let s = serve(&d);
+    let mut c = channel(&s, false);
     c.bounded = true;
     assert!(
-        asset(&c, 0)
+        asset(&s, &c, "redirect/5", 0)
             .unwrap_err()
             .contains("refused more than 3 redirects")
     );
+    assert_eq!(asset(&s, &c, "redirect/2", 0).unwrap(), b"complete");
 }
 
 #[test]
 fn TestReleaseDownloadKeepsPreviousRedirectBehaviorWhenBoundIsOff() {
     let d = Lab::new();
-    let c = channel(&d, REDIRECT, false);
-    assert_eq!(asset(&c, 0).unwrap(), b"complete");
+    let s = serve(&d);
+    assert_eq!(
+        asset(&s, &channel(&s, false), "redirect/5", 0).unwrap(),
+        b"complete"
+    );
 }
 
 #[test]
 fn TestTheLatestReleaseIsReadOverTheAuthenticatedAPI() {
     let d = Lab::new();
-    let c = channel(
-        &d,
-        r#"read -r line; test "$line" = 'Authorization: Bearer example'; case "$*" in *Bearer*) exit 1;; *repos/owner/tool/releases/latest*) printf '{"tag_name":"v1","assets":[{"name":"checksums.txt"}]}200';; esac"#,
-        true,
+    let s = serve(&d);
+    let c = channel(&s, true);
+    let bytes = c
+        .get(&format!("{}/t/headers", s.base), REPO, "latest", false)
+        .unwrap();
+    assert_eq!(
+        bytes,
+        b"application/vnd.github+json|Bearer example".as_slice()
     );
     let bytes = c
         .get(
-            &format!("{API}/repos/{REPO}/releases/latest"),
+            &format!("{}/repos/example/roca/releases/latest", s.base),
             REPO,
             "latest",
             false,
         )
         .unwrap();
     let v: Value = serde_json::from_slice(&bytes).unwrap();
-    assert_eq!(v["tag_name"], "v1");
-    assert_eq!(v["assets"][0]["name"], "checksums.txt");
+    assert_eq!(v["tag_name"], "v0");
 }
 
 #[test]
 fn TestWithNoRepositoryTheCommandSaysWhichFlagNamesIt() {
-    let d = Lab::new();
-    let c = channel(&d, "exit 1", false);
+    let c = Channel {
+        ca: None,
+        token: String::new(),
+        bounded: false,
+    };
     assert!(
-        c.get(API, "", "latest", false)
+        c.get("https://example.invalid", "", "latest", false)
             .unwrap_err()
             .contains("--repo")
     );

@@ -1,7 +1,7 @@
 //! Stage a model release. A local source is always read-only and is verified
 //! before any artifact becomes visible in the destination.
 use sha2::{Digest, Sha256};
-use std::{env, fs, io, path::Path, process::Command};
+use std::{env, fs, io, path::Path};
 const TAG: &str = "models-v1";
 const FILE: &str = "nomic-embed-text-v2-moe.f16.gguf";
 const LICENSE: &str = "LICENSE-model.txt";
@@ -28,22 +28,12 @@ fn stage(dir: &Path, spec: &Asset) -> Result<()> {
     if let Some(path) = local {
         io::copy(&mut fs::File::open(path)?, &mut out)?;
     } else {
-        let status = Command::new("curl")
-            .args([
-                "-q",
-                "--proto",
-                "=https",
-                "--proto-redir",
-                "=https",
-                "-fsSL",
-                "--max-filesize",
-                &size.to_string(),
-                url,
-            ])
-            .stdout(out)
-            .status()?;
-        if !status.success() {
-            return Err(format!("fetch {name}: {status}").into());
+        let mut request = roca::http::Request::get(url, size);
+        request.timeout = None;
+        let status =
+            roca::http::fetch_to(&request, &mut out).map_err(|e| format!("fetch {name}: {e}"))?;
+        if status != 200 {
+            return Err(format!("fetch {name}: HTTP status {status}").into());
         }
     }
     let mut hash = Sha256::new();
@@ -126,6 +116,9 @@ fn publish(out: &Path, assets: &[Asset]) -> Result<()> {
 #[cfg(test)]
 #[path = "../../../tests/port/model.rs"]
 mod contract;
+#[cfg(test)]
+#[path = "../../../tests/port/https.rs"]
+mod https;
 #[cfg(test)]
 #[path = "../../../tests/port/lab.rs"]
 mod lab;

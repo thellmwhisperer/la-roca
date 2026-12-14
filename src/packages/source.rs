@@ -2,10 +2,7 @@
 //! checkout is acceptable only for data-only packages.
 use super::*;
 use crate::update;
-use std::{
-    env,
-    process::{Command, Stdio},
-};
+use std::{env, process::Command};
 
 const LIMIT: usize = 256 << 20;
 const PLATFORMS: [&str; 4] = ["darwin-arm64", "linux-x64", "linux-arm64", "windows-x64"];
@@ -36,35 +33,12 @@ fn extract(bytes: &[u8], target: &Path) -> Result<()> {
     if bytes.len() > LIMIT {
         return Err(format!("archive expands beyond {LIMIT} bytes"));
     }
-    let mut gzip = Command::new("/usr/bin/gzip")
-        .arg("-dc")
-        .env_remove("GZIP")
-        .env_remove("GITHUB_TOKEN")
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .map_err(err)?;
-    let mut input = gzip.stdin.take().unwrap();
-    let mut out = gzip.stdout.take().unwrap();
-    std::thread::scope(|scope| {
-        let writer = scope.spawn(move || input.write_all(bytes));
-        let result = unpack(&mut out, target);
-        if result.is_err() {
-            let _ = gzip.kill();
-        }
-        drop(out);
-        let status = gzip.wait().map_err(err)?;
-        result?;
-        writer
-            .join()
-            .map_err(|_| "gzip input interrupted")?
-            .map_err(err)?;
-        if !status.success() {
-            return Err("open gzip stream: gzip: invalid header".into());
-        }
-        Ok(())
-    })
+    if !bytes.starts_with(&[0x1f, 0x8b]) {
+        return Err("open gzip stream: gzip: invalid header".into());
+    }
+    // The decoder is bounded so a compression bomb cannot outrun the limit.
+    let mut out = flate2::read::MultiGzDecoder::new(bytes).take(LIMIT as u64 + (2 << 20));
+    unpack(&mut out, target)
 }
 fn field(b: &[u8]) -> Result<&str> {
     std::str::from_utf8(b.split(|&b| b == 0).next().unwrap_or_default()).map_err(err)
@@ -332,53 +306,25 @@ fn populate(
 // A direct archive may follow HTTP(S) redirects. It has no relationship
 // to the release API and must never receive its credentials.
 fn download(url: &str) -> Result<Vec<u8>> {
-    let mut command = Command::new("/usr/bin/curl");
-    command.args([
-        "-q",
-        "-sS",
-        "--globoff",
-        "--proto",
-        "=http,https",
-        "--location",
-        "--max-redirs",
-        "9",
-        "--max-time",
-        "60",
-        "--max-filesize",
-        &LIMIT.to_string(),
-        "--write-out",
-        "%{http_code}",
-    ]);
-    if let Some(ca) = env::var_os("SSL_CERT_FILE") {
-        command.arg("--cacert").arg(ca);
-    }
-    let result = command
-        .args(["--url", url])
-        .env_remove("GITHUB_TOKEN")
-        .stdin(Stdio::null())
-        .output()
-        .map_err(|e| format!("download plugin archive: {e}"))?;
-    if !result.status.success() || result.stdout.len() < 3 {
-        let message = String::from_utf8_lossy(&result.stderr);
-        return Err(format!("download plugin archive: {}", message.trim()));
-    }
-    let mut bytes = result.stdout;
-    let status = bytes.split_off(bytes.len() - 3);
-    if status[0] != b'2' {
-        let reason = match status.as_slice() {
-            b"400" => " Bad Request",
-            b"401" => " Unauthorized",
-            b"403" => " Forbidden",
-            b"404" => " Not Found",
-            b"500" => " Internal Server Error",
+    let mut request = roca::http::Request::get(url, LIMIT as u64);
+    request.https_only = false;
+    let response =
+        roca::http::fetch(&request).map_err(|e| format!("download plugin archive: {e}"))?;
+    let status = response.status;
+    if !(200..300).contains(&status) {
+        let reason = match status {
+            400 => " Bad Request",
+            401 => " Unauthorized",
+            403 => " Forbidden",
+            404 => " Not Found",
+            500 => " Internal Server Error",
             _ => "",
         };
         return Err(format!(
-            "download plugin archive: server returned {}{reason}",
-            String::from_utf8_lossy(&status)
+            "download plugin archive: server returned {status}{reason}"
         ));
     }
-    Ok(bytes)
+    Ok(response.body)
 }
 
 fn remote_url(reference: &str, api: &str) -> Result<String> {

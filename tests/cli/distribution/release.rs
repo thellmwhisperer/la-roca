@@ -149,6 +149,58 @@ fn earlier(h: &Home) {
     has(&h.ok(&["--version"]), &["roca v0.9.0 "]);
 }
 
+// The artefact is a .tar.gz: the update unpacks it in process, takes only the
+// member named "roca" and installs it where the running binary lives.
+pub(super) fn tar_gz() {
+    let h = prepared();
+    let published = h.path("release");
+    fs::copy(h.exe(), &published).unwrap();
+    bundle(&h, &published);
+    let binary = fs::read(&published).unwrap();
+    let archive = h.path("release.tar.gz");
+    let mut tar = tar::Builder::new(flate2::write::GzEncoder::new(
+        fs::File::create(&archive).unwrap(),
+        flate2::Compression::fast(),
+    ));
+    let mut other = tar::Header::new_gnu();
+    other.set_size(5);
+    other.set_mode(0o644);
+    other.set_cksum();
+    tar.append_data(&mut other, "README", &b"other"[..])
+        .unwrap();
+    let mut member = tar::Header::new_gnu();
+    member.set_size(binary.len() as u64);
+    member.set_mode(0o755);
+    member.set_cksum();
+    tar.append_data(&mut member, "roca", &binary[..]).unwrap();
+    tar.into_inner().unwrap().finish().unwrap();
+    let mirror = Mirror::new(&h, "v99.0.0", Some(&archive));
+    let out = mirror.update(&h, &[]);
+    let all = success(&out) + &stderr(&out);
+    has(&all, &["roca v99.0.0 installed at "]);
+    assert_eq!(fs::read(h.exe()).unwrap(), binary);
+    assert_eq!(
+        h.ok(&["--version"]).split_whitespace().nth(1),
+        Some(VERSION)
+    );
+    let installed = fs::read(h.exe()).unwrap();
+
+    // An archive with no "roca" inside is refused and nothing is replaced.
+    let empty = h.path("empty.tar.gz");
+    let mut tar = tar::Builder::new(flate2::write::GzEncoder::new(
+        fs::File::create(&empty).unwrap(),
+        flate2::Compression::fast(),
+    ));
+    tar.append_data(&mut other, "README", &b"other"[..])
+        .unwrap();
+    tar.into_inner().unwrap().finish().unwrap();
+    let mirror = Mirror::new(&h, "v99.1.0", Some(&empty));
+    let out = mirror.update(&h, &[]);
+    assert!(!out.status.success());
+    has(&stderr(&out), &["carries no \"roca\" inside it"]);
+    assert_eq!(fs::read(h.exe()).unwrap(), installed);
+}
+
 pub(super) fn shared_skill() {
     let h = prepared();
     let published = h.path("release");
