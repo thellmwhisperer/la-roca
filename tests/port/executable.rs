@@ -5,7 +5,10 @@ use std::{fs, path::Path};
 // with ETXTBSY. Open the destination in a child, outside the test runner.
 // Keep a private inode so bundling and self-update cannot alter Cargo's binary.
 pub fn copy_to(path: &Path) {
-    let source = env!("CARGO_BIN_EXE_roca");
+    copy_from(Path::new(env!("CARGO_BIN_EXE_roca")), path);
+}
+
+pub fn copy_from(source: &Path, path: &Path) {
     if cfg!(target_os = "linux") {
         let output = std::process::Command::new("/bin/cp")
             .arg(source)

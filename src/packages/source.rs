@@ -305,7 +305,7 @@ fn populate(
 // A direct archive may follow HTTP(S) redirects. It has no relationship
 // to the release API and must never receive its credentials.
 fn download(url: &str) -> Result<Vec<u8>> {
-    let mut request = roca::http::Request::get(url, LIMIT as u64);
+    let mut request = roca::http::Request::get(url, Some(LIMIT as u64));
     request.https_only = false;
     let response =
         roca::http::fetch(&request).map_err(|e| format!("download plugin archive: {e}"))?;

@@ -252,7 +252,7 @@ fn prepare_model(db: &Path) -> Result<(), String> {
         };
         let mut request = roca::http::Request::get(
             "https://github.com/thellmwhisperer/la-roca/releases/download/models-v1/nomic-embed-text-v2-moe.f16.gguf",
-            MODEL_BYTES,
+            Some(MODEL_BYTES),
         );
         request.timeout = None;
         let status = roca::http::fetch_to(&request, &mut out)

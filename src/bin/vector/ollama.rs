@@ -23,13 +23,13 @@ fn post(path: &str, body: Value) -> Result<Value> {
     }
     let url = format!("{base}/api/{path}");
     let payload = body.to_string();
-    let mut request = roca::http::Request::get(&url, 64 << 20);
+    let mut request = roca::http::Request::get(&url, None);
     request.post = Some(payload.as_bytes());
     request.https_only = false;
     request.bypass_loopback_proxy = true;
     request.redirects = 0;
     request.timeout = None;
-    let answer = roca::http::fetch(&request)?;
+    let answer = roca::http::fetch(&request).map_err(|e| e.to_string())?;
     if !(200..300).contains(&answer.status) {
         return Err(format!("HTTP status {}", answer.status));
     }

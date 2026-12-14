@@ -285,6 +285,9 @@ mod distribution_acceptance;
 mod doctor;
 #[path = "cli/execution.rs"]
 mod execution;
+#[cfg(unix)]
+#[path = "port/https.rs"]
+mod https;
 #[path = "cli/hybrid.rs"]
 mod hybrid;
 #[path = "cli/ingest.rs"]

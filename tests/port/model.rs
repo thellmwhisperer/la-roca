@@ -54,10 +54,24 @@ fn TestModelReleaseTagIsExact() {
 #[test]
 fn TestStageReleaseDownloadsRemoteAssetInProcess() {
     let d = Lab::new();
-    let server = crate::https::serve(&d);
-    let base = server.base.clone();
-    // SAFETY: no other test in this binary reads or writes the environment.
-    unsafe { env::set_var("SSL_CERT_FILE", &server.ca) };
+    let Ok(base) = env::var("ROCA_MODEL_RELEASE_TEST_URL") else {
+        let server = crate::https::serve(&d, "v0", None);
+        let output = crate::https::command(&d, &env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "contract::TestStageReleaseDownloadsRemoteAssetInProcess",
+            ])
+            .env("SSL_CERT_FILE", &server.ca)
+            .env("ROCA_MODEL_RELEASE_TEST_URL", &server.base)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stdout)
+        );
+        return;
+    };
     let hash = format!("{:x}", Sha256::digest("bytes"));
     let url = format!("{base}/t/bytes");
     let missing = format!("{base}/t/status/404");

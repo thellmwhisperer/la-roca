@@ -264,6 +264,8 @@ fn TestOllamaPullAndBatchEmbeddingContract() {
         .env("HOME", &*d)
         .env("OLLAMA_HOST", format!("127.0.0.1:{port}/"))
         .env("HTTPS_PROXY", "http://127.0.0.1:1")
+        .env("HTTP_PROXY", "http://127.0.0.1:1")
+        .env("SSL_CERT_FILE", d.join("missing.pem"))
         .env("TEST_OLLAMA_WIRE", "1")
         .args([
             "--exact",

@@ -5,7 +5,7 @@
 //! The 35 distribution scenarios expand into 54 examples across cli, cron,
 //! lifecycle, mcp and skill. Release names are also checked on all four
 //! platforms in update::published_names. The Unix test uses the platform
-//! tools Python 3, OpenSSL and curl for the loopback channel and the offline
+//! tools Python 3 and OpenSSL for the loopback channel and the offline
 //! Cargo cache for an earlier version stamp. No published build is needed.
 //! The bundled companion is inert. No model is provisioned or downloaded.
 use super::*;
@@ -45,6 +45,8 @@ fn TestDistributionAcceptance() {
     session_context();
     // cron.feature (3)
     cron();
+    release::update_examples();
+    release::upgrades();
 }
 
 fn project_and_pills() {
