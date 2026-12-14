@@ -14,7 +14,7 @@ LIVE = "TestPublishedReleaseUpdateInitSmoke"
 
 def registered(*args):
     listing = subprocess.check_output(
-        ["cargo", "test", "--offline", "--locked", "--features", "vector", "--", "--list", *args],
+        ["cargo", "test", "--offline", "--locked", "--workspace", "--features", "vector", "--", "--list", *args],
         text=True,
     )
     return Counter(line[:-6].split("::")[-1] for line in listing.splitlines()
