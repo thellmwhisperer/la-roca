@@ -70,7 +70,7 @@ native-test: prepare
 
 vector-plugin: native-test
 	cargo build --locked --features vector --bin roca-vector
-	cargo build --locked -p roca-tools --bin package --bin bundle-vector
+	cargo build --locked -p roca-tools --features roca/vector --bin package --bin bundle-vector
 
 darwin-arm64 linux-amd64 linux-arm64: prepare
 	./scripts/dist bin "$@"
