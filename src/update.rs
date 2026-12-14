@@ -96,24 +96,21 @@ impl Channel {
             Err(e) => return Err(format!("ask the release channel: Get {url:?}: {e}")),
         };
         let bytes = response.body;
-        let status = response.status.to_string().into_bytes();
-        match status.as_slice() {
-            b"200" => (),
-            b"404" if token.is_empty() => {
+        let status = response.status;
+        match status {
+            200 => (),
+            404 if token.is_empty() => {
                 return Err(format!(
                     "the release channel answered 404 for {what}: if the repository is private, export GITHUB_TOKEN with a token that can read it"
                 ));
             }
-            b"404" => {
+            404 => {
                 return Err(format!(
                     "the release channel answered 404 for {what}: the credential travelled with the request, so either {repo} does not publish that or the token cannot read it"
                 ));
             }
             _ => {
-                return Err(format!(
-                    "the release channel answered {} for {what}",
-                    String::from_utf8_lossy(&status)
-                ));
+                return Err(format!("the release channel answered {status} for {what}"));
             }
         }
         if bytes.len() > MAX {
