@@ -66,7 +66,7 @@ crates and the llama.cpp revision in `native/revision`. It never fetches a model
 | `cargo build` / `cargo install --path .` | Build or install core `roca` on a clean checkout with no prior setup. |
 | `make build` | Produce `bin/roca` with its matched companion and `bin/roca-vector`. |
 | `make lint` | Check formatting, Clippy, paths, duplication, public claims and removed features. |
-| `cargo test --locked --features vector` | Run unit and isolated process tests, including vector and read-only file checks. |
+| `cargo test --locked --workspace --features vector` | Run unit and isolated process tests, including vector and read-only file checks and the internal `tools/` workspace member. |
 | `make check` | Run lint, Cargo, acceptance, the frozen upgrades and public text tests. |
 | `make upgrade-gauntlet UPGRADE_HOME=v1.30.0` | Replay one historical installation. |
 | `make upgrade-live ROCA_PUBLISHED_BIN=/path/to/previous/roca VERSION=v1.96.5` | Exercise both upgrade clients over local TLS. Choose a version different from the previous release. |
