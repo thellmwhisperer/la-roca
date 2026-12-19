@@ -3,7 +3,7 @@
   "destination": "corpus",
   "source": "store.db",
   "meta": {
-    "Path": "/synthetic/home/.cursor/chats/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/11111111-aaaa-4bbb-8ccc-222222222222/store.db",
+    "Path": "/synthetic/agent-home/.cursor/chats/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/11111111-aaaa-4bbb-8ccc-222222222222/store.db",
     "FileName": "store.db",
     "Project": "harbor",
     "SourceAgent": "cursor"
