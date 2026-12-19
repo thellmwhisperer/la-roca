@@ -32,7 +32,7 @@ fn TestHomeChangesWithConfigOrExecutable() {
 #[test]
 fn TestDialRefusesASocketWithGroupOrOtherBits() {
     let p = Lab::empty();
-    let path = p.home.join("s");
+    let path = socket_dir::path(&p.home, "s");
     let listener = UnixListener::bind(&path).unwrap();
     listener.set_nonblocking(true).unwrap();
     for mode in [0o660, 0o606] {
@@ -47,6 +47,7 @@ fn TestDialRefusesASocketWithGroupOrOtherBits() {
             io::ErrorKind::WouldBlock
         )
     }
+    socket_dir::remove(&p.home)
 }
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 #[test]
