@@ -406,7 +406,7 @@ data.
    measurement**. A fixture not traceable to that measured shape is invalid; if
    no populated real store is available, do not guess the format.
 1. Read `docs/agent-parsers.md` and copy a synthetic worked-example folder under
-   `pkg/parsers/testdata/conformance/`.
+   `tests/fixtures/parsers/testdata/conformance/`.
 2. Add one parser file implementing `Detect` and `Parse`; declare whether its
    output belongs to the conversation corpus, the distilled-memory store, or
    both. File encoding is an implementation detail, never the destination.

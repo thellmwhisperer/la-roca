@@ -867,7 +867,7 @@ fn TestCodexAggregateSplitsThreadBlocksWithStableIdentity() {
         "codex_memory_aggregate",
         "codex",
         path,
-        include_str!("../../internal/ingest/testdata/codex_raw_memories.fixture"),
+        include_str!("../../tests/fixtures/ingest/testdata/codex_raw_memories.fixture"),
     );
     assert_eq!(r.memories.len(), 2);
     for (m, (id, stamp, cwd)) in r.memories.iter().zip([
@@ -912,7 +912,8 @@ fn TestHermesMemorySplitsBlocksAndClassifiesByNature() {
 }
 #[test]
 fn TestGLMSkillKeepsItsCompleteSyntheticDocument() {
-    let data = include_str!("../../pkg/parsers/testdata/conformance/glm-skill/skill.data");
+    let data =
+        include_str!("../../tests/fixtures/parsers/testdata/conformance/glm-skill/skill.data");
     let r = parse_file("glm_skill", "glm", "SKILL.md", data);
     assert_eq!(r.memories.len(), 1);
     assert_eq!(r.memories[0].content, data.trim());
@@ -923,7 +924,7 @@ fn qwen(data: &str) -> Records {
 #[test]
 fn TestQwenCodePreservesRecordedModelAndUsage() {
     let r = qwen(include_str!(
-        "../../pkg/parsers/testdata/conformance/qwen-code-session/session.data"
+        "../../tests/fixtures/parsers/testdata/conformance/qwen-code-session/session.data"
     ));
     let e = turn(&r);
     assert_eq!(e.model, "synthetic-lab/Quartz-7B");

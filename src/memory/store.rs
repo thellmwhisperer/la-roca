@@ -109,7 +109,7 @@ fn store_request(paths: &Paths, input: &Value, by: &Author, ro: bool) -> Result<
         a.integer = s
             .trim()
             .parse()
-            .map_err(|_| guide(format!("strconv.ParseInt: parsing {s:?}: invalid syntax")))?;
+            .map_err(|_| guide(format!("supersedes must be an integer, got {s:?}")))?;
     }
     let metadata = if input["metadata"].is_null() {
         json!({})

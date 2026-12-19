@@ -557,7 +557,7 @@ const THREAD: &str = "019aba72-aa57-7d93-a12c-b6e65c0dca6b";
 fn split() -> Connection {
     let db = database();
     db.execute_batch(include_str!(
-        "../../internal/ingest/testdata/codex-stem-split.sql"
+        "../../tests/fixtures/ingest/testdata/codex-stem-split.sql"
     ))
     .unwrap();
     db

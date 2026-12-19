@@ -36,7 +36,7 @@ JSON or an author-invented fixture for measurement.
 ## 1. Add a synthetic fixture folder
 
 Copy one of the worked examples under
-`pkg/parsers/testdata/conformance/` and give the new folder your
+`tests/fixtures/parsers/testdata/conformance/` and give the new folder your
 parser's stable name. It contains:
 
 - `fixture.json`, which names the parser, its destination, source file,
