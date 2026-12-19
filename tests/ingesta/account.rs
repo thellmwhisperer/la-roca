@@ -7,7 +7,7 @@ use std::{
 };
 pub(super) fn source(path: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("internal/ingest/testdata")
+        .join("tests/fixtures/ingest/testdata")
         .join(path)
 }
 pub(super) fn db() -> Home {

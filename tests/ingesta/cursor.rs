@@ -1,9 +1,11 @@
 use super::*;
 use crate::ingest::test_home::Home;
-const STORE: &[u8] = include_bytes!("../../pkg/parsers/testdata/conformance/cursor-store/store.db");
-const SIDE: &[u8] = include_bytes!("../../pkg/parsers/testdata/conformance/cursor-store/meta.json");
+const STORE: &[u8] =
+    include_bytes!("../../tests/fixtures/parsers/testdata/conformance/cursor-store/store.db");
+const SIDE: &[u8] =
+    include_bytes!("../../tests/fixtures/parsers/testdata/conformance/cursor-store/meta.json");
 const STATE: &[u8] =
-    include_bytes!("../../pkg/parsers/testdata/conformance/cursor-database/state.vscdb");
+    include_bytes!("../../tests/fixtures/parsers/testdata/conformance/cursor-database/state.vscdb");
 fn target(h: &Home, store: bool, name: &str, data: &[u8]) -> Target {
     Target {
         path: h.file(name, data),

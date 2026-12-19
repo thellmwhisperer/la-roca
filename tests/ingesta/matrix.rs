@@ -734,7 +734,7 @@ fn TestCodexStemSplitIdentity() {
         );
         h.file(
             ".codex/history.jsonl",
-            include_str!("../../internal/ingest/testdata/codex-stem-history.jsonl"),
+            include_str!("../../tests/fixtures/ingest/testdata/codex-stem-history.jsonl"),
         );
         assert_eq!(h.ingest()["errors"], 0);
         assert_eq!(h.count("exchanges"), 6);
@@ -743,7 +743,7 @@ fn TestCodexStemSplitIdentity() {
         db.execute_batch(r##"DELETE FROM exchanges; DELETE FROM sessions"##)
             .unwrap();
         db.execute_batch(include_str!(
-            "../../internal/ingest/testdata/codex-stem-split.sql"
+            "../../tests/fixtures/ingest/testdata/codex-stem-split.sql"
         ))
         .unwrap();
         if canonical {
@@ -973,7 +973,7 @@ fn TestDesktopRewindMergesIntoOneSession() {
         h.file(
             &format!(".claude/projects/demo/{id}.jsonl"),
             fs::read(format!(
-                "internal/ingest/testdata/desktop-rewind/{id}.jsonl"
+                "tests/fixtures/ingest/testdata/desktop-rewind/{id}.jsonl"
             ))
             .unwrap(),
         );
@@ -993,7 +993,7 @@ fn TestDesktopRewindMergesIntoOneSession() {
     assert_eq!(before["counts_after"]["exchanges"], 4);
     h.file(
         path,
-        include_str!("../../internal/ingest/testdata/desktop-rewind/local_rewind.json"),
+        include_str!("../../tests/fixtures/ingest/testdata/desktop-rewind/local_rewind.json"),
     );
     for _ in 0..2 {
         assert_eq!(h.ingest()["errors"], 0);
@@ -1034,7 +1034,7 @@ fn TestDesktopRewindMergesIntoOneSession() {
 fn TestCodexAggregateIngestSplitsExcludesAndReingestsIdempotently() {
     let h = matrix();
     let root = ".codex/memories/raw_memories.md";
-    let data = include_str!("../../internal/ingest/testdata/codex_raw_memories.fixture");
+    let data = include_str!("../../tests/fixtures/ingest/testdata/codex_raw_memories.fixture");
     let path = h.file(root, data);
     h.file(
         ".codex/memories/MEMORY.md",
@@ -1173,7 +1173,7 @@ fn TestOrphanSiblingFoldEveryAgent() {
         Connection::open(h.file(".local/share/opencode/opencode.db", []))
             .unwrap()
             .execute_batch(include_str!(
-                "../../internal/ingest/testdata/opencode-content.sql"
+                "../../tests/fixtures/ingest/testdata/opencode-content.sql"
             ))
             .unwrap();
     };
