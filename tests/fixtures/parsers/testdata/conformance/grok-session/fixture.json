@@ -2,7 +2,7 @@
   "parser": "grok_session",
   "destination": "corpus",
   "source": "updates.data",
-  "meta": {"Path":"/synthetic/home/.grok/sessions/%2Fsynthetic%2Flighthouse/fixture-grok/updates.jsonl","SourceAgent":"grok"},
+  "meta": {"Path":"/synthetic/agent-home/.grok/sessions/%2Fsynthetic%2Flighthouse/fixture-grok/updates.jsonl","SourceAgent":"grok"},
   "want": {
     "sessions": [{"id":"fixture-grok","source_agent":"grok","project":"lighthouse","exchanges":[{"human_text":"Count the invented beacons.","agent_text":"Three beacons."}]}],
     "memories": []
