@@ -53,8 +53,7 @@ fn TestDialRefusesASocketWithGroupOrOtherBits() {
 fn TestRetireStopsTheListeningProcess() {
     use std::os::unix::process::ExitStatusExt;
     if std::env::var_os("ROCA_TEST_RETIRE_CHILD").is_some() {
-        let sock =
-            UnixListener::bind(std::env::var_os("ROCA_TEST_RETIRE_SOCK").unwrap()).unwrap();
+        let sock = UnixListener::bind(std::env::var_os("ROCA_TEST_RETIRE_SOCK").unwrap()).unwrap();
         println!("listening");
         let _keep = sock.accept().unwrap();
         thread::sleep(Duration::from_secs(12));
