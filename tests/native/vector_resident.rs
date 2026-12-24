@@ -53,7 +53,7 @@ fn TestResidentSessionRejectsFailedPrewarmAndAllowsFreshStart() {
 #[test]
 fn TestListeningResidentRetiresAfterPrewarmFailure() {
     let d = Lab::new();
-    let socket = d.join("s");
+    let socket = d.socket("s");
     let r = listener::listen(
         &socket,
         None,
@@ -69,7 +69,7 @@ fn TestListeningResidentRetiresAfterPrewarmFailure() {
 fn TestListeningResidentRetiresAfterTerminalQueryFailure() {
     use std::{io::Read, os::unix::net::UnixStream, thread, time::Duration};
     let d = Lab::new();
-    let socket = d.join("s");
+    let socket = d.socket("s");
     thread::scope(|s| {
         let h = s.spawn(|| {
             listener::listen(

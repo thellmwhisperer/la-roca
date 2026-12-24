@@ -2,7 +2,8 @@ use super::*;
 use crate::ingest::test_home::Home;
 use roca::parser_registry::{Registration, lookup, registered};
 fn catalogue() -> Vec<(Value, Vec<u8>)> {
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("pkg/parsers/testdata/conformance");
+    let dir =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/parsers/testdata/conformance");
     let mut data = vec![];
     for entry in fs::read_dir(dir).unwrap() {
         let path = entry.unwrap().path();

@@ -24,7 +24,7 @@ fn TestPlainIngestAdoptsThePreviousSchemaAndFillsProvenance() {
     let p = Lab::empty();
     p.core()
         .execute_batch(include_str!(
-            "../../internal/provider/service/testdata/schema-v1.6.0.sql"
+            "../../tests/fixtures/provider/service/testdata/schema-v1.6.0.sql"
         ))
         .unwrap();
     transcript::seed(&p.home);
@@ -59,8 +59,8 @@ fn TestInitBedrockIncludesTheDeclaredAnthropicExport() {
     let p = Lab::new();
     let dir = p.home.join("export");
     fs::create_dir(&dir).unwrap();
-    let src =
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("internal/ingest/testdata/anthropic-export");
+    let src = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/ingest/testdata/anthropic-export");
     for name in ["conversations.json", "memories.json"] {
         fs::copy(src.join(name), dir.join(name)).unwrap();
     }

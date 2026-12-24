@@ -380,7 +380,7 @@ fn TestAnExplicitExportPathIsScopedToOneInvocationAndDetectedByShape() {
         ("openai-export-sharded", "chatgpt_export"),
     ] {
         let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("internal/ingest/testdata")
+            .join("tests/fixtures/ingest/testdata")
             .join(fixture);
         let plan = build(&h, "", dir.to_str()).unwrap();
         assert_eq!(plan.roots[key], dir);
@@ -395,7 +395,7 @@ fn TestADirectoryWithNeitherExportShapeIsRefusedNamingBothOfThem() {
     let h = Home::new();
     for path in [
         &h.0,
-        &Path::new(env!("CARGO_MANIFEST_DIR")).join("internal/ingest/testdata"),
+        &Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/ingest/testdata"),
     ] {
         let e = build(&h, "", path.to_str()).err().unwrap();
         assert!(e.contains("memories.json") && e.contains("conversations-*.json"));

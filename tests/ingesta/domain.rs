@@ -527,7 +527,7 @@ fn antigravity() {
     ] {
         let h = db();
         let dir = format!(".gemini/{root}");
-        let file=h.file(&format!("{dir}/brain/synthetic-antigravity-session/.system_generated/logs/transcript_full.jsonl"),include_bytes!("../../pkg/parsers/testdata/conformance/antigravity-session/transcript_full.jsonl"));
+        let file=h.file(&format!("{dir}/brain/synthetic-antigravity-session/.system_generated/logs/transcript_full.jsonl"),include_bytes!("../../tests/fixtures/parsers/testdata/conformance/antigravity-session/transcript_full.jsonl"));
         let data = fixture_db(&h, &format!("{dir}/conversation_summaries.db"));
         for q in [
             r##"CREATE TABLE conversation_summaries (conversation_id text PRIMARY KEY,

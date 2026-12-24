@@ -61,7 +61,7 @@ impl<'a> Args<'a> {
                         "0" | "f" | "F" | "false" | "FALSE" | "False" => false,
                         _ => {
                             return Err(format!(
-                                "invalid argument {v:?} for \"--{key}\" flag: strconv.ParseBool: parsing {v:?}: invalid syntax"
+                                "invalid argument {v:?} for \"--{key}\" flag: not a boolean"
                             ));
                         }
                     };
@@ -91,23 +91,19 @@ fn parse_int(key: &str, value: &str) -> Result<i64> {
     if value.starts_with('-') {
         digits.insert(0, '-')
     }
-    let bad = |why: &str| {
-        format!(
-            "invalid argument {value:?} for \"--{key}\" flag: strconv.ParseInt: parsing {value:?}: {why}"
-        )
-    };
+    let bad = |why: &str| format!("invalid argument {value:?} for \"--{key}\" flag: {why}");
     if raw.starts_with('_')
         || raw.ends_with('_')
         || raw.contains("__")
         || raw.starts_with(['+', '-'])
     {
-        return Err(bad("invalid syntax"));
+        return Err(bad("not an integer"));
     }
     i64::from_str_radix(&digits, base).map_err(|error| match error.kind() {
         std::num::IntErrorKind::PosOverflow | std::num::IntErrorKind::NegOverflow => {
             bad("value out of range")
         }
-        _ => bad("invalid syntax"),
+        _ => bad("not an integer"),
     })
 }
 
