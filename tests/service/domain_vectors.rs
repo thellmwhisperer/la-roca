@@ -6,8 +6,6 @@ pub(super) fn run() {
     fusion();
     #[cfg(feature = "vector")]
     installer();
-    #[cfg(all(feature = "vector", unix))]
-    concurrent_write();
 }
 pub(super) fn harbor() -> Home {
     let h = Home::empty();
@@ -224,6 +222,7 @@ exit 22"#,
 // through a host that ingests one new session before its first page. That
 // session has no declared prose, so the pass embeds nothing and needs no model.
 #[cfg(all(feature = "vector", unix))]
+#[test]
 fn concurrent_write() {
     let h = Home::new();
     companion(&h);

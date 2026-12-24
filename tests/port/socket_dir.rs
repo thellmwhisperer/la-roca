@@ -15,11 +15,13 @@ fn dir(home: &Path) -> PathBuf {
 
 /// The socket `name` for `home`, in a 0700 directory created on first use.
 pub fn path(home: &Path, name: &str) -> PathBuf {
-    let dir = dir(home);
-    if !dir.is_dir() {
-        fs::DirBuilder::new().mode(0o700).create(&dir).unwrap();
-    }
-    dir.join(name)
+    let path = dir(home).join(name);
+    fs::DirBuilder::new()
+        .mode(0o700)
+        .recursive(true)
+        .create(path.parent().unwrap())
+        .unwrap();
+    path
 }
 
 pub fn remove(home: &Path) {
