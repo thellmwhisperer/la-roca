@@ -219,8 +219,10 @@ core reader children, then restarts once for that exact embedding element. If th
 same element traps again, the worker fails with its hashed element identity in
 `worker.log` and
 `completion.json` rather than restarting indefinitely. Linux uses CPU for both
-paths. Windows keeps the previous local runtime path until its own native build
-lane ships; see the release notes.
+paths. The Windows companion uses Ollama for embeddings. It connects directly
+to the endpoint selected by `OLLAMA_HOST`, which defaults to
+`http://127.0.0.1:11434`. Ollama requests bypass proxy settings and reject
+redirect responses.
 
 ## Index declared databases
 

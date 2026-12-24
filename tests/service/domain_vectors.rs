@@ -169,15 +169,12 @@ fn fusion() {
 }
 #[cfg(feature = "vector")]
 fn installer() {
-    // The executable is real. The only curl on its private PATH emulates
-    // a failed HTTP 503 without accessing the network or obtaining a model.
+    // The executable is real and downloads in process. Its HTTPS proxy is a
+    // loopback listener that refuses the tunnel with HTTP 503, so no model is
+    // obtained and the network is never reached. The request line it records
+    // proves the worker itself asked for the model release.
     let fixture = || {
         let h = harbor();
-        h.script(
-            "bin/curl",
-            r#"echo 503 > "$HOME/download"
-exit 22"#,
-        );
         let dst = h.path("bin/roca-vector");
         let source = env!("CARGO_BIN_EXE_roca-vector");
         if fs::hard_link(source, &dst).is_err() {
@@ -187,22 +184,44 @@ exit 22"#,
         h
     };
     let h = fixture();
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let proxy = format!("http://{addr}");
+    let record = h.path("download");
+    let server = std::thread::spawn(move || {
+        use std::io::{BufRead, BufReader, Write};
+        for stream in listener.incoming() {
+            let Ok(mut stream) = stream else { return };
+            let mut line = String::new();
+            if BufReader::new(&stream).read_line(&mut line).unwrap() == 0 {
+                return;
+            }
+            let _ = fs::write(&record, line);
+            let _ = stream.write_all(
+                b"HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+            );
+        }
+    });
+    let run = |args: &[&str]| h.cmd(args).env("https_proxy", &proxy).output().unwrap();
     let state = h.data("plugins/roca-vector/state");
     assert!(!state.exists());
     let q = &["vector", "query", "what did we decide", "5"][..];
     for args in [q, q, &["vector", "install"]] {
-        let o = h.output(args);
+        let o = run(args);
         let all = text(&o.stderr) + &passed(o);
         assert!(!all.contains("rerun the command"), "{all}");
     }
     assert!(state.is_dir());
-    mcp::until("synthetic 503 and worker shutdown", || {
-        h.path("download").exists() && !state.join(".worker").exists()
-    });
+    mcp::until(
+        "model request through the proxy and worker shutdown",
+        || h.path("download").exists() && !state.join(".worker").exists(),
+    );
     assert_eq!(
         fs::read_to_string(h.path("download")).unwrap().trim(),
-        "503"
+        "CONNECT github.com:443 HTTP/1.1"
     );
+    drop(std::net::TcpStream::connect(addr).unwrap());
+    server.join().unwrap();
     let h = fixture();
     Connection::open(h.data("plugins/roca-corpus/roca-corpus.vector.db")).unwrap().execute_batch(
         "CREATE TABLE meta(key TEXT PRIMARY KEY,value TEXT NOT NULL);

@@ -11,10 +11,13 @@ integrations. Data is deleted only with explicit purge consent.
 curl -fsSL https://raw.githubusercontent.com/thellmwhisperer/la-roca/main/install.sh | sh
 ```
 
-The installer resolves a release artefact, downloads `checksums.txt`, verifies
-the SHA-256 digest, and only then replaces the target by rename. It refuses to
-overwrite an unrelated executable and converges safely after an interrupted
-run.
+The shell installer uses `curl` to download the release artefact and
+`checksums.txt`, and `tar` if the artefact is an archive. It verifies the SHA-256
+digest before unpacking or replacing the target by rename. It refuses to
+overwrite an unrelated executable and converges safely after an interrupted run.
+Once installed, the La Roca binaries handle update downloads, plugin archives,
+and native vector model downloads themselves, without invoking `curl`, `tar`,
+or `gzip`.
 
 On Unix, `install.sh` refuses before downloading or writing when it is running
 as root over a `$HOME/.roca` directory owned by another user, including when
@@ -196,9 +199,11 @@ Runtimes, paths, and the measured skill seats live in
 roca update
 ```
 
-Update resolves the selected release, verifies its checksum, runs the staged
-binary's version check, and swaps it into place by rename. The swapped binary
-then refreshes every shipped plugin payload exactly as installation does.
+Update resolves the selected release and verifies the artefact's checksum.
+For a `.tar.gz` artefact, it stages only the regular `roca` file at the archive
+root. It runs the staged binary's version check and swaps it into place by
+rename. The swapped binary then refreshes every shipped plugin payload exactly
+as installation does.
 A binary whose bundled plugin schema is newer than the version recorded for
 that plugin in the database's `plugin_schema` refuses that migration unless
 `ROCA_ALLOW_HOME_MIGRATE=1`. This compares schema versions, even when the build
@@ -346,19 +351,27 @@ registry is empty. Its current proposals are:
   that file alone. It changes no model configuration and never disables a
   provider this build can still run.
 
+The binaries' built-in HTTPS client uses bundled trust roots. Set
+`SSL_CERT_FILE` to a PEM certificate bundle when an endpoint uses a private
+certificate authority. The certificates in that file replace the bundled roots.
+For downloads, HTTPS requests select the first nonempty variable among
+`https_proxy`, `HTTPS_PROXY`, `all_proxy`, and `ALL_PROXY`, in that order.
+HTTP requests use `http_proxy`, `all_proxy`, and `ALL_PROXY`. The client accepts
+HTTP and HTTPS proxy URLs and honors proxy exclusions from the environment.
+
 The update channel can be selected with the same repository and API environment
 variables used by installation.
 
 `--api` and `ROCA_GITHUB_API` exist only for tests and trusted GitHub-compatible
 mirrors. A custom base must be HTTPS, contain no credentials, query or fragment,
 and is combined only with an `owner/name` repository path. Setting either
-redirects release metadata and downloads, so do not point it at an origin you
-do not trust. A trusted mirror with a private CA can use the standard
-`SSL_CERT_FILE` environment variable. The optional `features.release_redirects`
-switch makes the requests the binary itself sends to that channel follow at
-most three redirects: enough for the hop an authenticated asset URL makes to
-its storage host, and short of a chain that loops or drags the download
-somewhere else. It is off when absent.
+redirects release metadata and downloads, so use only a trusted origin.
+Release metadata requests require a direct response from that origin. Asset
+downloads can follow up to nine HTTPS redirects by default. Enabling
+`features.release_redirects` reduces the limit for `roca update` to three.
+The binary retains the `GITHUB_TOKEN` authorization header across redirects
+within the same scheme, host, and port. It removes the header for the rest of
+the download as soon as a redirect changes any of them.
 
 ## Uninstall
 

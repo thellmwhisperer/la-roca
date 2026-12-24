@@ -90,8 +90,27 @@ fn TestResolveAcceptsPathsAndNormalizesRepositoryNames() {
 fn TestResolveAcceptsVerifiedReleaseArchivesFromDiskAndHTTP() {
     use std::net::TcpListener;
     let d = Lab::new();
+    let name =
+        "packages::source::contract::TestResolveAcceptsVerifiedReleaseArchivesFromDiskAndHTTP";
+    if env::var("ROCA_TEST_HTTP_ARCHIVE").as_deref() != Ok(name) {
+        let output = crate::update::https::command(&d, &env::current_exe().unwrap())
+            .args(["--exact", name])
+            .env("ROCA_TEST_HTTP_ARCHIVE", name)
+            .env("HTTP_PROXY", "http://127.0.0.1:1")
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success() && String::from_utf8_lossy(&output.stdout).contains(name),
+            "{output:?}"
+        );
+        return;
+    }
     let pkg = packaged(&d);
-    let bytes = archive(&pkg);
+    let mut bytes = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast())
+        .finish()
+        .unwrap();
+    bytes.extend(archive(&pkg));
+    bytes.extend([0; 512]);
     let file = d.put("sample.tar.gz", &bytes);
     let disk = inspect(file.to_str().unwrap(), &paths(&d)).unwrap();
     assert_eq!(disk.files, pkg.files);

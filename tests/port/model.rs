@@ -47,3 +47,45 @@ fn TestModelReleaseTagIsExact() {
         assert!(validate_tag(tag).is_err());
     }
 }
+
+// The remote path downloads in process from an HTTPS server the test trusts
+// through SSL_CERT_FILE, and refuses a non-200 answer.
+#[cfg(unix)]
+#[test]
+fn TestStageReleaseDownloadsRemoteAssetInProcess() {
+    let d = Lab::new();
+    let Ok(base) = env::var("ROCA_MODEL_RELEASE_TEST_URL") else {
+        let server = crate::https::serve(&d, "v0", None);
+        let output = crate::https::command(&d, &env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "contract::TestStageReleaseDownloadsRemoteAssetInProcess",
+            ])
+            .env("SSL_CERT_FILE", &server.ca)
+            .env("ROCA_MODEL_RELEASE_TEST_URL", &server.base)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stdout)
+        );
+        return;
+    };
+    let hash = format!("{:x}", Sha256::digest("bytes"));
+    let url = format!("{base}/t/bytes");
+    let missing = format!("{base}/t/status/404");
+    let mut spec = Asset {
+        name: FILE,
+        local: None,
+        url: &url,
+        size: 5,
+        sha: &hash,
+    };
+    let out = d.join("out");
+    publish(&out, std::slice::from_ref(&spec)).unwrap();
+    assert_eq!(fs::read(out.join(FILE)).unwrap(), b"bytes");
+    spec.url = &missing;
+    let err = publish(&d.join("none"), &[spec]).unwrap_err().to_string();
+    assert!(err.contains("404"), "{err}");
+}

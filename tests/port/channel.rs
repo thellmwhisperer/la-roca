@@ -1,14 +1,40 @@
 #![allow(non_snake_case)]
+use super::https::{command, serve};
 use super::*;
 use crate::port_lab::Lab;
-use std::os::unix::fs::PermissionsExt;
+
 const REPO: &str = "owner/tool";
-const API: &str = "https://example.invalid";
-fn channel(d: &Lab, body: &str, auth: bool) -> Channel {
-    let curl = d.put("transport", format!("#!/bin/sh\nset -eu\n{body}\n"));
-    fs::set_permissions(&curl, fs::Permissions::from_mode(0o700)).unwrap();
+
+fn isolated(name: &str, server_count: usize, check: impl FnOnce(&[&str])) {
+    if env::var("ROCA_RELEASE_CHANNEL_TEST").as_deref() == Ok(name) {
+        let urls = env::var("ROCA_RELEASE_CHANNEL_URLS").unwrap();
+        check(&urls.split_whitespace().collect::<Vec<_>>());
+    } else {
+        let dir = Lab::new();
+        let servers: Vec<_> = (0..server_count)
+            .map(|index| serve(&dir.join(index.to_string()), "v0", None))
+            .collect();
+        let urls: Vec<_> = servers.iter().map(|server| server.base.as_str()).collect();
+        let mut bundle = Vec::new();
+        for server in &servers {
+            bundle.extend(fs::read(&server.ca).unwrap());
+        }
+        let output = command(&dir, &env::current_exe().unwrap())
+            .arg("--exact")
+            .arg(format!("update::channel_contract::{name}"))
+            .env("ROCA_RELEASE_CHANNEL_TEST", name)
+            .env("ROCA_RELEASE_CHANNEL_URLS", urls.join(" "))
+            .env("SSL_CERT_FILE", dir.put("ca-bundle.pem", bundle))
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success() && String::from_utf8_lossy(&output.stdout).contains(name),
+            "{output:?}"
+        );
+    }
+}
+fn channel(auth: bool) -> Channel {
     Channel {
-        curl,
         token: if auth {
             "example".into()
         } else {
@@ -17,108 +43,174 @@ fn channel(d: &Lab, body: &str, auth: bool) -> Channel {
         bounded: false,
     }
 }
-fn asset(c: &Channel, size: usize) -> Result<Vec<u8>> {
+fn asset(base: &str, c: &Channel, path: &str, size: usize) -> Result<Vec<u8>> {
     c.download(
-        API,
+        base,
         REPO,
-        &json!({"name":"program","url":format!("{API}/asset"),"size":size}),
+        &json!({"name":"program","url":format!("{base}/t/{path}"),"size":size}),
     )
 }
+
 #[test]
 fn TestATagNobodyPublishedIsNotBlamedOnTheCredential() {
-    let d = Lab::new();
-    let c = channel(&d, "cat >/dev/null; printf 404", true);
-    let msg = c.get(API, REPO, "release v0", false).unwrap_err();
-    assert!(
-        msg.contains("release v0")
-            && msg.contains("does not publish")
-            && !msg.contains("export GITHUB_TOKEN")
+    isolated(
+        "TestATagNobodyPublishedIsNotBlamedOnTheCredential",
+        1,
+        |urls| {
+            let msg = channel(true)
+                .get(
+                    &format!("{}/t/status/404", urls[0]),
+                    REPO,
+                    "release v0",
+                    false,
+                )
+                .unwrap_err();
+            assert!(msg.contains("release v0") && msg.contains("does not publish"));
+            assert!(!msg.contains("export GITHUB_TOKEN"));
+        },
     );
 }
 
 #[test]
 fn TestWithNoCredentialThe404StillNamesTheToken() {
-    let d = Lab::new();
-    let c = channel(&d, "printf 404", false);
-    assert!(
-        c.get(API, REPO, "latest", false)
-            .unwrap_err()
-            .contains("export GITHUB_TOKEN")
-    );
+    isolated("TestWithNoCredentialThe404StillNamesTheToken", 1, |urls| {
+        let msg = channel(false)
+            .get(&format!("{}/t/status/404", urls[0]), REPO, "latest", false)
+            .unwrap_err();
+        assert!(msg.contains("export GITHUB_TOKEN"));
+    });
 }
 
 #[test]
 fn TestADownloadTheNetworkCutIsReportedAsWhatItIs() {
-    let d = Lab::new();
-    let err = asset(&channel(&d, "printf partial; exit 18", false), 0).unwrap_err();
-    assert!(err.contains("program") && err.contains("Nothing was replaced") && err.contains("cut"));
+    isolated(
+        "TestADownloadTheNetworkCutIsReportedAsWhatItIs",
+        1,
+        |urls| {
+            let err = asset(urls[0], &channel(false), "cut", 0).unwrap_err();
+            assert!(
+                err.contains("program")
+                    && err.contains("Nothing was replaced")
+                    && err.contains("cut")
+            );
+        },
+    );
 }
 
 #[test]
 fn TestAnArtefactShorterThanTheChannelDeclaredIsRefused() {
-    let d = Lab::new();
-    let err = asset(&channel(&d, "printf half200", false), 4096).unwrap_err();
-    assert!(err.contains("4096") && err.contains("4 bytes"));
+    isolated(
+        "TestAnArtefactShorterThanTheChannelDeclaredIsRefused",
+        1,
+        |urls| {
+            let err = asset(urls[0], &channel(false), "bytes", 4096).unwrap_err();
+            assert!(err.contains("4096") && err.contains("5 bytes"));
+        },
+    );
 }
 
 #[test]
 fn TestAnAssetWithNoDeclaredSizeIsStillDownloaded() {
-    let d = Lab::new();
-    assert_eq!(
-        asset(&channel(&d, "printf bytes200", false), 0).unwrap(),
-        b"bytes"
+    isolated(
+        "TestAnAssetWithNoDeclaredSizeIsStillDownloaded",
+        1,
+        |urls| {
+            assert_eq!(
+                asset(urls[0], &channel(false), "bytes", 0).unwrap(),
+                b"bytes"
+            );
+        },
     );
 }
 
-const REDIRECT: &str = r#"while [ "$1" != "--max-redirs" ]; do shift; done
-if [ "$2" -lt 4 ]; then exit 47; fi
-printf complete200"#;
 #[test]
 fn TestReleaseDownloadBoundsRedirectChains() {
-    let d = Lab::new();
-    let mut c = channel(&d, REDIRECT, false);
-    c.bounded = true;
-    assert!(
-        asset(&c, 0)
-            .unwrap_err()
-            .contains("refused more than 3 redirects")
-    );
+    isolated("TestReleaseDownloadBoundsRedirectChains", 1, |urls| {
+        let base = urls[0];
+        for auth in [false, true] {
+            let mut c = channel(auth);
+            c.bounded = true;
+            assert!(
+                asset(base, &c, "redirect/5", 0)
+                    .unwrap_err()
+                    .contains("refused more than 3 redirects")
+            );
+            assert_eq!(asset(base, &c, "redirect/2", 0).unwrap(), b"complete");
+            assert!(
+                asset(base, &c, "missing-location", 0)
+                    .unwrap_err()
+                    .contains("redirect has no Location header")
+            );
+        }
+    });
 }
 
 #[test]
 fn TestReleaseDownloadKeepsPreviousRedirectBehaviorWhenBoundIsOff() {
-    let d = Lab::new();
-    let c = channel(&d, REDIRECT, false);
-    assert_eq!(asset(&c, 0).unwrap(), b"complete");
+    isolated(
+        "TestReleaseDownloadKeepsPreviousRedirectBehaviorWhenBoundIsOff",
+        1,
+        |urls| {
+            assert_eq!(
+                asset(urls[0], &channel(false), "redirect/5", 0).unwrap(),
+                b"complete"
+            );
+        },
+    );
 }
 
 #[test]
 fn TestTheLatestReleaseIsReadOverTheAuthenticatedAPI() {
-    let d = Lab::new();
-    let c = channel(
-        &d,
-        r#"read -r line; test "$line" = 'Authorization: Bearer example'; case "$*" in *Bearer*) exit 1;; *repos/owner/tool/releases/latest*) printf '{"tag_name":"v1","assets":[{"name":"checksums.txt"}]}200';; esac"#,
-        true,
+    isolated(
+        "TestTheLatestReleaseIsReadOverTheAuthenticatedAPI",
+        1,
+        |urls| {
+            let base = urls[0];
+            let c = channel(true);
+            let bytes = c
+                .get(&format!("{base}/t/headers"), REPO, "latest", false)
+                .unwrap();
+            assert_eq!(bytes, b"application/vnd.github+json|Bearer example");
+            let bytes = c
+                .get(
+                    &format!("{base}/repos/example/roca/releases/latest"),
+                    REPO,
+                    "latest",
+                    false,
+                )
+                .unwrap();
+            let v: Value = serde_json::from_slice(&bytes).unwrap();
+            assert_eq!(v["tag_name"], "v0");
+        },
     );
-    let bytes = c
-        .get(
-            &format!("{API}/repos/{REPO}/releases/latest"),
-            REPO,
-            "latest",
-            false,
-        )
-        .unwrap();
-    let v: Value = serde_json::from_slice(&bytes).unwrap();
-    assert_eq!(v["tag_name"], "v1");
-    assert_eq!(v["assets"][0]["name"], "checksums.txt");
+}
+
+#[test]
+fn TestReleaseDownloadForwardsCredentialsOnlyWithinTheOrigin() {
+    isolated(
+        "TestReleaseDownloadForwardsCredentialsOnlyWithinTheOrigin",
+        2,
+        |urls| {
+            let base = urls[0];
+            let c = channel(true);
+            assert_eq!(
+                asset(base, &c, "redirect-to//t/headers", 0).unwrap(),
+                b"application/octet-stream|Bearer example"
+            );
+            let cross_origin = format!("redirect-to/{}/t/headers", urls[1]);
+            assert_eq!(
+                asset(base, &c, &cross_origin, 0).unwrap(),
+                b"application/octet-stream|None"
+            );
+        },
+    );
 }
 
 #[test]
 fn TestWithNoRepositoryTheCommandSaysWhichFlagNamesIt() {
-    let d = Lab::new();
-    let c = channel(&d, "exit 1", false);
+    let c = channel(false);
     assert!(
-        c.get(API, "", "latest", false)
+        c.get("https://example.invalid", "", "latest", false)
             .unwrap_err()
             .contains("--repo")
     );
