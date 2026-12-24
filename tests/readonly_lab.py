@@ -1,5 +1,5 @@
 """Check all read-only commands in a disposable installation."""
-import hashlib,json,os,re,stat,subprocess,sys,tempfile,time
+import hashlib,json,os,re,shutil,stat,subprocess,sys,tempfile,time
 from pathlib import Path
 ROOT=Path(__file__).resolve().parents[1]
 LAB=ROOT/'.scratch'
@@ -20,10 +20,15 @@ def snapshot(home):
             else:h='socket' if stat.S_ISSOCK(s.st_mode) else 'special'
             result[str(p.relative_to(home))]=[s.st_size,s.st_mtime_ns,h,stat.S_IMODE(s.st_mode)]
     return result
+# A Unix socket path must fit in about 104 bytes, and the resident binds a
+# staging socket below its own. The checkout can already be that deep (ATM
+# clones), so sockets live in a short private directory, as in socket_dir.rs.
+def sockets(home):
+    return Path('/tmp')/f'roca-{home.name}'
 def environment(home,side):
     tmp=home/'tmp'
     tmp.mkdir(exist_ok=True)
-    sock=home/'s'
+    sock=sockets(home)
     sock.mkdir(exist_ok=True,mode=0o700)
     v=home/'.local/bin'
     return dict(HOME=str(home),PATH=f'{v}:/usr/bin:/bin:/usr/sbin:/sbin',TMPDIR=str(tmp),
@@ -108,4 +113,7 @@ def check(data):
 if __name__=='__main__':
     # Dropping the private socket also retires the test resident.
     with tempfile.TemporaryDirectory(prefix='rs',dir=LAB) as folder:
-        check(run('rs',Path(folder)))
+        try:
+            check(run('rs',Path(folder)))
+        finally:
+            shutil.rmtree(sockets(Path(folder)),ignore_errors=True)

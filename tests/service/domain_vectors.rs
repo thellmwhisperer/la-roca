@@ -6,6 +6,8 @@ pub(super) fn run() {
     fusion();
     #[cfg(feature = "vector")]
     installer();
+    #[cfg(all(feature = "vector", unix))]
+    concurrent_write();
 }
 pub(super) fn harbor() -> Home {
     let h = Home::empty();
@@ -167,6 +169,16 @@ fn fusion() {
         assert_eq!(h.json(&none)["row_count"], 0);
     }
 }
+// Put the real vector companion on the private PATH and enable vectors.
+#[cfg(feature = "vector")]
+fn companion(h: &Home) {
+    let dst = h.path("bin/roca-vector");
+    let source = env!("CARGO_BIN_EXE_roca-vector");
+    if fs::hard_link(source, &dst).is_err() {
+        fs::copy(source, &dst).unwrap();
+    }
+    enable(h);
+}
 #[cfg(feature = "vector")]
 fn installer() {
     // The executable is real. The only curl on its private PATH emulates
@@ -178,12 +190,7 @@ fn installer() {
             r#"echo 503 > "$HOME/download"
 exit 22"#,
         );
-        let dst = h.path("bin/roca-vector");
-        let source = env!("CARGO_BIN_EXE_roca-vector");
-        if fs::hard_link(source, &dst).is_err() {
-            fs::copy(source, &dst).unwrap();
-        }
-        enable(&h);
+        companion(&h);
         h
     };
     let h = fixture();
@@ -211,4 +218,69 @@ exit 22"#,
         &h.bad(&["vector", "ingest", "--delta"]),
         &["is not a number"],
     );
+}
+// The nightly delta outlives an agent session, so the corpus receives a write
+// while it runs. The executables are real: the companion reads the corpus
+// through a host that ingests one new session before its first page. That
+// session has no declared prose, so the pass embeds nothing and needs no model.
+#[cfg(all(feature = "vector", unix))]
+fn concurrent_write() {
+    let h = Home::new();
+    companion(&h);
+    // Ops scans in parallel; without it only the corpus pass reads the host.
+    configure(&h, "roca_ops = true", "roca_ops = false");
+    let side = h.data("plugins/roca-corpus/roca-corpus.vector.db");
+    Connection::open(&side)
+        .unwrap()
+        .execute_batch("CREATE TABLE meta(key TEXT PRIMARY KEY,value TEXT NOT NULL)")
+        .unwrap();
+    h.write(
+        FIXTURE,
+        "{\"type\":\"summary\",\"summary\":\"quiet\",\"leafUuid\":\"a\"}\n",
+    );
+    h.script(
+        "bin/host",
+        r#"if (set -C; : > "$HOME/wrote") 2>/dev/null; then
+  (unset ROCA_READ_ONLY; "$HOME/bin/roca" ingest > "$HOME/ingest.log" 2>&1)
+fi
+exec "$HOME/bin/roca" "$@""#,
+    );
+    let journal = "SELECT max(sequence) FROM vector_changes";
+    let start = count(&h.corpus(), journal);
+    let delta = || {
+        h.cmd(&["vector", "ingest", "--delta"])
+            .env("ROCA_VECTOR_ROCA_BINARY", h.path("bin/host"))
+            .output()
+            .unwrap()
+    };
+    let o = delta();
+    let all = text(&o.stderr) + &passed(o);
+    assert!(
+        !all.contains("vector source changed during ingest"),
+        "{all}"
+    );
+    has(&all, &["vector delta"]);
+    let log = fs::read_to_string(h.path("ingest.log")).unwrap();
+    has(&log, &["sessions=1"]);
+    let corpus = h.corpus();
+    assert_eq!(count(&corpus, "SELECT count(*) FROM sessions"), 1);
+    let end = count(&corpus, journal);
+    assert!(end > start, "{start} {end}");
+    // The saved position precedes the write; the seal is not claimed.
+    let index = Connection::open(&side).unwrap();
+    let meta = |key: &str| -> Option<String> {
+        index
+            .query_row("SELECT value FROM meta WHERE key=?", [key], |r| r.get(0))
+            .ok()
+    };
+    let frontier: V = serde_json::from_str(&meta("corpus_change_frontier").unwrap()).unwrap();
+    assert_eq!(frontier["sequence"], start);
+    assert_eq!(meta("source_marker"), None);
+    // A quiet pass visits the write, saves the newest position and seals.
+    let o = delta();
+    let all = text(&o.stderr) + &passed(o);
+    has(&all, &["vector delta"]);
+    let frontier: V = serde_json::from_str(&meta("corpus_change_frontier").unwrap()).unwrap();
+    assert_eq!(frontier["sequence"], end);
+    assert!(meta("source_marker").is_some());
 }

@@ -134,6 +134,10 @@ impl Frontier {
         result.changed = Some(changes);
         Ok(result)
     }
+    /// The source has a journal, and the saved position covers this pass.
+    pub fn journaled(&self) -> bool {
+        self.next.is_some()
+    }
     pub fn prepare(&self, side: &Connection) -> rusqlite::Result<()> {
         if let Some(changes) = &self.changed {
             side.execute_batch(

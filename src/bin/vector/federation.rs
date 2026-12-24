@@ -639,21 +639,27 @@ fn scan(
         "none".into()
     };
     let after = status::marker(&path).ok_or("cannot stat vector source")?;
-    if before != after {
+    // The corpus journal records every write after the frontier saved above,
+    // so the next delta visits it. Without a journal the pass cannot commit.
+    if before != after && !frontier.journaled() {
         return Err("vector source changed during ingest".into());
     }
     let fp = format!("{main}:wal:{wal}:parser:declared-surfaces-v2:{contract}");
-    for (key, value) in [
-        ("source_marker", &after),
-        ("completed_generation", &after),
-        ("source_fingerprint", &fp),
-        ("completed_sources", &stats[5].to_string()),
-        ("completed_chunks", &stats[6].to_string()),
-    ] {
-        if source.is_empty() {
-            tx.execute("INSERT OR REPLACE INTO meta VALUES(?,?)", [key, value])?;
-        } else {
-            tx.execute("DELETE FROM meta WHERE key=?", [key])?;
+    // A source that changed keeps the earlier seal, so status stays outdated
+    // until a pass sees no write.
+    if before == after {
+        for (key, value) in [
+            ("source_marker", &after),
+            ("completed_generation", &after),
+            ("source_fingerprint", &fp),
+            ("completed_sources", &stats[5].to_string()),
+            ("completed_chunks", &stats[6].to_string()),
+        ] {
+            if source.is_empty() {
+                tx.execute("INSERT OR REPLACE INTO meta VALUES(?,?)", [key, value])?;
+            } else {
+                tx.execute("DELETE FROM meta WHERE key=?", [key])?;
+            }
         }
     }
     tx.commit()?;
