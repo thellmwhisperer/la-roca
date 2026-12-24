@@ -40,8 +40,6 @@ pub struct Request<'a> {
     pub redirects: u32,
     pub max_bytes: Option<u64>,
     pub timeout: Option<Duration>,
-    /// Trust anchors file; `get` fills it from `SSL_CERT_FILE`.
-    pub ca: Option<std::ffi::OsString>,
 }
 impl<'a> Request<'a> {
     pub fn get(url: &'a str, max_bytes: Option<u64>) -> Self {
@@ -55,7 +53,6 @@ impl<'a> Request<'a> {
             redirects: 9,
             max_bytes,
             timeout: Some(Duration::from_secs(60)),
-            ca: std::env::var_os("SSL_CERT_FILE"),
         }
     }
 }
@@ -73,26 +70,26 @@ fn certificates(path: &std::ffi::OsStr) -> Result<Vec<Certificate<'static>>, Str
     Ok(out)
 }
 
-#[cfg(unix)]
-fn unix_http_proxy(
+fn proxy_for(
     inherited: Option<&ureq::Proxy>,
     uri: &http::Uri,
 ) -> Result<Option<ureq::Proxy>, Error> {
     if inherited.is_some_and(|proxy| proxy.is_no_proxy(uri)) {
         return Ok(None);
     }
-    // On Unix, curl's HTTP downloads use lowercase http_proxy or ALL_PROXY.
-    let Some(value) = ["http_proxy", "all_proxy", "ALL_PROXY"]
-        .into_iter()
+    let names = if uri.scheme_str() == Some("https") {
+        ["https_proxy", "HTTPS_PROXY", "all_proxy", "ALL_PROXY"].as_slice()
+    } else {
+        ["http_proxy", "all_proxy", "ALL_PROXY"].as_slice()
+    };
+    let Some(value) = names
+        .iter()
         .filter_map(|name| std::env::var(name).ok())
         .find(|value| !value.is_empty())
     else {
         return Ok(None);
     };
     let proxy = ureq::Proxy::new(&value).map_err(|e| e.to_string())?;
-    if let Some(inherited) = inherited.filter(|p| p.uri() == proxy.uri()) {
-        return Ok(Some(inherited.clone()));
-    }
     if !matches!(
         proxy.protocol(),
         ureq::ProxyProtocol::Http | ureq::ProxyProtocol::Https
@@ -145,28 +142,23 @@ pub fn fetch_to(req: &Request, out: &mut dyn std::io::Write) -> Result<u16, Erro
                 .header(header::CONTENT_TYPE, "application/json");
         }
         let request = request.body(()).map_err(|e| e.to_string())?;
-        #[cfg(unix)]
-        let http_proxy = if !req.no_proxy && url.scheme() == "http" {
-            Some(unix_http_proxy(agent.config().proxy(), request.uri())?)
-        } else {
+        let proxy = if req.no_proxy {
             None
+        } else {
+            proxy_for(agent.config().proxy(), request.uri())?
         };
         let mut config = agent
             .configure_request(request)
+            .proxy(proxy)
             .timeout_global(req.timeout.map(|t| t.saturating_sub(start.elapsed())));
-        #[cfg(unix)]
-        if let Some(proxy) = http_proxy {
-            config = config.proxy(proxy);
-        }
-        if url.scheme() == "https"
-            && let Some(path) = &req.ca
-        {
+        if url.scheme() == "https" {
             if tls.is_none() {
-                tls = Some(
-                    TlsConfig::builder()
-                        .root_certs(RootCerts::new_with_certs(&certificates(path)?))
+                tls = Some(match std::env::var_os("SSL_CERT_FILE") {
+                    Some(path) => TlsConfig::builder()
+                        .root_certs(RootCerts::new_with_certs(&certificates(&path)?))
                         .build(),
-                );
+                    None => agent.config().tls_config().clone(),
+                });
             }
             config = config.tls_config(tls.as_ref().unwrap().clone());
         }
