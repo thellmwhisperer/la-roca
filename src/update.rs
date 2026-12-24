@@ -1,5 +1,6 @@
-//! HTTPS channel, authenticated only through stdin. Check both the staging
-//! file and the file in its final location before discarding the old binary.
+//! HTTPS release channel. Send credentials through the in-process HTTP client.
+//! Check both the staging file and the file in its final location before
+//! discarding the old binary.
 use crate::{Invocation, Paths, VERSION, capture, distribution, print_json};
 use roca::platform::fs::OpenOptionsExt;
 use serde_json::{Value, json};

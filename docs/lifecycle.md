@@ -351,10 +351,16 @@ registry is empty. Its current proposals are:
   that file alone. It changes no model configuration and never disables a
   provider this build can still run.
 
+The binaries' built-in HTTPS client uses bundled trust roots. Set
+`SSL_CERT_FILE` to a PEM certificate bundle when an endpoint uses a private
+certificate authority. The certificates in that file replace the bundled roots.
+For downloads, HTTPS requests select the first nonempty variable among
+`https_proxy`, `HTTPS_PROXY`, `all_proxy`, and `ALL_PROXY`, in that order.
+HTTP requests use `http_proxy`, `all_proxy`, and `ALL_PROXY`. The client accepts
+HTTP and HTTPS proxy URLs and honors proxy exclusions from the environment.
+
 The update channel can be selected with the same repository and API environment
-variables used by installation. For HTTPS requests made by the binaries, set
-`SSL_CERT_FILE` to a PEM file when an endpoint uses a private certificate
-authority. The certificates in that file replace the built-in trust roots.
+variables used by installation.
 
 `--api` and `ROCA_GITHUB_API` exist only for tests and trusted GitHub-compatible
 mirrors. A custom base must be HTTPS, contain no credentials, query or fragment,
@@ -363,8 +369,9 @@ redirects release metadata and downloads, so use only a trusted origin.
 Release metadata requests require a direct response from that origin. Asset
 downloads can follow up to nine HTTPS redirects by default. Enabling
 `features.release_redirects` reduces the limit for `roca update` to three.
-The binary drops `GITHUB_TOKEN` as soon as a redirect changes the scheme,
-host, or port.
+The binary retains the `GITHUB_TOKEN` authorization header across redirects
+within the same scheme, host, and port. It removes the header for the rest of
+the download as soon as a redirect changes any of them.
 
 ## Uninstall
 
