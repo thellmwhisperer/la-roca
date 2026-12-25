@@ -39,7 +39,7 @@ impl Home {
             let h = Self(dir);
             h.mkdir("bin");
             h.mkdir("tmp");
-            executable::copy_to(&h.exe());
+            executable::link_to(&h.exe());
             return h;
         }
     }
@@ -309,3 +309,27 @@ mod resident;
 #[cfg(unix)]
 #[path = "cli/vector.rs"]
 mod vector;
+
+// Hundreds of homes run at once, so a home must not write its own copy of the
+// binary, and a test that replaces the binary must not change it for the others.
+#[cfg(target_os = "linux")]
+#[test]
+fn TestHomesShareTheBinaryUntilATestReplacesIt() {
+    use std::os::unix::fs::MetadataExt;
+    let state = |path: &Path| {
+        let m = fs::metadata(path).unwrap();
+        (m.ino(), m.size(), m.mtime(), m.mtime_nsec())
+    };
+    let cargo = Path::new(env!("CARGO_BIN_EXE_roca"));
+    let original = state(cargo);
+    let (changed, other) = (Home::new(), Home::new());
+    assert_eq!(state(&changed.exe()), original);
+    assert_eq!(state(&other.exe()), original);
+
+    executable::copy_to(&changed.exe());
+    has(&changed.ok(&["--version"]), &["roca "]);
+    fs::write(changed.exe(), "replaced").unwrap();
+    assert_eq!(state(&other.exe()), original);
+    assert_eq!(state(cargo), original);
+    has(&other.ok(&["--version"]), &["roca "]);
+}
