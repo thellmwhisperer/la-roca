@@ -37,7 +37,7 @@ fn respond(q: &V) -> V {
 fn vector_process(socket: PathBuf) {
     let home = PathBuf::from(std::env::var_os("HOME").unwrap());
     assert!(home.starts_with(Path::new(env!("CARGO_MANIFEST_DIR")).join(".scratch")));
-    assert_eq!(socket, home.join("v.sock"));
+    assert_eq!(socket, crate::socket_dir::path(&home, "v.sock"));
     let record = |file: &str| {
         writeln!(
             fs::OpenOptions::new()
@@ -87,7 +87,7 @@ fn check_exit(h: &Home) {
     let launched = fs::read_to_string(h.path("launched")).unwrap();
     assert_eq!(launched.lines().count(), 1);
     assert_eq!(fs::read_to_string(h.path("exited")).unwrap(), launched);
-    assert!(!h.path("v.sock").exists())
+    assert!(!h.socket("v.sock").exists())
 }
 const QUERY: &str = "roca_vector_query";
 fn lookup(c: &mut Session) -> i64 {
@@ -126,7 +126,7 @@ fn bind(path: &Path) -> UnixListener {
 #[test]
 fn TestStaleResidentSocketDoesNotWedgeSpawn() {
     let h = shared();
-    drop(bind(&h.path("v.sock")));
+    drop(bind(&h.socket("v.sock")));
     let s = listening(&h);
     assert!(lookup(&mut s.client()) > 0);
     check_exit(&h)
@@ -220,7 +220,7 @@ fn not_listed(s: &Server) {
 fn TestResidentRequiresVectorConsent() {
     for on in [false, true] {
         let h = if on { enabled() } else { Home::new() };
-        let s = unavailable(&h, &h.path("v.sock"));
+        let s = unavailable(&h, &h.socket("v.sock"));
         not_listed(&s);
         assert_eq!(
             s.stderr()
@@ -241,7 +241,7 @@ fn no_connection(h: &Home, path: &Path, listener: UnixListener) {
 #[test]
 fn TestResidentRejectsPublicSocketDirectory() {
     let h = enabled();
-    let dir = h.path("public");
+    let dir = h.socket("public");
     fs::create_dir(&dir).unwrap();
     fs::set_permissions(&dir, fs::Permissions::from_mode(0o755)).unwrap();
     let path = dir.join("v");
@@ -250,9 +250,9 @@ fn TestResidentRejectsPublicSocketDirectory() {
 #[test]
 fn TestResidentRejectsSymlinkedSocket() {
     let h = enabled();
-    let listener = bind(&h.path("v.sock"));
-    let alias = h.path("alias");
-    std::os::unix::fs::symlink(h.path("v.sock"), &alias).unwrap();
+    let listener = bind(&h.socket("v.sock"));
+    let alias = h.socket("alias");
+    std::os::unix::fs::symlink(h.socket("v.sock"), &alias).unwrap();
     no_connection(&h, &alias, listener)
 }
 #[test]
@@ -272,17 +272,61 @@ fn TestResidentRejectsLongSocketPath() {
     )
 }
 fn accept(l: &UnixListener) -> Session {
-    let (stream, _) = l.accept().unwrap();
+    accept_within(l, Duration::from_secs(15))
+}
+fn accept_within(l: &UnixListener, limit: Duration) -> Session {
+    l.set_nonblocking(true).unwrap();
+    let mut peer = None;
+    until_within("connection to the test socket", limit, || {
+        match l.accept() {
+            Ok((stream, _)) => peer = Some(stream),
+            Err(e) => assert_eq!(e.kind(), std::io::ErrorKind::WouldBlock, "{e}"),
+        }
+        peer.is_some()
+    });
+    let stream = peer.unwrap();
+    // Darwin can inherit O_NONBLOCK from the listener.
+    stream.set_nonblocking(false).unwrap();
     stream
         .set_read_timeout(Some(Duration::from_secs(3)))
         .unwrap();
     Session(BufReader::new(stream))
 }
 #[test]
+#[should_panic(expected = "timed out: connection to the test socket")]
+fn TestAcceptFailsWhenNobodyConnects() {
+    let h = Home::empty();
+    accept_within(&bind(&h.socket("v.sock")), Duration::from_millis(50));
+}
+#[test]
+fn TestSocketsLiveInAPrivateDirectoryOutsideTheCheckout() {
+    let h = shared();
+    let s = listening(&h);
+    let mut c = s.client();
+    assert!(lookup(&mut c) > 0);
+    let dir = h.socket("v.sock").parent().unwrap().to_owned();
+    assert!(!dir.starts_with(env!("CARGO_MANIFEST_DIR")));
+    assert_eq!(
+        fs::metadata(&dir).unwrap().permissions().mode() & 0o777,
+        0o700
+    );
+    // The resident's log lands beside its directory, so it has one of its own.
+    for path in [h.socket("resident/r.sock"), h.socket("v.sock")] {
+        assert!(path.as_os_str().len() < 100, "{path:?}");
+        assert!(fs::metadata(&path).unwrap().file_type().is_socket());
+        assert!(!h.path(path.file_name().unwrap().to_str().unwrap()).exists())
+    }
+    drop(c);
+    check_exit(&h);
+    drop(s);
+    drop(h);
+    assert!(!dir.exists())
+}
+#[test]
 fn TestResidentCloseReturnsWithoutWaitingForPrewarm() {
     let h = enabled();
-    let l = bind(&h.path("v.sock"));
-    let s = unavailable(&h, &h.path("v.sock"));
+    let l = bind(&h.socket("v.sock"));
+    let s = unavailable(&h, &h.socket("v.sock"));
     let mut c = s.client();
     assert!(names(&c.list()).contains(&QUERY));
     let mut wire = accept(&l);
@@ -294,8 +338,8 @@ fn TestResidentCloseReturnsWithoutWaitingForPrewarm() {
 #[test]
 fn TestResidentDropsFailedVectorClient() {
     let h = enabled();
-    let l = bind(&h.path("v.sock"));
-    let s = unavailable(&h, &h.path("v.sock"));
+    let l = bind(&h.socket("v.sock"));
+    let s = unavailable(&h, &h.socket("v.sock"));
     let query = json!({"op":"vector_query","args":{"Query":"test"}});
     for retry in [false, true] {
         let mut c = s.raw();

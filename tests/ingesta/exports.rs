@@ -74,7 +74,7 @@ fn decode(kind: &'static str, path: &str, data: &str) -> Records {
 }
 fn fixture(kind: &'static str, path: &str) -> Records {
     let f = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("internal/ingest/testdata")
+        .join("tests/fixtures/ingest/testdata")
         .join(path);
     decode(kind, path, &fs::read_to_string(f).unwrap())
 }

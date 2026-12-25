@@ -416,7 +416,7 @@ fn TestTheGateRejectsWhatIsNotEvenAQuery() {
 #[test]
 fn TestTheGatePreparesTheLiveUnionShapes() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("internal/provider/query/sqlgate/testdata/union_coalesce");
+        .join("tests/fixtures/provider/query/sqlgate/testdata/union_coalesce");
     let mut n = 0;
     for entry in std::fs::read_dir(root).unwrap() {
         let entry = entry.unwrap();

@@ -46,7 +46,7 @@ fine-grained-token setup required to restore it.
 
 The same release workflow owns the separately versioned embedding payload.
 Tagging the exact model contract `models-v1` stages the upstream GGUF through
-`src/bin/model-release.rs`, which verifies its pinned byte count and
+`tools/src/bin/model-release.rs`, which verifies its pinned byte count and
 SHA-256 before publishing the model asset, its Apache-2.0 license, and then
 `checksums.txt`. Runtime downloads use that GitHub release asset; the upstream
 URL is consulted only by the release lane. Model releases are always marked

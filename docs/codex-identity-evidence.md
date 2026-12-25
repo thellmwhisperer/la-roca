@@ -30,7 +30,7 @@ ROCA_CODEX_PUBLISHED_BIN="$PWD/.tmp/issue324-control/roca-v1.84.8-darwin-arm64" 
 
 The executable test creates its own isolated home. Its only incident identity is
 the one already public in the issue; prompts, calls and failures come from
-`internal/ingest/testdata/codex-stem-split.sql`. It first checks the healthy fresh
+`tests/fixtures/ingest/testdata/codex-stem-split.sql`. It first checks the healthy fresh
 published path, then keeps its watermarks and installs the declared inherited
 shape. Published and branch execute sequentially on that same lab corpus.
 

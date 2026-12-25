@@ -104,11 +104,13 @@ fn TestQwenCodeAndGLMIngestIsReportedAndIdempotent() {
     h.init();
     h.file(
         ".qwen/projects/-synthetic-orbit/chats/fixture-qwen.jsonl",
-        include_bytes!("../../pkg/parsers/testdata/conformance/qwen-code-session/session.data"),
+        include_bytes!(
+            "../../tests/fixtures/parsers/testdata/conformance/qwen-code-session/session.data"
+        ),
     );
     h.file(
         ".glm/skills/synthetic-compass/SKILL.md",
-        include_bytes!("../../pkg/parsers/testdata/conformance/glm-skill/skill.data"),
+        include_bytes!("../../tests/fixtures/parsers/testdata/conformance/glm-skill/skill.data"),
     );
     let first = h.ingest();
     assert_eq!(h.count("sessions WHERE source_agent='qwen-code'"), 1);
@@ -158,7 +160,7 @@ fn TestZCodeIngestWritesCorpusProvenanceAndFileStateIncrementally() {
     let path = seeded(
         &h,
         ".zcode/cli/db/db.sqlite",
-        include_str!("../../internal/ingest/testdata/zcode-content.sql"),
+        include_str!("../../tests/fixtures/ingest/testdata/zcode-content.sql"),
     );
     let first = h.ingest();
     assert_eq!(first["detected_agents"], json!(["zcode"]));
@@ -218,7 +220,7 @@ fn TestOpenCodeConvertsEachFinishedMessageAndItsContent() {
     seeded(
         &h,
         ".local/share/opencode/opencode.db",
-        include_str!("../../internal/ingest/testdata/opencode-content.sql"),
+        include_str!("../../tests/fixtures/ingest/testdata/opencode-content.sql"),
     );
     let first = h.ingest();
     let second = h.ingest();
@@ -318,7 +320,7 @@ fn bot(h: &Home) {
     seeded(
         h,
         ".local/share/opencode/opencode.db",
-        &include_str!("../../internal/ingest/testdata/opencode-content.sql")
+        &include_str!("../../tests/fixtures/ingest/testdata/opencode-content.sql")
             .replace("synthetic-opencode-session", "ses_synthetic_telegram"),
     );
 }
@@ -469,7 +471,9 @@ fn TestCursorIngestReportsCoverageAndIsIdempotent() {
     h.init();
     h.file(
         GLOBAL,
-        include_bytes!("../../pkg/parsers/testdata/conformance/cursor-database/state.vscdb"),
+        include_bytes!(
+            "../../tests/fixtures/parsers/testdata/conformance/cursor-database/state.vscdb"
+        ),
     );
     ingested_cursor(&h, false);
     let model = h
@@ -499,11 +503,11 @@ fn TestCursorStoreIngestReportsCoverageAndIsIdempotent() {
     h.init();
     h.file(
         &format!("{CHAT}/store.db"),
-        include_bytes!("../../pkg/parsers/testdata/conformance/cursor-store/store.db"),
+        include_bytes!("../../tests/fixtures/parsers/testdata/conformance/cursor-store/store.db"),
     );
     h.file(
         &format!("{CHAT}/meta.json"),
-        include_bytes!("../../pkg/parsers/testdata/conformance/cursor-store/meta.json"),
+        include_bytes!("../../tests/fixtures/parsers/testdata/conformance/cursor-store/meta.json"),
     );
     ingested_cursor(&h, true);
     let data = h
@@ -548,7 +552,9 @@ fn TestCursorRegistrationDeclaresTheDatabaseStoreAndCorpusDestination() {
     ] {
         h.file(
             path,
-            include_bytes!("../../pkg/parsers/testdata/conformance/cursor-database/state.vscdb"),
+            include_bytes!(
+                "../../tests/fixtures/parsers/testdata/conformance/cursor-database/state.vscdb"
+            ),
         );
     }
     let r = h.ingest();
@@ -565,7 +571,7 @@ fn TestCursorStoreRegistrationDeclaresTheAgentHomeAndCorpusDestination() {
     h.init();
     h.file(
         &format!("{CHAT}/store.db"),
-        include_bytes!("../../pkg/parsers/testdata/conformance/cursor-store/store.db"),
+        include_bytes!("../../tests/fixtures/parsers/testdata/conformance/cursor-store/store.db"),
     );
     let r = h.ingest();
     assert_eq!(r["scanned"]["cursor_store_files"], 1);

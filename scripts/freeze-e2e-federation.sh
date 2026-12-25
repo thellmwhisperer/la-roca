@@ -67,7 +67,7 @@ copy_sources() {
 apply_sql() {
   local db="$1"
   local sql="$2"
-  cargo run --locked --bin fixture -- seed "$db" "$sql"
+  cargo run --locked -p roca-tools --bin fixture -- seed "$db" "$sql"
 }
 
 run_roca() {
@@ -188,7 +188,7 @@ for path in root.rglob("*"):
         path.write_text(normalize(path.read_text()))
 dbs = [str(p) for p in root.rglob("*.db")]
 if dbs:
-    subprocess.run(["cargo", "run", "--locked", "--bin", "fixture", "--", "compact", *dbs], check=True)
+    subprocess.run(["cargo", "run", "--locked", "-p", "roca-tools", "--bin", "fixture", "--", "compact", *dbs], check=True)
 
 dest = pathlib.Path("testdata/e2e-federation/frozen")
 if dest.exists():

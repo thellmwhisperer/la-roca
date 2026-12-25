@@ -22,8 +22,8 @@ fn isolated(home: &Lab, program: impl AsRef<Path>) -> Command {
             format!("{}/bin:/usr/bin:/bin:/usr/sbin:/sbin", home.display()),
         )
         .env("ROCA_PREFIX", home.join("bin"))
-        .env("ROCA_RESIDENT_SOCKET", home.join("m"))
-        .env("ROCA_VECTOR_RESIDENT_SOCKET", home.join("v"))
+        .env("ROCA_RESIDENT_SOCKET", home.socket("m"))
+        .env("ROCA_VECTOR_RESIDENT_SOCKET", home.socket("v"))
         .env("ROCA_VECTOR_OFFLINE", "1")
         .env("ROCA_MODELS_ORDER", "none")
         .env("ROCA_NO_UPDATE", "1");
@@ -60,6 +60,9 @@ fn script(d: &Lab, name: &str, body: &str) {
 #[path = "port/removal.rs"]
 mod removal;
 
+#[path = "port/dragons.rs"]
+mod dragons;
+
 #[path = "port/release.rs"]
 mod release;
 
@@ -83,3 +86,6 @@ mod migrate;
 
 #[path = "port/history.rs"]
 mod history;
+
+#[path = "port/bad_values.rs"]
+mod bad_values;

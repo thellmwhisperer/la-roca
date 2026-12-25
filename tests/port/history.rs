@@ -169,7 +169,7 @@ fn TestInterruptedMigrateOrphanKeepsTheServiceServing() {
 #[test]
 fn TestStdlibHelpersRunUnderTheRealBinary() {
     let d = Lab::new();
-    let base = Path::new("pkg/parsers/testdata/conformance");
+    let base = Path::new("tests/fixtures/parsers/testdata/conformance");
     for (src, dest) in [
         (
             "glm-skill/skill.data",

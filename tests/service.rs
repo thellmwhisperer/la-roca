@@ -12,11 +12,16 @@ use std::{
 };
 #[path = "service/sessions.rs"]
 mod sessions;
+#[cfg(unix)]
+#[path = "port/socket_dir.rs"]
+mod socket_dir;
 
 static NEXT: AtomicU64 = AtomicU64::new(0);
 struct Home(PathBuf);
 impl Drop for Home {
     fn drop(&mut self) {
+        #[cfg(unix)]
+        socket_dir::remove(&self.0);
         fs::remove_dir_all(&self.0).unwrap();
     }
 }
@@ -65,6 +70,9 @@ impl Home {
         for dir in ["bin", "tmp", "demo"] {
             fs::create_dir(h.path(dir)).unwrap();
         }
+        // Created here so that concurrent clients never race to create it.
+        #[cfg(unix)]
+        h.socket("");
         let source = env!("CARGO_BIN_EXE_roca");
         if fs::hard_link(source, h.exe()).is_err() {
             fs::copy(source, h.exe()).unwrap();
@@ -78,6 +86,13 @@ impl Home {
     }
     fn path(&self, name: &str) -> PathBuf {
         self.0.join(name)
+    }
+    /// A socket path short enough for any checkout depth.
+    fn socket(&self, name: &str) -> PathBuf {
+        #[cfg(unix)]
+        return socket_dir::path(&self.0, name);
+        #[cfg(not(unix))]
+        self.path(name)
     }
     fn data(&self, name: &str) -> PathBuf {
         self.path(".roca").join(name)
@@ -102,8 +117,8 @@ impl Home {
             .env("XDG_CACHE_HOME", self.path(".cache"))
             .env("XDG_DATA_HOME", self.path(".local/share"))
             .env("ROCA_MODELS_ORDER", "none")
-            .env("ROCA_RESIDENT_SOCKET", self.path("r.sock"))
-            .env("ROCA_VECTOR_RESIDENT_SOCKET", self.path("v.sock"))
+            .env("ROCA_RESIDENT_SOCKET", self.socket("resident/r.sock"))
+            .env("ROCA_VECTOR_RESIDENT_SOCKET", self.socket("v.sock"))
             .env("NO_COLOR", "1")
             .env("CI", "1")
             .env("TZ", "UTC")

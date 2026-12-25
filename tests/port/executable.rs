@@ -5,7 +5,10 @@ use std::{fs, path::Path};
 // with ETXTBSY. Open the destination in a child, outside the test runner.
 // Keep a private inode so bundling and self-update cannot alter Cargo's binary.
 pub fn copy_to(path: &Path) {
-    let source = env!("CARGO_BIN_EXE_roca");
+    copy_from(Path::new(env!("CARGO_BIN_EXE_roca")), path);
+}
+
+pub fn copy_from(source: &Path, path: &Path) {
     if cfg!(target_os = "linux") {
         let output = std::process::Command::new("/bin/cp")
             .arg(source)
@@ -16,4 +19,30 @@ pub fn copy_to(path: &Path) {
     } else {
         fs::copy(source, path).unwrap();
     }
+}
+
+// Packaging tools live in the roca-tools workspace member, so Cargo does not
+// provide CARGO_BIN_EXE_* for them. Build the real binary and return its path.
+pub fn tool(name: &str) -> std::path::PathBuf {
+    let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
+    let mut build = std::process::Command::new(cargo);
+    build.current_dir(env!("CARGO_MANIFEST_DIR")).args([
+        "build",
+        "--locked",
+        "--offline",
+        "-p",
+        "roca-tools",
+    ]);
+    if cfg!(feature = "vector") {
+        build.args(["--features", "roca/vector"]);
+    }
+    let output = build.args(["--bin", name]).output().unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let exe = std::env::current_exe().unwrap();
+    // target/<profile>/deps/<test> -> target/<profile>/<name>
+    exe.parent()
+        .unwrap()
+        .parent()
+        .unwrap()
+        .join(format!("{name}{}", std::env::consts::EXE_SUFFIX))
 }

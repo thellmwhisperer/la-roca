@@ -34,7 +34,7 @@ orphan_scopes:
     - '**/*.md'
   public_surfaces:
     files:
-    - src/main.rs
+    - src/lib.rs
     - src/session/skills/artifacts.rs
     - src/usage.rs
     - src/ingest.rs
@@ -65,7 +65,7 @@ claims:
   surfaces:
     commands_and_flags:
       files:
-      - src/main.rs
+      - src/lib.rs
       - src/session/skills/artifacts.rs
       - src/usage.rs
       - src/ingest.rs

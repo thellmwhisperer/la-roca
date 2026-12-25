@@ -195,7 +195,6 @@ fn TestLockWorkerClaimRequiresActivityInvalidation() {
 #[test]
 fn TestOllamaPullAndBatchEmbeddingContract() {
     use crate::ollama::*;
-    use std::os::unix::fs::PermissionsExt;
     if env::var_os("TEST_OLLAMA_WIRE").is_some() {
         let _ = Policy::writer(true, &[]);
         let model = "sample";
@@ -208,28 +207,65 @@ fn TestOllamaPullAndBatchEmbeddingContract() {
                 .unwrap(),
             [vec![1., 0.], vec![0., 1.]]
         );
+        assert_eq!(available(model).unwrap_err(), "HTTP status 302");
         return;
     }
+    use std::io::{BufRead, BufReader, Read, Write};
     let d = Lab::new();
-    let p = d.put(
-        "curl.exe",
-        r#"#!/bin/sh
-for url; do :; done
-case "$url" in
-http://127.0.0.1:1/api/show) /bin/cat > show; echo '{}';;
-http://127.0.0.1:1/api/pull) /bin/cat > pull; echo '{}';;
-http://127.0.0.1:1/api/embed) /bin/cat > embed; echo '{"embeddings":[[1,0],[0,1]]}';;
-*) exit 3;;
-esac
-"#,
-    );
-    fs::set_permissions(p, fs::Permissions::from_mode(0o700)).unwrap();
+    // A real HTTP server on loopback: the client under test is in process.
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let dir = d.to_path_buf();
+    let server = std::thread::spawn(move || {
+        for request in 0..4 {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            let mut line = String::new();
+            reader.read_line(&mut line).unwrap();
+            let route = line.split_whitespace().nth(1).unwrap().to_owned();
+            let mut length = 0;
+            loop {
+                line.clear();
+                reader.read_line(&mut line).unwrap();
+                if line == "\r\n" {
+                    break;
+                }
+                if let Some(v) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+                    length = v.trim().parse().unwrap();
+                }
+            }
+            let mut body = vec![0; length];
+            reader.read_exact(&mut body).unwrap();
+            if request == 3 {
+                assert_eq!(route, "/api/show");
+                stream.write_all(
+                    b"HTTP/1.1 302 Found\r\nLocation: /api/pull\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                ).unwrap();
+                continue;
+            }
+            let (name, answer) = match route.as_str() {
+                "/api/show" => ("show", "{}"),
+                "/api/pull" => ("pull", "{}"),
+                "/api/embed" => ("embed", r#"{"embeddings":[[1,0],[0,1]]}"#),
+                other => panic!("unexpected route {other}"),
+            };
+            fs::write(dir.join(name), body).unwrap();
+            write!(
+                stream,
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{answer}",
+                answer.len()
+            )
+            .unwrap();
+        }
+    });
     let o = Command::new(env::current_exe().unwrap())
         .env_clear()
         .current_dir(&*d)
-        .env("PATH", &*d)
         .env("HOME", &*d)
-        .env("OLLAMA_HOST", "127.0.0.1:1/")
+        .env("OLLAMA_HOST", format!("127.0.0.1:{port}/"))
+        .env("HTTPS_PROXY", "http://127.0.0.1:1")
+        .env("HTTP_PROXY", "http://127.0.0.1:1")
+        .env("SSL_CERT_FILE", d.join("missing.pem"))
         .env("TEST_OLLAMA_WIRE", "1")
         .args([
             "--exact",
@@ -238,6 +274,7 @@ esac
         .output()
         .unwrap();
     assert!(o.status.success(), "{o:?}");
+    server.join().unwrap();
     let doc = |name: &str| {
         serde_json::from_slice::<serde_json::Value>(&fs::read(d.join(name)).unwrap()).unwrap()
     };

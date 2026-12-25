@@ -1,7 +1,7 @@
 use super::*;
 use crate::ingest::test_home::Home;
-const ZCODE: &str = include_str!("../../internal/ingest/testdata/zcode-content.sql");
-const OPENCODE: &str = include_str!("../../internal/ingest/testdata/opencode-content.sql");
+const ZCODE: &str = include_str!("../../tests/fixtures/ingest/testdata/zcode-content.sql");
+const OPENCODE: &str = include_str!("../../tests/fixtures/ingest/testdata/opencode-content.sql");
 fn source(h: &Home, agent: &'static str, statements: &[&str]) -> Target {
     let path = h.file("source.db", []);
     let db = Connection::open(&path).unwrap();

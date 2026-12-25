@@ -4,7 +4,7 @@ use std::{env, fs, path::Path};
 fn open(path: &str) -> Result<Connection, Box<dyn std::error::Error>> {
     let path = Path::new(path).canonicalize()?;
     let scratch = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join(".tmp")
+        .join("../.tmp")
         .canonicalize()?;
     if !path.starts_with(scratch) {
         return Err("expected a synthetic database below .tmp".into());

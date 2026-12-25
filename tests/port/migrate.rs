@@ -189,7 +189,7 @@ fn bundles(d: &Lab) {
             fs::set_permissions(&stub, fs::Permissions::from_mode(0o700)).unwrap();
             stub
         };
-        ok(isolated(d, env!("CARGO_BIN_EXE_bundle-vector"))
+        ok(isolated(d, crate::executable::tool("bundle-vector"))
             .arg("--binary")
             .arg(&p)
             .arg("--payload")

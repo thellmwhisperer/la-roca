@@ -5,7 +5,7 @@
 //! The 35 distribution scenarios expand into 54 examples across cli, cron,
 //! lifecycle, mcp and skill. Release names are also checked on all four
 //! platforms in update::published_names. The Unix test uses the platform
-//! tools Python 3, OpenSSL and curl for the loopback channel and the offline
+//! tools Python 3 and OpenSSL for the loopback channel and the offline
 //! Cargo cache for an earlier version stamp. No published build is needed.
 //! The bundled companion is inert. No model is provisioned or downloaded.
 use super::*;
@@ -45,8 +45,11 @@ fn TestDistributionAcceptance() {
     session_context();
     // cron.feature (3)
     cron();
+    // Installation with and without an MCP resident running.
+    install_without_resident();
+    install_with_open_session();
     release::update_examples();
-    release::shared_skill();
+    release::upgrades();
 }
 
 fn project_and_pills() {
@@ -403,7 +406,7 @@ fn session_context() {
 // Neither dry-run nor the updater should ever execute this script.
 fn bundle(h: &Home, path: &Path) {
     let payload = h.file("inert-vector", "#!/bin/sh\nexit 91\n");
-    let out = Command::new(env!("CARGO_BIN_EXE_bundle-vector"))
+    let out = Command::new(crate::executable::tool("bundle-vector"))
         .env_clear()
         .current_dir(&h.0)
         .arg("--binary")
@@ -496,4 +499,131 @@ fn cron() {
         &["operator\tnightly_check\tready\texit=0"],
     );
     lacks(&h.ok(&[]), &["warning: nightly "]);
+}
+
+// A home ready to be installed again, with its MCP socket in a short private path.
+fn installable() -> (Home, PathBuf) {
+    let h = Home::new();
+    bundle(&h, &h.exe());
+    h.init();
+    let socket = resident::socket(&h);
+    (h, socket)
+}
+fn install(h: &Home, socket: &Path, vector: &Path) -> Output {
+    h.cmd(&["_install-bundled-plugins", "--json"])
+        .env("ROCA_RESIDENT_SOCKET", socket)
+        .env("ROCA_VECTOR_RESIDENT_SOCKET", vector)
+        .output()
+        .unwrap()
+}
+
+fn install_without_resident() {
+    use std::os::unix::fs::PermissionsExt;
+    // The shared helper listens on resident::socket; here that is the model
+    // socket, so the MCP one is its neighbour.
+    let (h, vector) = installable();
+    let socket = vector.with_file_name("m");
+    let absent = || std::os::unix::net::UnixStream::connect(&socket).is_err();
+    success(&install(&h, &socket, &vector));
+    assert!(absent() && !socket.exists());
+    // Neither a stale socket nor a stopped model resident is a running MCP
+    // resident. The peer on the model socket is a real process to stop.
+    drop(std::os::unix::net::UnixListener::bind(&socket).unwrap());
+    fs::set_permissions(&socket, fs::Permissions::from_mode(0o600)).unwrap();
+    let _detached = Detached(socket.clone());
+    let (mut model, probe) = resident::start(&h);
+    drop(probe);
+    success(&install(&h, &socket, &vector));
+    model.0.wait().unwrap();
+    assert!(absent());
+}
+
+// Stops the detached resident of a test home, and waits until it is gone.
+struct Detached(PathBuf);
+impl Drop for Detached {
+    fn drop(&mut self) {
+        use std::io::{BufRead, BufReader, Read, Write};
+        let Ok(probe) = std::os::unix::net::UnixStream::connect(&self.0) else {
+            return;
+        };
+        let held = std::os::unix::net::UnixStream::connect(&self.0);
+        let mut conn = BufReader::new(probe);
+        let mut line = String::new();
+        let _ = writeln!(conn.get_mut(), "{}", json!({"op":"status"}));
+        let _ = conn.read_line(&mut line);
+        let pid = serde_json::from_str::<Value>(&line)
+            .ok()
+            .and_then(|v| v["result"]["pid"].as_u64());
+        if let (Some(pid), Ok(mut held)) = (pid, held) {
+            let _ = Command::new("kill").arg(pid.to_string()).status();
+            let _ = held.read_to_end(&mut vec![]);
+        }
+    }
+}
+
+fn install_with_open_session() {
+    use std::io::{BufRead, BufReader, Write};
+    for blocked in [false, true] {
+        let (h, socket) = installable();
+        let _detached = Detached(socket.clone());
+        let mut session = resident::Process(
+            h.cmd(&["mcp", "serve"])
+                .env("ROCA_RESIDENT_SOCKET", &socket)
+                .stdin(std::process::Stdio::piped())
+                .stdout(std::process::Stdio::piped())
+                .spawn()
+                .unwrap(),
+        );
+        let mut input = session.0.stdin.take().unwrap();
+        let mut output = BufReader::new(session.0.stdout.take().unwrap());
+        let mut ask = |request: Value| {
+            writeln!(input, "{request}").unwrap();
+            let mut line = String::new();
+            output.read_line(&mut line).unwrap();
+            line
+        };
+        let hello = parse(&ask(
+            json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"open-session","version":"1"}}}),
+        ));
+        assert_eq!(hello["result"]["serverInfo"]["name"], "roca");
+        // Replace the executable as an update does: a new inode at the same path.
+        let next = h.path("bin/next");
+        crate::executable::copy_from(&h.exe(), &next);
+        fs::rename(next, h.exe()).unwrap();
+        let logs = socket.parent().unwrap().with_file_name("logs");
+        if blocked {
+            fs::remove_dir_all(&logs).unwrap();
+            fs::write(&logs, "not a directory").unwrap();
+        }
+        let out = install(&h, &socket, &socket.with_file_name("v"));
+        assert_eq!(parse(&success(&out))["installed"], true);
+        if blocked {
+            // The files are in place, so a failed restart warns and does not
+            // make the updater roll the binary back.
+            if cfg!(target_os = "linux") {
+                has(
+                    &stderr(&out),
+                    &[
+                        "warning: restart MCP resident: ",
+                        "reopen any MCP session that was open",
+                    ],
+                );
+            }
+            continue;
+        }
+        lacks(&stderr(&out), &["warning: restart MCP resident"]);
+        // The installer has already returned, and its replacement still listens.
+        if cfg!(target_os = "linux") {
+            std::os::unix::net::UnixStream::connect(&socket).unwrap();
+        }
+        let reply = parse(&ask(
+            json!({"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"roca_exec","arguments":{"sql":"SELECT 'jade sextant' AS token"}}}),
+        ));
+        assert_eq!(reply["id"], 2);
+        assert_ne!(reply["result"]["isError"], true, "{reply}");
+        has(
+            reply["result"]["content"][0]["text"].as_str().unwrap(),
+            &["jade sextant"],
+        );
+    }
 }

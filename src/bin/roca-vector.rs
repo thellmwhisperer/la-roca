@@ -170,10 +170,7 @@ fn run(mut args: Vec<String>) -> Result<(), String> {
                 ));
             }
             if args.len() == 2 && args[1].parse::<i64>().is_err() {
-                return Err(format!(
-                    "k must be an integer: strconv.Atoi: parsing {:?}: invalid syntax",
-                    args[1]
-                ));
+                return Err(format!("k must be an integer, got {:?}", args[1]));
             }
             setup::background(&dir, &db, setup::spawn)?;
             let request = serde_json::json!({

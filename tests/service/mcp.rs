@@ -6,13 +6,13 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
-pub(super) fn until(why: &str, mut test: impl FnMut() -> bool) {
+pub(super) fn until(why: &str, test: impl FnMut() -> bool) {
+    until_within(why, Duration::from_secs(15), test)
+}
+fn until_within(why: &str, limit: Duration, mut test: impl FnMut() -> bool) {
     let start = Instant::now();
     while !test() {
-        assert!(
-            start.elapsed() < Duration::from_secs(15),
-            "timed out: {why}"
-        );
+        assert!(start.elapsed() < limit, "timed out: {why}");
         thread::sleep(Duration::from_millis(10))
     }
 }
@@ -44,7 +44,7 @@ impl Drop for Server<'_> {
     }
 }
 fn socket(h: &Home) -> PathBuf {
-    h.path("r.sock")
+    h.socket("resident/r.sock")
 }
 fn server(h: &Home) -> Server<'_> {
     server_with(h, &[])

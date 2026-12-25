@@ -25,7 +25,7 @@ fn tool(d: &Lab) -> Command {
         .env("HOME", &**d)
         .env("TMPDIR", &**d)
         .env("ROCA_VECTOR_OFFLINE", "1")
-        .env("ROCA_VECTOR_RESIDENT_SOCKET", d.join("s"))
+        .env("ROCA_VECTOR_RESIDENT_SOCKET", d.socket("s"))
         .env("ROCA_VECTOR_ROCA_BINARY", env!("CARGO_BIN_EXE_roca"));
     c
 }
@@ -294,7 +294,7 @@ fn TestQueryWithoutRegistryUsesStandaloneFallback() {
             .unwrap(),
         "needs federated sidecars",
     );
-    assert!(!d.join("s").exists());
+    assert!(!d.socket("s").exists());
 }
 
 #[test]
@@ -325,7 +325,9 @@ impl Drop for Server {
 fn launch(d: &Lab) -> Server {
     Server(
         tool(d)
-            .args(["_resident", "--listen", "s", "--idle", "450ms"])
+            .args(["_resident", "--listen"])
+            .arg(d.socket("s"))
+            .args(["--idle", "450ms"])
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .spawn()
@@ -335,7 +337,7 @@ fn launch(d: &Lab) -> Server {
 fn open(d: &Lab) -> BufReader<UnixStream> {
     let start = Instant::now();
     let sock = loop {
-        if let Ok(c) = UnixStream::connect(d.join("s")) {
+        if let Ok(c) = UnixStream::connect(d.socket("s")) {
             break c;
         }
         assert!(start.elapsed() < Duration::from_secs(10));
@@ -374,7 +376,7 @@ fn TestListenResidentSocketLeavesALiveResidentAlone() {
 #[test]
 fn TestListenResidentSocketReplacesAStaleSocket() {
     let d = Lab::new();
-    let path = d.join("s");
+    let path = d.socket("s");
     drop(UnixListener::bind(&path).unwrap());
     // Other tests may be forking between bind and close. Wait for the
     // socket to become stale before starting the replacement.
@@ -383,7 +385,7 @@ fn TestListenResidentSocketReplacesAStaleSocket() {
         assert!(started.elapsed() < Duration::from_secs(3));
         thread::sleep(Duration::from_millis(10));
     }
-    fs::set_permissions(d.join("s"), fs::Permissions::from_mode(0o600)).unwrap();
+    fs::set_permissions(d.socket("s"), fs::Permissions::from_mode(0o600)).unwrap();
     let _server = launch(&d);
     let _reader = open(&d);
 }
@@ -393,7 +395,7 @@ fn TestListeningResidentExitsAfterIdleWithNoClients() {
     let d = Lab::new();
     let mut server = launch(&d);
     finished(&mut server);
-    assert!(!d.join("s").exists());
+    assert!(!d.socket("s").exists());
 }
 
 #[test]
@@ -425,7 +427,7 @@ fn TestListeningResidentAnswersTwoClients() {
 }
 fn fake_resident(d: &Lab) -> thread::JoinHandle<()> {
     fs::set_permissions(&**d, fs::Permissions::from_mode(0o700)).unwrap();
-    let path = d.join("s");
+    let path = d.socket("s");
     let server = UnixListener::bind(&path).unwrap();
     fs::set_permissions(path, fs::Permissions::from_mode(0o600)).unwrap();
     server.set_nonblocking(true).unwrap();
@@ -482,12 +484,12 @@ fn TestQueryUsesAListeningResidentWithoutLoadingTheEmbedder() {
 #[test]
 fn TestQueryReplacesAStaleResidentSocket() {
     let d = Lab::new();
-    drop(UnixListener::bind(d.join("s")).unwrap());
-    fs::set_permissions(d.join("s"), fs::Permissions::from_mode(0o600)).unwrap();
+    drop(UnixListener::bind(d.socket("s")).unwrap());
+    fs::set_permissions(d.socket("s"), fs::Permissions::from_mode(0o600)).unwrap();
     let mut s = launch(&d);
     drop(open(&d));
     finished(&mut s);
-    assert!(!d.join("s").exists());
+    assert!(!d.socket("s").exists());
 }
 fn peak(text: &str) -> Option<u64> {
     for line in text.lines() {

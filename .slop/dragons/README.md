@@ -6,9 +6,10 @@ The shape matches [slopslint#4](https://github.com/thellmwhisperer/slopslint/iss
 fields (`intent`, `what_was_built`, `justifying_sentence`, `source`, `cost`),
 plus `rule` and `forbid`.
 
-Until slopslint lands that category, `make slop` runs
-`scripts/check-dragons.sh`. A `removed` record whose `forbid` path, symbol or
-string is present in the tree fails the gate. `accepted` records are
+Until slopslint lands that category, `cargo test` (and so `make test`) runs
+the dependency-free `TestRemovedDragons` in `tests/port/dragons.rs`. A
+`removed` record whose `forbid` path, symbol or string is present in the tree
+fails the gate. `accepted` records are
 documented and still in the product; later wave tickets flip them to
 `removed` only when the forbid is actually gone.
 
@@ -16,9 +17,10 @@ documented and still in the product; later wave tickets flip them to
 matching paths; `**` crosses directory boundaries (D1 scopes published-binary
 lookups to internal test files). Unscoped literals keep their global scope.
 
-The gate uses the Ruby safe YAML decoder, including quoted escapes and inline
-lists. Every removed record must have a non-empty forbid. It scans Git-tracked
-files in the source/fixture roots declared once in `scripts/check-dragons.rb`, including
+The gate reads the YAML subset the registry uses: plain, single- and
+double-quoted scalars with escapes, block lists and inline lists. Every removed
+record must have a non-empty forbid. It scans Git-tracked
+files in the source/fixture roots declared once in `tests/port/dragons.rs`, including
 Makefile and extensionless sources. The register and dive evidence documents
 are outside that product scope; a source directory named `dragons` is still
 checked. There is no scan-root argument. The synthetic test executes the same
