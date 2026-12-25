@@ -451,7 +451,7 @@ fn translated(e: rusqlite::Error, sql: &str, tables: &[Table]) -> String {
     };
     let msg = raw.as_str();
     if let Some(t) = msg.strip_prefix("no such table: ") {
-        return format!("no such table: {t:?} is not a table this query can read");
+        return unreadable(t);
     }
     if let Some(t) = msg.strip_prefix("no such column: ") {
         let column = t.trim_matches(['"', '\'']);
@@ -550,7 +550,7 @@ fn validate(conn: &Connection, names: &[String], sql: &str) -> Result<Vec<Table>
                 else if std::mem::take(&mut state.pending_match) && (!t.eq_ignore_ascii_case(c)||!indexes.iter().any(|(s,n)|s==schema&&n==t)){
                     if c.contains('.') {format!("MATCH takes the bare FTS table name: FROM {schema}.{t} WHERE {t} MATCH '...'")}
                     else {"MATCH is allowed only on a declared FTS5 table".into()}
-                } else if hidden(t) || internal.iter().any(|(s,n)|s==schema && n==t) {format!("no such table: {t:?} is not a table this query can read")}
+                } else if hidden(t) || internal.iter().any(|(s,n)|s==schema && n==t) {unreadable(t)}
                 else{return Authorization::Allow}
             }
             AuthAction::Function{function_name:f} if include_str!("../assets/functions.txt").lines().any(|s|s.eq_ignore_ascii_case(f))=>{
@@ -575,7 +575,71 @@ fn validate(conn: &Connection, names: &[String], sql: &str) -> Result<Vec<Table>
     if !stmt.readonly() {
         return Err("Only SELECT statements are allowed".into());
     }
+    guard_views(conn, names, sql)?;
     Ok(tables)
+}
+
+fn unreadable(table: &str) -> String {
+    format!("no such table: {table:?} is not a table this query can read")
+}
+
+// The gate sees a declared view as a plain table. Only the live schema knows
+// what the view reads, so compile the statement there too. The authorizer
+// stays on the connection: SQLite asks again if the schema changes and it
+// recompiles the statement before reading.
+fn guard_views(conn: &Connection, names: &[String], sql: &str) -> Result<(), String> {
+    let mut undeclared = std::collections::BTreeMap::new();
+    for name in names {
+        let Some(declared) = db::attached_tables(conn, name)? else {
+            continue;
+        };
+        let mut objects = conn
+            .prepare(&format!(
+                "SELECT name FROM {}.sqlite_schema WHERE type IN ('table','view')",
+                ident(name)
+            ))
+            .map_err(err)?;
+        let hidden = objects
+            .query_map([], |r| r.get::<_, String>(0))
+            .map_err(err)?
+            .filter(|t| !t.as_ref().is_ok_and(|t| declared.contains(t)))
+            .map(|t| t.map(|t| t.to_ascii_lowercase()))
+            .collect::<Result<std::collections::BTreeSet<_>, _>>()
+            .map_err(err)?;
+        undeclared.insert(name.clone(), hidden);
+    }
+    if undeclared.is_empty() {
+        return Ok(());
+    }
+    let denial = Arc::new(Mutex::new(None));
+    let refused = denial.clone();
+    conn.authorizer(Some(move |ctx: AuthContext<'_>| {
+        // FTS5 reads its own shadow tables by column and outside any view. A
+        // table read for its rows alone has no column, and SQLite may report
+        // it without its view.
+        if let AuthAction::Read {
+            table_name: table,
+            column_name: column,
+        } = ctx.action
+            && (ctx.accessor.is_some() || column.is_empty())
+            && let Some(tables) = ctx.database_name.and_then(|s| undeclared.get(s))
+        {
+            let key = table.to_ascii_lowercase();
+            if key.starts_with("sqlite_") || tables.contains(&key) {
+                refused
+                    .lock()
+                    .unwrap()
+                    .get_or_insert_with(|| unreadable(table));
+                return Authorization::Deny;
+            }
+        }
+        Authorization::Allow
+    }))
+    .map_err(err)?;
+    // Any other failure to compile is reported by the stage that reads.
+    let _ = conn.prepare(sql);
+    let reason = denial.lock().unwrap().take();
+    reason.map_or(Ok(()), Err)
 }
 
 fn provenance(sql: &str, names: &[String], tables: &[Table], sources: &[String]) -> String {

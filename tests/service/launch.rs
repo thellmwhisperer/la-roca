@@ -253,6 +253,44 @@ fn TestExecRefusesAnUnqualifiedTableSharedByAttachedPlugins() {
     assert_eq!(h.json(&["exec", "SELECT 1 AS n"])["rows"][0]["n"], 1)
 }
 #[test]
+fn TestExecRefusesADeclaredViewOverAnUndeclaredTable() {
+    let h = Home::new();
+    h.write(
+        ".roca/plugins/synthetic/semantic.yaml",
+        "version: 1\ndescription: Synthetic records.\nquestions: [Which records exist?]\ntables:\n  - name: records\n    description: One record.\n    columns: [id, value]\n  - name: open_view\n    description: Declared rows.\n    columns: [value]\n  - name: leaking_view\n    description: Undeclared rows.\n    columns: [secret]\n",
+    );
+    Connection::open(h.data("plugins/synthetic/records.db"))
+        .unwrap()
+        .execute_batch(
+            "CREATE TABLE records(id INTEGER PRIMARY KEY,value TEXT);
+             INSERT INTO records VALUES(1,'cobalt');
+             CREATE TABLE private(secret TEXT);
+             INSERT INTO private VALUES('synthetic secret');
+             CREATE VIEW open_view AS SELECT value FROM records;
+             CREATE VIEW leaking_view AS SELECT secret FROM private;",
+        )
+        .unwrap();
+    for (q, table) in [
+        ("SELECT secret FROM plugin_synthetic.private", "private"),
+        (
+            "SELECT secret FROM plugin_synthetic.leaking_view",
+            "private",
+        ),
+        (
+            "SELECT block FROM plugin_roca_corpus.exchanges_fts_data",
+            "exchanges_fts_data",
+        ),
+    ] {
+        let e = h.bad(&["exec", q]);
+        has(&e, &[table, "is not a table this query can read"]);
+        assert!(!e.contains("synthetic secret"), "{e}");
+        assert_eq!(audit(&h)["error_type"], "invalid_sql", "{q}")
+    }
+    let v = h.json(&["exec", "SELECT value FROM plugin_synthetic.open_view"]);
+    assert_eq!(v["row_count"], 1);
+    assert_eq!(v["rows"][0]["value"], "cobalt")
+}
+#[test]
 fn TestExecLegacyIDExpansionStaysInTheOpsQueryScope() {
     let h = Home::new();
     h.ops().execute_batch("INSERT INTO memories(id,layer,content,origin,legacy_id) VALUES(42,'discovery','synthetic scoped legacy id','agent',1152921504606853945)").unwrap();
