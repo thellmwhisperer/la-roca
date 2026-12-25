@@ -20,11 +20,7 @@ pub fn report(p: &Paths, ro: bool, max_rows: usize) -> Result<Value, String> {
     } else if p.ops.is_file() {
         // The operational registry can own custom layers before the
         // operator moves the memories themselves to the ops database.
-        con.execute(
-            "ATTACH ? AS health_registry",
-            [crate::readonly::ro_uri(&p.ops)],
-        )
-        .map_err(err)?;
+        db::attach_reader(&con, &p.ops, "health_registry", ro).map_err(err)?;
         "health_registry.layers"
     } else {
         "main.layers"
