@@ -7,7 +7,7 @@ use super::{
     status::{self, fingerprint, strings},
 };
 use roca::platform::fs::{MetadataExt, OpenOptionsExt};
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
 use serde_json::{Value as V, json};
 use sha2::{Digest, Sha256};
 use std::{
@@ -305,6 +305,22 @@ pub(super) fn counts(
 ) -> V {
     json!({"sources_walked":walked,"added":added,"updated":updated,"removed":removed,"unchanged":unchanged,"sources":sources,"chunks":chunks})
 }
+// A closed WAL database has no -wal file, and ro_uri then opens it immutable,
+// without locks. Hold one mode=ro connection for the whole pass: it brings the
+// WAL into being and keeps a writer from removing it on close, so each later
+// reader gets its own WAL snapshot. It holds no transaction, so checkpoints
+// still run. None means that the source cannot be read while it is written.
+fn hold_wal(path: &Path, row: &V) -> Option<Connection> {
+    if row["plugin"] != "roca-corpus" {
+        return None;
+    }
+    let db = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY).ok()?;
+    db.busy_timeout(std::time::Duration::from_secs(2)).ok()?;
+    db.query_row("SELECT count(*) FROM sqlite_schema", [], |_| Ok(()))
+        .ok()?;
+    let mode: String = db.query_row("PRAGMA journal_mode", [], |r| r.get(0)).ok()?;
+    (mode == "wal" && status::suffixed(path, "-wal").exists()).then_some(db)
+}
 fn metadata(conn: &Connection, key: &str) -> Result<String> {
     Ok(conn
         .query_row("SELECT value FROM meta WHERE key=?", [key], |r| r.get(0))
@@ -377,6 +393,7 @@ fn scan(
     if side.is_symlink() {
         return Err("vector sidecar must be a regular file".into());
     }
+    let held = hold_wal(&path, row);
     let before = status::marker(&path).ok_or("cannot stat vector source")?;
     let contract = status::contract(row);
     let mut conn = Connection::open(&side)?;
@@ -631,21 +648,26 @@ fn scan(
         )?;
     }
     frontier.save(&tx)?;
-    let main = stamp(&path)?;
+    // Stamp the WAL first. Closing the main file in stamp drops this process's
+    // POSIX locks on it, and a closing writer may then remove the WAL.
     let wal = status::suffixed(&path, "-wal");
     let wal = if wal.exists() {
         stamp(&wal)?
     } else {
         "none".into()
     };
+    let main = stamp(&path)?;
     let after = status::marker(&path).ok_or("cannot stat vector source")?;
-    if before != after {
+    // Every read came after `before`, so sealing with it is always safe: a
+    // write during the pass leaves the status outdated, and the frontier saved
+    // above makes the next delta visit it.
+    if before != after && held.is_none() {
         return Err("vector source changed during ingest".into());
     }
     let fp = format!("{main}:wal:{wal}:parser:declared-surfaces-v2:{contract}");
     for (key, value) in [
-        ("source_marker", &after),
-        ("completed_generation", &after),
+        ("source_marker", &before),
+        ("completed_generation", &before),
         ("source_fingerprint", &fp),
         ("completed_sources", &stats[5].to_string()),
         ("completed_chunks", &stats[6].to_string()),
