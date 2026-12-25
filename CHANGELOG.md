@@ -24,6 +24,16 @@ Most users need to do nothing: an already signed-in Codex or Claude CLI is detec
 
 The bootstrap JSON field `external_credential` is now named `command_transport`; it reports that the selected model runs through a local agent CLI without implying that La Roca owns authentication.
 
+## [1.97.4](https://github.com/thellmwhisperer/la-roca/compare/v1.97.3...v1.97.4) (2026-12-25)
+
+
+### Bug Fixes
+
+* **db:** read committed rows through linked databases and survive a writer closing its log ([#829](https://github.com/thellmwhisperer/la-roca/issues/829)) ([4acf65c](https://github.com/thellmwhisperer/la-roca/commit/4acf65cc8b94f3afe32c5994c67e64c8403217ed))
+* **ingest:** keep both sessions that share the same envelope ([#828](https://github.com/thellmwhisperer/la-roca/issues/828)) ([5cdd070](https://github.com/thellmwhisperer/la-roca/commit/5cdd070d9d9496381a9515c7fa8304dc55cad261))
+* **mcp:** read-only resident finds rows committed after its first query ([#831](https://github.com/thellmwhisperer/la-roca/issues/831)) ([80c60ec](https://github.com/thellmwhisperer/la-roca/commit/80c60ec7f162e761a2ec1181a06c38d0085fad5b))
+* **sql:** refuse declared plugin views that read undeclared tables ([#830](https://github.com/thellmwhisperer/la-roca/issues/830)) ([22de33e](https://github.com/thellmwhisperer/la-roca/commit/22de33ec13c0bf3e1bf5d998f81184c0f634a4e0))
+
 ## [1.97.3](https://github.com/thellmwhisperer/la-roca/compare/v1.97.2...v1.97.3) (2026-12-25)
 
 
