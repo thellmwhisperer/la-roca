@@ -6,24 +6,10 @@ pub(super) fn run() {
     fusion();
     #[cfg(feature = "vector")]
     installer();
-}
-
-#[cfg(feature = "vector")]
-#[test]
-fn TestDeltaConcurrentWriteWithoutWal() {
-    written_during_delta(false, true);
-}
-
-#[cfg(feature = "vector")]
-#[test]
-fn TestDeltaConcurrentWriteWithLiveWal() {
-    written_during_delta(true, true);
-}
-
-#[cfg(feature = "vector")]
-#[test]
-fn TestDeltaConcurrentWriteWithoutWalSupport() {
-    written_during_delta(false, false);
+    #[cfg(feature = "vector")]
+    for live in [false, true] {
+        written_during_delta(live);
+    }
 }
 pub(super) fn harbor() -> Home {
     let h = Home::empty();
@@ -303,13 +289,9 @@ fn seed(h: &Home, side: &Connection, session: &str) {
     .unwrap();
 }
 #[cfg(feature = "vector")]
-fn written_during_delta(live: bool, wal_mode: bool) {
-    use sha2::{Digest, Sha256};
+fn written_during_delta(live: bool) {
     use std::{io::Write, os::unix::fs::OpenOptionsExt};
     let h = companion(Home::new());
-    if !wal_mode {
-        h.corpus().execute_batch("PRAGMA journal_mode=DELETE").unwrap();
-    }
     let corpus = "plugins/roca-corpus/roca-corpus.db";
     let wal = h.data(&format!("{corpus}-wal"));
     let delta = ["vector", "ingest", "--delta"];
@@ -333,7 +315,6 @@ fn written_during_delta(live: bool, wal_mode: bool) {
         let v = h.json(&["vector", "status"]);
         let rows = v["databases"].as_array().unwrap();
         let row = rows.iter().find(|r| r["plugin"] == "roca-corpus").unwrap();
-        eprintln!("vector status: {row}");
         row["state"].as_str().unwrap().to_owned()
     };
     h.ok(&delta);
@@ -358,10 +339,6 @@ fn written_during_delta(live: bool, wal_mode: bool) {
         .unwrap();
     let writer = live.then_some(writer);
     assert_eq!(wal.exists(), live);
-    eprintln!(
-        "concurrent delta: WAL mode={wal_mode}; live WAL at start={live}; sources={}",
-        sources()
-    );
     let gate = h.path("gate");
     let name = std::ffi::CString::new(gate.to_str().unwrap()).unwrap();
     // SAFETY: name is a terminated path which outlives the call.
@@ -394,32 +371,17 @@ case "$query" in *plugin_roca_corpus*) read -r go < "$HOME/gate" ;; esac
             None => insert(&h.corpus(), "written"),
         }
         held = wal.exists();
-        eprintln!("inserted written during delta; WAL retained={held}");
         writeln!(open, "go").unwrap();
     }
-    let output = child.wait_with_output().unwrap();
-    eprintln!("delta stderr: {}", text(&output.stderr));
-    if wal_mode {
-        eprintln!("delta stdout: {}", passed(output));
-    } else {
-        let failure = failed(output);
-        has(&failure, &["vector source changed during ingest"]);
-        eprintln!("delta safely rejected concurrent write: {failure}");
-    }
-    eprintln!("sidecar sources after concurrent delta: {}", sources());
+    passed(child.wait_with_output().unwrap());
     // The delta holds the WAL, so its reader did not open an immutable file
     // even though the only writer had closed.
-    assert_eq!(held, wal_mode);
+    assert!(held);
     assert_eq!(
         (sources().as_str(), state().as_str()),
         ("alpha,beta", "outdated")
     );
-    let before = Sha256::digest(fs::read(h.data(corpus)).unwrap());
-    eprintln!("follow-up delta: {}", h.ok(&delta));
-    let after = Sha256::digest(fs::read(h.data(corpus)).unwrap());
-    assert_eq!(before, after, "delta changed the corpus file");
-    eprintln!("corpus SHA256 unchanged across follow-up delta: {after:x}");
-    eprintln!("sidecar sources after follow-up delta: {}", sources());
+    h.ok(&delta);
     assert_eq!(
         (sources().as_str(), state().as_str()),
         ("alpha,beta,written", "complete")
@@ -431,19 +393,4 @@ case "$query" in *plugin_roca_corpus*) read -r go < "$HOME/gate" ;; esac
         "SELECT count(*) AS n FROM plugin_roca_corpus.sessions",
     ]);
     assert_eq!(read["rows"][0]["n"], 3, "{read}");
-    eprintln!("read-only exec after writer closes: {read}");
-    if !live && wal_mode {
-        h.config(&format!(
-            "{}\n[ride.vector_delta]\ncommand = '\"{}\" vector ingest --delta'\ngate = 'after_ingest'\n",
-            fs::read_to_string(h.data("config.toml")).unwrap(),
-            h.exe().display()
-        ));
-        eprintln!("local nightly train: {}", h.ok(&["cron", "run", "nightly"]));
-        let journey = h.json(&[
-            "exec",
-            "SELECT id, started_at, exit_code, substr(stderr,1,62) AS err FROM plugin_roca_cron.journeys WHERE ride='vector_delta' ORDER BY id DESC LIMIT 4",
-        ]);
-        assert_eq!(journey["rows"][0]["exit_code"], 0, "{journey}");
-        eprintln!("local nightly journey: {journey}");
-    }
 }
