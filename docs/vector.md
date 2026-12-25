@@ -309,30 +309,24 @@ duplicate chunks. A partially rebuilt sidecar can contain multiple chunk
 generations; queries search all of them while re-embedding continues. Progress
 prints counts, rate, and ETA at batch boundaries.
 
-After any ops identifier repair described above, an ordinary full delta
-compares source file identity, size, modification and change times (including
-the WAL) with the completed sidecar's stored generation. When that marker,
-the declaration, model, and progress metadata match, and no stale ops
-identifiers remain, it skips source hashing and the row sweep. Otherwise, the worker hashes
-the database and WAL through `pkg/incrementality`; a matching fingerprint can
-still avoid the sweep. `roca vector ingest --delta --verify` bypasses the cheap
-check and hashes the source even when its marker matches. SQLite
+An unrestricted delta records the source file marker before reading and stores
+that marker as the sidecar's completed generation after indexing succeeds.
+At the end of the pass it also hashes the WAL, when present, then the database
+file. Status compares the current marker with the stored marker; the final
+hashes do not advance the completed generation past a concurrent write. SQLite
 connection-local `data_version` counters are not persisted generation evidence.
-Opening and closing the source during a pass can change its file marker. After
-the reader closes, a changed marker triggers another database-and-WAL fingerprint
-check. If the fingerprint still matches the indexed generation, the seal stores
-the new marker; otherwise it retains the earlier seal so status does not claim
-that the changed source is complete.
 
 The corpus can be written while a pass reads it. The pass holds one `mode=ro`
 connection from before its first read to its end, so SQLite keeps the WAL in
-place and every reader gets a consistent snapshot, even when no `-wal` file
-existed at the start. The pass then seals the sidecar with the marker it took
-before reading: a write during the pass leaves the corpus `outdated`, and the
-next delta visits it. For other sources, or when the WAL cannot be opened, a
-write during the pass still ends it with `vector source changed during ingest`.
+place and each reader gets its own consistent snapshot, even when no `-wal`
+file existed at the start. The held connection keeps no transaction open, so
+checkpoints can still run. A write during an unrestricted pass leaves the
+corpus `outdated`, and the next delta visits it. For other sources, or when
+the WAL cannot be held open, a changed marker during the pass still ends it
+with `vector source changed during ingest`.
 
-`--source` and `--reembed` also bypass the cheap check and perform their sweep.
+`--source` sweeps the selected table and clears the completed-generation seal;
+`--reembed` performs a full rebuild.
 When source indexing is needed, the bundled corpus can restrict the sweep using
 its [change frontier](#corpus-change-frontier). Existing chunk fingerprints decide
 added, updated, and unchanged work; a desired-versus-stored fingerprint diff
@@ -487,9 +481,9 @@ changed models or declarations, interrupted indexing, replaced journal history
 and explicit reembedding use a full pass. Declarations outside the supported
 corpus tables and columns also use the full walk. `--source` bypasses the frontier
 and sweeps the selected table, clearing the saved frontier. The next unrestricted
-pass that indexes sources establishes it with a full walk; an unchanged-generation
-skip does not establish a frontier. Database and WAL fingerprinting still follows the
-generation checks above; the frontier bounds source visits, not bytes hashed.
+pass establishes it with a full walk. Database and WAL fingerprinting still
+follows the generation checks above; the frontier bounds source visits, not
+bytes hashed.
 
 `TestCorpusChangeFrontierAppend` exercises the shared corpus writer against a
 January archive and a September append: 1 source walked, 2 chunks added and 0
