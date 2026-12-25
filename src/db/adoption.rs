@@ -220,9 +220,46 @@ fn copy_database(db: &Connection, dest: &Path) -> Res<()> {
     if dest.exists() {
         return Err(format!("a backup already exists at {dest:?}"));
     }
-    db.execute("VACUUM INTO ?", [dest.to_string_lossy()])
+    // Only a checked copy may carry the dated name. create_new makes this call
+    // the owner of the partial file, so cleanup never removes another one's.
+    let temp = dest.with_extension(format!("db.{}.partial", std::process::id()));
+    create_new(&temp)?;
+    let result = write_checked(db, &temp, dest).and_then(|_| publish(&temp, dest));
+    if result.is_err() {
+        for suffix in ["", "-wal", "-shm", "-journal"] {
+            let mut path = temp.as_os_str().to_owned();
+            path.push(suffix);
+            let _ = fs::remove_file(path);
+        }
+    }
+    result
+}
+
+fn create_new(path: &Path) -> Res<()> {
+    fs::OpenOptions::new()
+        .create_new(true)
+        .write(true)
+        .mode(0o600)
+        .open(path)
+        .map(drop)
+        .map_err(|e| format!("create the backup {path:?}: {e}"))
+}
+
+// A rename replaces its target, so claim the name first: a backup that
+// appeared during the copy is refused. Hard links would need no claim, but
+// not every filesystem has them.
+fn publish(temp: &Path, dest: &Path) -> Res<()> {
+    create_new(dest)?;
+    fs::rename(temp, dest).map_err(|e| {
+        let _ = fs::remove_file(dest);
+        format!("publish the backup {dest:?}: {e}")
+    })
+}
+
+fn write_checked(db: &Connection, temp: &Path, dest: &Path) -> Res<()> {
+    db.execute("VACUUM INTO ?", [temp.to_string_lossy()])
         .map_err(err)?;
-    let saved = connect(dest, false)?;
+    let saved = connect(temp, false)?;
     if names(&saved).map_err(err)?.contains("sessions_fts") {
         saved
             .execute_batch("INSERT INTO sessions_fts(sessions_fts) VALUES ('rebuild')")
@@ -245,7 +282,16 @@ fn copy_database(db: &Connection, dest: &Path) -> Res<()> {
             return Err(format!("verify the backup {dest:?}: changed {t} row count"));
         }
     }
-    Ok(())
+    // The rename moves the main file alone: nothing may stay in the WAL.
+    let busy = saved
+        .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |r| {
+            r.get::<_, i64>(0)
+        })
+        .map_err(err)?;
+    if busy != 0 {
+        return Err(format!("the backup {dest:?} is still in use"));
+    }
+    saved.close().map_err(|(_, e)| err(e))
 }
 
 pub(super) fn adopt(db: &Connection, p: &Paths) -> Res<Value> {

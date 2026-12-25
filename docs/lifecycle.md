@@ -94,6 +94,14 @@ it. Non-interactive automation must select a location with `--db-path`; init
 never guesses. Existing tables outside the current schema are reported and left
 intact.
 
+Before repairing an existing core schema, La Roca writes a temporary copy in
+the selected data directory's `backups/` folder. It assigns the dated
+`<db>.<UTC>.backup.db` name only after the SQLite integrity check passes and
+the row counts for `sessions`, `memories`, and `exchanges` match the source.
+If a check fails, La Roca reports the failed check, stops before repairing
+the schema, and attempts to remove the temporary copy and its SQLite sidecar
+files. It refuses to overwrite an existing backup.
+
 When init begins without a configuration, it creates `config.toml` in
 `~/.roca/` for the standard database, or next to the database selected with
 `--db-path` or `ROCA_DB_PATH`. Interactive and non-interactive init use the
