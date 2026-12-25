@@ -1,0 +1,18 @@
+schema: 1
+id: T-PONYTAIL-20261225-165553-1
+status: accepted
+category: alien_code
+title: "In attach_reader, cut strip_suffix(..).unwrap_or(&uri) and its extra binding; the standard trim_end_matches does the same in one line."
+created_at: 2026-12-25
+incident:
+  pattern: "In attach_reader, cut strip_suffix(..).unwrap_or(&uri) and its extra binding; the standard trim_end_matches does the same in one line."
+  what_went_wrong: "A coding agent wrote it and the ponytail pass cut it before delivery."
+  root_cause: "The coding agent wrote more than the issue needed."
+  rule_established: "Cut by the ponytail pass; it does not come back."
+  evidence:
+    - family: speculative_hardening
+      example: "In attach_reader, cut strip_suffix(..).unwrap_or(&uri) and its extra binding; the standard trim_end_matches does the same in one line.\nissue_sentence: Three things were needed: resolve the link before the check; look again and retry when the open fails for this reason; and, only in a command that is not `--read-only`, if it still fails open without `readonly_shm=1`, as `verified` in `src/db/bundles.rs` already does."
+      artifact: "src/db.rs"
+match:
+  family: speculative_hardening
+  artifact: "src/db.rs"

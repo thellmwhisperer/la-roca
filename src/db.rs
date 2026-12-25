@@ -206,15 +206,11 @@ pub(crate) fn attach_reader(
     path: &Path,
     name: &str,
     read_only: bool,
-) -> rusqlite::Result<()> {
-    let attach = |uri: &str| {
-        db.execute("ATTACH DATABASE ?1 AS ?2", (uri, name))
-            .map(|_| ())
-    };
+) -> rusqlite::Result<usize> {
+    let attach = |uri: &str| db.execute("ATTACH DATABASE ?1 AS ?2", (uri, name));
     match reopen(path, attach) {
         Err(e) if !read_only && log_closed(&e) => {
-            let uri = ro_uri(path);
-            attach(uri.strip_suffix("&readonly_shm=1").unwrap_or(&uri))
+            attach(ro_uri(path).trim_end_matches("&readonly_shm=1"))
         }
         result => result,
     }
@@ -417,16 +413,14 @@ fn open_prepared(
             .execute_batch(include_str!("db/schema/layers.sql"))
             .map_err(err)?;
     }
-    let attach = |path: &Path, name: &str, writable: bool| -> Res<()> {
+    let attach = |path: &Path, name: &str, writable: bool| {
         if writable && !read_only {
-            db.execute(
-                "ATTACH DATABASE ?1 AS ?2",
-                (path.to_string_lossy().as_ref(), name),
-            )
-            .map_err(err)?;
-            return Ok(());
+            let sql = "ATTACH DATABASE ?1 AS ?2";
+            db.execute(sql, (path.to_string_lossy(), name))
+        } else {
+            attach_reader(&db, path, name, read_only)
         }
-        attach_reader(&db, path, name, read_only).map_err(err)
+        .map_err(err)
     };
     if ops_served(paths, cfg)? && paths.ops.is_file() {
         attach(&paths.ops, "plugin_roca_ops", store_only)?;
