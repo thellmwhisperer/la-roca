@@ -26,7 +26,9 @@ The command is a foreground stdio shim. It forwards each MCP session to the
 one La Roca resident for that data directory; the shim owns no database handle.
 The resident shares one service and its database pools across sessions, serves
 MCP and CLI calls over a private Unix socket, and stays alive when a client pipe
-closes. Database selection follows the [serving layout](architecture.md).
+closes. A resident started with `--read-only` opens a new connection for each
+`roca query`, so it finds what other processes commit. Database selection
+follows the [serving layout](architecture.md).
 Its default socket is `<data-directory>/resident/resident.sock`, normally under
 `~/.roca`.
 If none is listening, `mcp serve` starts it and waits for readiness.
