@@ -8,7 +8,7 @@ use std::{
     env, fs,
     io::{self, Write},
     path::{Path, PathBuf},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 mod adoption;
@@ -173,14 +173,76 @@ pub(crate) fn save(path: &Path, bytes: impl AsRef<[u8]>) -> Res<()> {
 }
 
 use crate::readonly::ro_uri;
-pub fn connect(path: &Path, read_only: bool) -> Res<Connection> {
-    let mut db = if read_only {
+// How long a reader waits for a writer that is closing its log.
+const CLOSING: Duration = Duration::from_millis(150);
+// SQLite removes the log when the last writer closes. A reader that chose its
+// mode while the log existed then fails with one of these two codes.
+fn log_closed(e: &rusqlite::Error) -> bool {
+    use rusqlite::ErrorCode::{CannotOpen, ReadOnly};
+    matches!(e.sqlite_error_code(), Some(CannotOpen | ReadOnly))
+}
+// Choose the open mode again on each attempt. An immutable open does not
+// depend on the log, so its error is final.
+fn reopen<T>(path: &Path, open: impl Fn(&str) -> rusqlite::Result<T>) -> rusqlite::Result<T> {
+    let start = Instant::now();
+    loop {
+        let uri = ro_uri(path);
+        match open(&uri) {
+            Err(e)
+                if log_closed(&e)
+                    && !uri.ends_with("&immutable=1")
+                    && start.elapsed() < CLOSING =>
+            {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            result => return result,
+        }
+    }
+}
+/// Attach a database for reading. Only a command that may write next to the
+/// databases lets SQLite create the shared index when the log needs it.
+pub(crate) fn attach_reader(
+    db: &Connection,
+    path: &Path,
+    name: &str,
+    read_only: bool,
+) -> rusqlite::Result<()> {
+    let attach = |uri: &str| {
+        db.execute("ATTACH DATABASE ?1 AS ?2", (uri, name))
+            .map(|_| ())
+    };
+    match reopen(path, attach) {
+        Err(e) if !read_only && log_closed(&e) => {
+            let uri = ro_uri(path);
+            attach(uri.strip_suffix("&readonly_shm=1").unwrap_or(&uri))
+        }
+        result => result,
+    }
+}
+fn open_reader(path: &Path) -> rusqlite::Result<Connection> {
+    let open = |uri: &str| {
         Connection::open_with_flags(
-            ro_uri(path),
+            uri,
             OpenFlags::SQLITE_OPEN_READ_ONLY
                 | OpenFlags::SQLITE_OPEN_URI
                 | OpenFlags::SQLITE_OPEN_NO_MUTEX,
         )
+    };
+    // SQLite opens the log at the first read, and keeps it from then on. Any
+    // other error stays for the caller's own first read to report.
+    reopen(path, |uri| {
+        let db = open(uri)?;
+        db.busy_timeout(CLOSING)?;
+        match db.query_row("SELECT count(*) FROM sqlite_schema", [], |_| Ok(())) {
+            Err(e) if log_closed(&e) => Err(e),
+            _ => Ok(db),
+        }
+    })
+    .or_else(|_| open(&ro_uri(path)))
+}
+pub fn connect(path: &Path, read_only: bool) -> Res<Connection> {
+    let mut db = if read_only {
+        open_reader(path)
     } else {
         Connection::open(path)
     }
@@ -259,8 +321,7 @@ pub fn open_sql(paths: &Paths, read_only: bool, statement: &str) -> Res<Connecti
     {
         // Only the registry belongs to ops in a legacy home. Snapshot it
         // per reader so the rest of ops stays outside the SQL inventory.
-        db.execute("ATTACH DATABASE ? AS layer_owner", [ro_uri(&paths.ops)])
-            .map_err(err)?;
+        attach_reader(&db, &paths.ops, "layer_owner", read_only).map_err(err)?;
         db.execute_batch(
             "PRAGMA query_only=OFF;
              CREATE TEMP TABLE layers AS SELECT * FROM layer_owner.layers;
@@ -357,14 +418,15 @@ fn open_prepared(
             .map_err(err)?;
     }
     let attach = |path: &Path, name: &str, writable: bool| -> Res<()> {
-        let uri = if writable && !read_only {
-            path.to_string_lossy().to_string()
-        } else {
-            ro_uri(path)
-        };
-        db.execute("ATTACH DATABASE ?1 AS ?2", (&uri, name))
+        if writable && !read_only {
+            db.execute(
+                "ATTACH DATABASE ?1 AS ?2",
+                (path.to_string_lossy().as_ref(), name),
+            )
             .map_err(err)?;
-        Ok(())
+            return Ok(());
+        }
+        attach_reader(&db, path, name, read_only).map_err(err)
     };
     if ops_served(paths, cfg)? && paths.ops.is_file() {
         attach(&paths.ops, "plugin_roca_ops", store_only)?;
