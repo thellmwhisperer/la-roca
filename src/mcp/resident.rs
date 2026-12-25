@@ -126,6 +126,11 @@ pub(crate) fn call(p: &Paths, op: &str, args: &Value) -> Option<Result<Value>> {
 }
 impl Resident {
     pub(super) fn search(&self, c: &Invocation, ro: bool) -> Result<Value> {
+        // Without a writer here, a database can have no WAL and open immutable.
+        // Such a connection never sees later commits, so do not keep it.
+        if self.ro {
+            return search::query_on(c, &self.p, &db::open_search(&self.p, ro)?, ro);
+        }
         let mut readers = self.readers.lock().map_err(err)?;
         if !readers.contains_key(&self.p.db) {
             readers.insert(self.p.db.clone(), db::open_search(&self.p, ro)?);
@@ -133,16 +138,14 @@ impl Resident {
         let out = search::query_on(c, &self.p, &readers[&self.p.db], ro)?;
         // Keep the reader for each plugin supplying hits open for this
         // resident's lifetime, just as the individual plugin stores do.
-        if !self.ro {
-            for hit in out["hits"].as_array().into_iter().flatten() {
-                let path = match string(&hit["database"]) {
-                    "ops" => &self.p.ops,
-                    "corpus" => &self.p.corpus,
-                    _ => continue,
-                };
-                if !readers.contains_key(path) {
-                    readers.insert(path.clone(), db::connect(path, true)?);
-                }
+        for hit in out["hits"].as_array().into_iter().flatten() {
+            let path = match string(&hit["database"]) {
+                "ops" => &self.p.ops,
+                "corpus" => &self.p.corpus,
+                _ => continue,
+            };
+            if !readers.contains_key(path) {
+                readers.insert(path.clone(), db::connect(path, true)?);
             }
         }
         Ok(out)

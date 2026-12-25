@@ -1,0 +1,18 @@
+schema: 1
+id: T-PONYTAIL-20261225-165553-3
+status: accepted
+category: alien_code
+title: "In the attach closure of open_prepared, cut the early return, the as_ref() call and the duplicated map_err; a single if/else with one map_err replaces them."
+created_at: 2026-12-25
+incident:
+  pattern: "In the attach closure of open_prepared, cut the early return, the as_ref() call and the duplicated map_err; a single if/else with one map_err replaces them."
+  what_went_wrong: "A coding agent wrote it and the ponytail pass cut it before delivery."
+  root_cause: "The coding agent wrote more than the issue needed."
+  rule_established: "Cut by the ponytail pass; it does not come back."
+  evidence:
+    - family: format_churn
+      example: "In the attach closure of open_prepared, cut the early return, the as_ref() call and the duplicated map_err; a single if/else with one map_err replaces them."
+      artifact: "src/db.rs"
+match:
+  family: format_churn
+  artifact: "src/db.rs"

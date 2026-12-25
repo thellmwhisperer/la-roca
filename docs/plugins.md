@@ -419,6 +419,10 @@ plugin is drift on the declared side — a declared table missing from the
 database, or a declared column list that no longer matches — because an
 answer built on that declaration would be built on a lie.
 
+A declared view may read only declared tables of its own database. A query over
+a view that reads an undeclared table, directly or through another view, is
+refused with the same error as naming that table.
+
 ### Vector fragments
 
 The optional `vector` fragment is opt-in at column granularity. Each entry

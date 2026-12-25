@@ -242,3 +242,167 @@ fn TestHealthRemedyRoundTripClearsASeededLabHome() {
     assert_eq!(h.count(CORE,"SELECT count(*) FROM memories WHERE layer='handover' OR content IN ('test metadata fixture','test agent fixture') OR supersedes NOT IN (SELECT id FROM memories)"),0);
     assert_eq!(h.count(CORE,"SELECT count(*) FROM memories WHERE content IN ('unknown layer fixture','second unknown layer fixture')"),2);
 }
+const COUNT_OPS: &str = "SELECT count(*) AS n FROM plugin_roca_ops.memories";
+#[cfg(unix)]
+#[test]
+fn TestExecReadsCommittedRowsThroughALinkedDatabase() {
+    let h = Home::ready();
+    let real = h.mkdir("elsewhere").join("ops.db");
+    fs::rename(h.path(OPS), &real).unwrap();
+    std::os::unix::fs::symlink(&real, h.path(OPS)).unwrap();
+    // The first row is in the database file and the second only in the log,
+    // which SQLite keeps next to the real file while the writer stays open.
+    let writer = h.db(OPS);
+    let insert = "INSERT INTO memories(layer,content,origin) VALUES('project','linked','agent')";
+    writer.execute_batch(insert).unwrap();
+    writer
+        .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()))
+        .unwrap();
+    writer.execute_batch(insert).unwrap();
+    assert!(h.path("elsewhere/ops.db-wal").metadata().unwrap().len() > 0);
+    assert_eq!(h.query(COUNT_OPS)["rows"][0]["n"], 2);
+    let strict = h.json(&["--read-only", "exec", COUNT_OPS]);
+    assert_eq!(strict["rows"][0]["n"], 2);
+}
+#[test]
+fn TestReadersSurviveAWriterClosingItsLog() {
+    let h = Home::ready();
+    let done = std::sync::atomic::AtomicBool::new(false);
+    let (failed, stored) = std::thread::scope(|s| {
+        let writer = s.spawn(|| {
+            let mut stored = 0;
+            while !done.load(Ordering::Relaxed) {
+                let args = ["store", "--layer", "project", "--content", "busy writer"];
+                let o = h.cmd(&args).args(["--origin", "agent"]).output().unwrap();
+                if !o.status.success() {
+                    return Err(stderr(&o));
+                }
+                stored += 1;
+            }
+            Ok(stored)
+        });
+        let readers: Vec<_> = (0..4)
+            .map(|_| {
+                s.spawn(|| {
+                    (0..100)
+                        .map(|_| h.run(&["exec", COUNT_OPS]))
+                        .filter(|o| !o.status.success())
+                        .map(|o| stderr(&o))
+                        .collect::<Vec<_>>()
+                })
+            })
+            .collect();
+        let failed: Vec<_> = readers.into_iter().map(|r| r.join()).collect();
+        done.store(true, Ordering::Relaxed);
+        (failed, writer.join().unwrap())
+    });
+    let failed: Vec<_> = failed.into_iter().flat_map(Result::unwrap).collect();
+    assert_eq!(
+        failed,
+        Vec::<String>::new(),
+        "{} of 400 reads",
+        failed.len()
+    );
+    assert!(stored.unwrap() > 0);
+}
+// Leave the row that `insert` commits in a log without its shared index.
+fn left_log(h: &Home, db: &str, insert: &str) -> (PathBuf, PathBuf) {
+    h.ok(&["cron", "list"]);
+    let [log, index] = ["-wal", "-shm"].map(|s| h.path(&format!("{db}{s}")));
+    let writer = h.db(db);
+    writer.execute_batch("PRAGMA journal_mode=WAL").unwrap();
+    writer.execute_batch(insert).unwrap();
+    let (data, frames) = (fs::read(h.path(db)).unwrap(), fs::read(&log).unwrap());
+    drop(writer);
+    h.file(db, data);
+    fs::write(&log, frames).unwrap();
+    assert!(log.metadata().unwrap().len() > 0 && !index.exists());
+    (log, index)
+}
+const CRON_ROW: &str = "INSERT INTO legacy_runs VALUES('left in the log','{}')";
+const OPS_ROW: &str =
+    "INSERT INTO memories(layer,content,origin) VALUES('project','left in the log','agent')";
+const COUNT_CRON: &str = "SELECT count(*) AS n FROM plugin_roca_cron.legacy_runs";
+#[test]
+fn TestOnlyAWritableCommandCreatesTheSharedIndexOfALeftLog() {
+    let h = Home::ready();
+    // Cron is attached on demand, so no other step of exec opens it first.
+    let (_, index) = left_log(&h, CRON, CRON_ROW);
+    let start = std::time::Instant::now();
+    let error = h.err(&["--read-only", "exec", COUNT_CRON]);
+    assert!(start.elapsed() < std::time::Duration::from_secs(1));
+    has(&error, &["unable to open database file"]);
+    assert!(!index.exists());
+    assert_eq!(h.query(COUNT_CRON)["rows"][0]["n"], 1);
+    left_log(&h, OPS, OPS_ROW);
+    assert_eq!(h.query(COUNT_OPS)["rows"][0]["n"], 1);
+}
+#[test]
+fn TestReadOnlyExecReadsPastAnEmptyLogWithoutItsIndex() {
+    let h = Home::ready();
+    let (log, index) = left_log(&h, CRON, CRON_ROW);
+    fs::write(&log, "").unwrap();
+    let answer = h.json(&["--read-only", "exec", COUNT_CRON]);
+    assert_eq!(answer["rows"][0]["n"], 0);
+    assert_eq!(log.metadata().unwrap().len(), 0);
+    assert!(!index.exists());
+}
+#[cfg(unix)]
+#[test]
+fn TestADatabaseThatCannotBeOpenedStillFailsWithinASecond() {
+    // SQLite does not follow a link in place of the shared index, so with
+    // frames in the log no open mode works.
+    for (db, row, sql) in [(CRON, CRON_ROW, COUNT_CRON), (OPS, OPS_ROW, COUNT_OPS)] {
+        let h = Home::ready();
+        left_log(&h, db, row);
+        std::os::unix::fs::symlink("nowhere", h.path(&format!("{db}-shm"))).unwrap();
+        for args in [&["exec", sql][..], &["--read-only", "exec", sql]] {
+            let start = std::time::Instant::now();
+            let error = h.err(args);
+            let elapsed = start.elapsed();
+            has(&error, &["unable to open database file"]);
+            assert!(elapsed < std::time::Duration::from_secs(1), "{elapsed:?}");
+        }
+    }
+}
+#[test]
+fn TestExecReadsALayerStillInTheLogWhileOpsIsOff() {
+    let h = Home::ready();
+    h.file(CONFIG, CORE_FEATURES);
+    let writer = h.db(OPS);
+    writer
+        .execute_batch(
+            "INSERT INTO layers(name,description,schema_file) VALUES('in-the-log','d','s')",
+        )
+        .unwrap();
+    let sql = "SELECT count(*) AS n FROM layers WHERE name='in-the-log'";
+    assert_eq!(h.query(sql)["rows"][0]["n"], 1);
+}
+#[test]
+fn TestAReadOnlyReaderLooksAgainWhenTheLogGoesAway() {
+    let h = Home::ready();
+    let (log, _) = left_log(&h, CRON, CRON_ROW);
+    let frames = fs::read(&log).unwrap();
+    // While the log is there without its index the open fails; without the
+    // log it works. One look per command fails in many of these 40 reads.
+    let done = std::sync::atomic::AtomicBool::new(false);
+    let failed: Vec<_> = std::thread::scope(|s| {
+        s.spawn(|| {
+            while !done.load(Ordering::Relaxed) {
+                let next = h.file("next-wal", &frames);
+                let _ = fs::rename(next, &log).and_then(|_| fs::remove_file(&log));
+            }
+        });
+        let reads: Vec<_> = (0..40)
+            .map(|_| h.cmd(&["--read-only", "exec", COUNT_CRON]).output())
+            .collect();
+        done.store(true, Ordering::Relaxed);
+        reads
+            .into_iter()
+            .map(Result::unwrap)
+            .filter(|o| !o.status.success())
+            .map(|o| stderr(&o))
+            .collect()
+    });
+    assert_eq!(failed, Vec::<String>::new());
+}

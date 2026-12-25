@@ -247,15 +247,15 @@ fn collision(agent: &'static str, first: &str, second: &str, title: &str, projec
         write(&db, agent, "external", ses);
     }
     assert_eq!(count(&db, "sessions"), 2);
-    for (id, expected) in [(first, Some("/synthetic/demo".to_string())), (second, None)] {
+    for id in [first, second] {
         assert_eq!(
             db.query_row(
                 "SELECT json_extract(metadata,'$.cwd') FROM sessions WHERE session_id=?",
                 [id],
-                |r| r.get::<_, Option<String>>(0)
+                |r| r.get::<_, String>(0)
             )
             .unwrap(),
-            expected
+            "/synthetic/demo"
         );
     }
 }

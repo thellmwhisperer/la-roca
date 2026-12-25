@@ -638,7 +638,11 @@ independently of the plugin tree. See [Plugins](plugins.md#scheduled-rides).
 
 Read-only commands open the live SQLite file with `mode=ro` and `query_only`.
 They do not copy the database. WAL read marks in the `-shm` file are ordinary
-SQLite reader traffic, not a copy of the store.
+SQLite reader traffic, not a copy of the store. A database behind a symbolic
+link is judged by the files next to the real database. A reader that loses a
+race with a writer closing its WAL looks again for up to 150 ms. Only a command
+without `--read-only` may then let SQLite create the shared index file; a
+`--read-only` command keeps its error and writes nothing next to the databases.
 
 Older binaries copied each database into `roca-read-only-snapshot-*` directories
 under the process temp root and left them behind when a run was killed.

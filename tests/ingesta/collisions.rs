@@ -31,9 +31,10 @@ fn TestIngestHookOnlyTranscriptAfterEmptyTranscriptSameProject() {
 "#);
     ok(&h.ingest(), 1);
 }
-fn collide(body: &str) -> (Home, Value, bool) {
+fn collide(body: &str, fault: &str) -> (Home, Value, bool) {
     let h = Home::new();
     h.init();
+    h.corpus().execute_batch(fault).unwrap();
     h.file(FIRST, body);
     h.file(SECOND, body);
     let dir = ".grok/sessions/%2Fw%2Fdemo/22222222-3333-4444-5555-666666666666";
@@ -57,15 +58,22 @@ fn collide(body: &str) -> (Home, Value, bool) {
 }
 #[test]
 fn TestAMetadataPayloadCollisionDoesNotAbortLaterSources() {
-    let (h, r, success) =
-        collide(&BODY.replacen(r#""type":"user""#, r#""type":"user","cwd":"/w/demo""#, 1));
+    let (h, r, success) = collide(
+        &BODY.replacen(r#""type":"user""#, r#""type":"user","cwd":"/w/demo""#, 1),
+        "",
+    );
     assert!(success, "{r}");
     assert!(r["write_failed"].is_null() || r["write_failed"] == 0);
     assert!(h.count("sessions") >= 3);
 }
 #[test]
 fn TestOneWriteFailureDoesNotAbortLaterSources() {
-    let (_, r, success) = collide(BODY);
+    let (_, r, success) = collide(
+        BODY,
+        "CREATE TRIGGER reject_turn BEFORE INSERT ON exchanges
+        WHEN new.session_id='99999999-8888-7777-6666-555555555555'
+        BEGIN SELECT RAISE(ABORT,'synthetic write failure'); END",
+    );
     assert!(!success, "{r}");
     assert_eq!(r["write_failed"], 1);
     assert_eq!(r["errors"], 1);
@@ -77,6 +85,172 @@ fn TestOneWriteFailureDoesNotAbortLaterSources() {
             .iter()
             .any(|item| item["reason"] == "write failed")
     );
+}
+fn transcript(cwd: &str, end: &str, question: &str, answer: &str) -> String {
+    format!(
+        r#"{{"type":"user","timestamp":"2026-08-01T10:00:00Z",{cwd}"message":{{"content":"{question}"}}}}
+{{"type":"assistant","timestamp":"{end}","message":{{"content":[{{"type":"text","text":"{answer}"}}]}}}}
+"#
+    )
+}
+fn turns(h: &Home) -> Vec<String> {
+    h.column("SELECT session_id||'|'||human_text||'|'||agent_text FROM exchanges ORDER BY session_id,exchange_number")
+}
+fn cwds(h: &Home) -> Vec<String> {
+    h.column("SELECT session_id||'|'||coalesce(json_extract(metadata,'$.cwd'),'none')||'|'||coalesce(json_extract(metadata,'$.session_id'),'none') FROM sessions ORDER BY session_id")
+}
+#[test]
+fn TestTwoSessionsWithTheSameEnvelopeBothLand() {
+    for (cwd, stored) in [("", "none"), (r#""cwd":"/w/demo","#, "/w/demo")] {
+        let h = Home::new();
+        h.init();
+        let end = "2026-08-01T10:00:01Z";
+        h.file(
+            FIRST,
+            transcript(cwd, end, "first question", "first answer"),
+        );
+        h.file(
+            SECOND,
+            transcript(cwd, end, "second question", "second answer"),
+        );
+        ok(&h.ingest(), 2);
+        // Files unchanged, then every file read again.
+        for files in [0, 2] {
+            assert_eq!(
+                turns(&h),
+                [
+                    "99999999-8888-7777-6666-555555555555|second question|second answer",
+                    "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee|first question|first answer",
+                ]
+            );
+            assert_eq!(
+                h.column("SELECT coalesce(json_extract(metadata,'$.cwd'),'none') FROM sessions"),
+                [stored, stored]
+            );
+            // Only the session that collided carries its own id.
+            assert_eq!(
+                h.count("sessions WHERE json_extract(metadata,'$.session_id') IS NULL"),
+                1
+            );
+            assert_eq!(
+                h.count("sessions WHERE json_extract(metadata,'$.session_id')=session_id"),
+                1
+            );
+            if files == 2 {
+                h.corpus()
+                    .execute_batch("UPDATE ingest_file_state SET fingerprint='outdated-reading'")
+                    .unwrap();
+            }
+            let again = h.ingest();
+            assert_eq!(again["files_read"].as_i64().unwrap_or(0), files);
+            assert_eq!(again["errors"], 0);
+            assert_eq!(h.count("sessions"), 2);
+            assert_eq!(h.count("exchanges"), 2);
+        }
+        let copy = h.corpus().execute_batch(
+            "INSERT INTO sessions(session_id,source_agent,source_surface,project,started_at,ended_at,duration_minutes,title,metadata,machine)
+            SELECT 'copy',source_agent,source_surface,project,started_at,ended_at,duration_minutes,title,metadata,machine FROM sessions LIMIT 1",
+        );
+        assert!(
+            copy.unwrap_err()
+                .to_string()
+                .contains("idx_sessions_exact_payload")
+        );
+    }
+}
+#[test]
+fn TestASessionThatGrowsIntoAnotherEnvelopeStillLands() {
+    let h = Home::new();
+    h.init();
+    let cwd = r#""cwd":"/w/demo","#;
+    let end = "2026-08-01T10:00:05Z";
+    h.file(
+        FIRST,
+        transcript(cwd, end, "first question", "first answer"),
+    );
+    let short = transcript(
+        cwd,
+        "2026-08-01T10:00:01Z",
+        "second question",
+        "second answer",
+    );
+    h.file(SECOND, &short);
+    ok(&h.ingest(), 2);
+    let tail = r#"{"type":"user","timestamp":"2026-08-01T10:00:04Z","cwd":"/w/demo","message":{"content":"third question"}}
+{"type":"assistant","timestamp":"2026-08-01T10:00:05Z","message":{"content":[{"type":"text","text":"third answer"}]}}
+"#;
+    h.file(SECOND, short + tail);
+    ok(&h.ingest(), 1);
+    assert_eq!(
+        turns(&h),
+        [
+            "99999999-8888-7777-6666-555555555555|second question|second answer",
+            "99999999-8888-7777-6666-555555555555|third question|third answer",
+            "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee|first question|first answer",
+        ]
+    );
+    assert_eq!(
+        cwds(&h),
+        [
+            "99999999-8888-7777-6666-555555555555|/w/demo|99999999-8888-7777-6666-555555555555",
+            "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee|/w/demo|none",
+        ]
+    );
+    assert_eq!(
+        h.count("sessions WHERE ended_at LIKE '2026-08-01T10:00:05%'"),
+        2
+    );
+}
+#[test]
+fn TestASecondEmptyTranscriptIsRegisteredOnceItHasTurns() {
+    let h = Home::new();
+    h.init();
+    h.file(FIRST, "");
+    h.file(SECOND, "");
+    ok(&h.ingest(), 2);
+    assert_eq!(h.count("sessions"), 1);
+    let end = "2026-08-01T10:00:01Z";
+    h.file(FIRST, transcript("", end, "first question", "first answer"));
+    h.file(
+        SECOND,
+        transcript("", end, "second question", "second answer"),
+    );
+    ok(&h.ingest(), 2);
+    assert_eq!(
+        turns(&h),
+        [
+            "99999999-8888-7777-6666-555555555555|second question|second answer",
+            "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee|first question|first answer",
+        ]
+    );
+}
+#[test]
+fn TestACodexHistoryRefreshKeepsItsPartialEnvelope() {
+    let h = Home::new();
+    h.init();
+    h.file(
+        ".codex/history.jsonl",
+        r#"{"session_id":"33333333-4444-5555-6666-777777777777","ts":1764064672,"text":"first prompt"}
+{"session_id":"33333333-4444-5555-6666-777777777777","ts":1764087532,"text":"second prompt"}
+"#,
+    );
+    ok(&h.ingest(), 1);
+    h.corpus()
+        .execute_batch(
+            "CREATE TEMP TABLE twin AS SELECT * FROM sessions;
+            UPDATE sessions SET started_at=NULL,ended_at=NULL,duration_minutes=NULL;
+            UPDATE twin SET session_id='twin';
+            INSERT INTO sessions SELECT * FROM twin;
+            UPDATE ingest_file_state SET fingerprint='outdated-reading';",
+        )
+        .unwrap();
+    ok(&h.ingest(), 1);
+    assert_eq!(
+        h.column("SELECT session_id FROM sessions WHERE ended_at IS NULL AND duration_minutes IS NULL AND json_extract(metadata,'$.session_id') IS NULL"),
+        ["33333333-4444-5555-6666-777777777777"]
+    );
+    assert_eq!(h.count("sessions"), 2);
+    assert_eq!(h.count("exchanges"), 2);
 }
 #[test]
 fn TestExactCleanupRemapsSessionsAndPreservesAmbiguousPayloads() {
