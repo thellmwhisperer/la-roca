@@ -626,10 +626,7 @@ fn guard_views(conn: &Connection, names: &[String], sql: &str) -> Result<(), Str
         {
             let key = table.to_ascii_lowercase();
             if key.starts_with("sqlite_") || tables.contains(&key) {
-                refused
-                    .lock()
-                    .unwrap()
-                    .get_or_insert_with(|| unreadable(table));
+                refused.lock().unwrap().get_or_insert(unreadable(table));
                 return Authorization::Deny;
             }
         }
