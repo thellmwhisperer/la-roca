@@ -595,7 +595,7 @@ fn guard_views(conn: &Connection, names: &[String], sql: &str) -> Result<(), Str
         };
         let mut objects = conn
             .prepare(&format!(
-                "SELECT name FROM {}.sqlite_schema WHERE type IN ('table','view')",
+                "SELECT name FROM {}.sqlite_schema WHERE type='table'",
                 ident(name)
             ))
             .map_err(err)?;

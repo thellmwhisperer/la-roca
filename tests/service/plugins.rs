@@ -400,7 +400,6 @@ fn TestADeclaredViewCannotReadAnUndeclaredTable() {
             ("tally", "n"),
             ("filtered", "value"),
             ("catalog", "sql"),
-            ("through", "value"),
         ],
         "CREATE VIEW plain AS SELECT secret FROM private;
          CREATE VIEW joined AS SELECT r.value FROM records r JOIN private p ON p.secret<>r.value;
@@ -409,9 +408,7 @@ fn TestADeclaredViewCannotReadAnUndeclaredTable() {
          CREATE VIEW presence AS SELECT 1 AS n FROM PRIVATE;
          CREATE VIEW tally AS SELECT count(*) AS n FROM private;
          CREATE VIEW filtered AS SELECT value FROM records WHERE EXISTS(SELECT 1 FROM private);
-         CREATE VIEW catalog AS SELECT sql FROM sqlite_schema;
-         CREATE VIEW bridge AS SELECT value FROM records;
-         CREATE VIEW through AS SELECT value FROM bridge;",
+         CREATE VIEW catalog AS SELECT sql FROM sqlite_schema;",
     );
     for (view, table) in [
         ("plain", "private"),
@@ -421,7 +418,6 @@ fn TestADeclaredViewCannotReadAnUndeclaredTable() {
         ("tally", "private"),
         ("filtered", "private"),
         ("catalog", "sqlite_"),
-        ("through", "bridge"),
     ] {
         for q in [
             format!("SELECT * FROM synthetic_records.{view}"),
@@ -460,6 +456,7 @@ fn TestADeclaredViewOverDeclaredTablesStillAnswers() {
             ("parts", "n"),
             ("documents", "body"),
             ("found", "body"),
+            ("through", "value"),
         ],
         "CREATE VIEW plain AS SELECT value FROM RECORDS;
          CREATE VIEW nested AS SELECT value FROM plain;
@@ -468,7 +465,9 @@ fn TestADeclaredViewOverDeclaredTablesStillAnswers() {
          CREATE VIEW parts AS SELECT count(*) AS n FROM records, json_each('[1,2,3]');
          CREATE VIRTUAL TABLE documents USING fts5(body);
          INSERT INTO documents VALUES('wharf');
-         CREATE VIEW found AS SELECT body FROM documents WHERE documents MATCH 'wharf';",
+         CREATE VIEW found AS SELECT body FROM documents WHERE documents MATCH 'wharf';
+         CREATE VIEW bridge AS SELECT value FROM records;
+         CREATE VIEW through AS SELECT value FROM bridge;",
     );
     for (view, column, want) in [
         ("plain", "value", json!("cobalt")),
@@ -477,6 +476,7 @@ fn TestADeclaredViewOverDeclaredTablesStillAnswers() {
         ("words", "word", json!("amber")),
         ("parts", "n", json!(3)),
         ("found", "body", json!("wharf")),
+        ("through", "value", json!("cobalt")),
     ] {
         let q = format!("SELECT {column} FROM synthetic_records.{view}");
         let v = sql::execute(&p, true, &q, 0, 0).unwrap_or_else(|e| panic!("{q}: {e}"));
