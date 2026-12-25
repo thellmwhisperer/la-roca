@@ -576,7 +576,7 @@ fn proxy(p: &Paths, ro: bool, path: &Path) -> Result<()> {
 // a PID from a file or a JSON response.
 // On Linux a session opened before its executable was replaced cannot start a
 // resident: its own path now reads "<path> (deleted)". Start the replacement
-// here, but only for an MCP resident that this installation stopped.
+// here, but only if this installation found an MCP resident running.
 pub(crate) fn retire(p: &Paths) {
     let mcp = socket(p);
     let mut restart = false;
@@ -590,8 +590,8 @@ pub(crate) fn retire(p: &Paths) {
             continue;
         }
         if let Ok(stream) = UnixStream::connect(&path) {
-            let stopped = stop_peer(stream);
-            restart |= stopped && path == mcp;
+            stop_peer(stream);
+            restart |= path == mcp;
         }
     }
     if cfg!(target_os = "linux")
@@ -602,9 +602,8 @@ pub(crate) fn retire(p: &Paths) {
     }
 }
 
-// Reports whether a resident was told to stop.
 #[cfg(unix)]
-fn stop_peer(mut stream: UnixStream) -> bool {
+fn stop_peer(mut stream: UnixStream) {
     use std::os::fd::AsRawFd;
     let mut pid: libc::pid_t = 0;
     #[cfg(target_os = "macos")]
@@ -645,11 +644,10 @@ fn stop_peer(mut stream: UnixStream) -> bool {
         }
     }
     if pid <= 1 || pid as u32 == std::process::id() {
-        return false;
+        return;
     }
     // SAFETY: only one positive, kernel-supplied peer PID is addressed.
-    let stopped = unsafe { libc::kill(pid, libc::SIGTERM) } == 0;
-    if stopped {
+    if unsafe { libc::kill(pid, libc::SIGTERM) } == 0 {
         let _ = stream.set_read_timeout(Some(Duration::from_secs(10)));
         let _ = io::copy(&mut stream, &mut io::sink());
         // The listener may close a pending connection before its process
@@ -663,13 +661,11 @@ fn stop_peer(mut stream: UnixStream) -> bool {
             thread::sleep(Duration::from_millis(5));
         }
     }
-    stopped
 }
 
 #[cfg(windows)]
-fn stop_peer(stream: UnixStream) -> bool {
+fn stop_peer(stream: UnixStream) {
     let _ = stream.shutdown(std::net::Shutdown::Both);
-    false
 }
 #[cfg(windows)]
 fn disconnected(conn: &Stream) -> bool {
