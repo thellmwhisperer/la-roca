@@ -32,14 +32,12 @@ fn TestDirectIngestReportsAnIsolatedWriteFailureAndExitsNonZero() {
         let id = "xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx".replace('x', &i.to_string());
         h.file(&format!("sources/claude/-synthetic-demo/{id}.jsonl"), data);
     }
-    rusqlite::Connection::open(h.path(CORPUS))
-        .unwrap()
-        .execute_batch(
-            "CREATE TRIGGER reject_turn BEFORE INSERT ON exchanges
-            WHEN new.session_id='44444444-4444-4444-4444-444444444444'
-            BEGIN SELECT RAISE(ABORT,'synthetic write failure'); END",
-        )
-        .unwrap();
+    h.sql(
+        CORPUS,
+        "CREATE TRIGGER reject_turn BEFORE INSERT ON exchanges
+        WHEN new.session_id='44444444-4444-4444-4444-444444444444'
+        BEGIN SELECT RAISE(ABORT,'synthetic write failure'); END",
+    );
     grok(&h);
     let guard = "SELECT count(*) FROM sqlite_master WHERE type='index' AND name='idx_sessions_exact_payload'";
     assert_eq!(h.count(CORPUS, guard), 1);

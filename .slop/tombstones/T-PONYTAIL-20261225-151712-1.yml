@@ -1,0 +1,18 @@
+schema: 1
+id: T-PONYTAIL-20261225-151712-1
+status: accepted
+category: alien_code
+title: "Cut the hand-rolled rusqlite::Connection::open(..).unwrap().execute_batch(..).unwrap() chain that installs the failure trigger; the existing Home::sql helper in tests/cli.rs replaces it, with the same trigger and all assertions kept."
+created_at: 2026-12-25
+incident:
+  pattern: "Cut the hand-rolled rusqlite::Connection::open(..).unwrap().execute_batch(..).unwrap() chain that installs the failure trigger; the existing Home::sql helper in tests/cli.rs replaces it, with the same trigger and all assertions kept."
+  what_went_wrong: "A coding agent wrote it and the ponytail pass cut it before delivery."
+  root_cause: "The coding agent wrote more than the issue needed."
+  rule_established: "Cut by the ponytail pass; it does not come back."
+  evidence:
+    - family: format_churn
+      example: "Cut the hand-rolled rusqlite::Connection::open(..).unwrap().execute_batch(..).unwrap() chain that installs the failure trigger; the existing Home::sql helper in tests/cli.rs replaces it, with the same trigger and all assertions kept.\nissue_sentence: They need another real write failure and keep all their assertions."
+      artifact: "tests/cli/ingest.rs"
+match:
+  family: format_churn
+  artifact: "tests/cli/ingest.rs"
