@@ -488,7 +488,8 @@ pub(super) fn save_session(
             [id],
             |r| r.get::<_, i64>(0),
         )?;
-        let update=db.execute("UPDATE sessions SET
+        let update = || {
+            db.execute("UPDATE sessions SET
             source_agent=CASE WHEN ?1 THEN ?2 ELSE source_agent END,
             source_surface=CASE WHEN ?1 THEN ?3 ELSE coalesce(source_surface,?3) END,
             project=CASE WHEN ?1 THEN coalesce(?4,project) ELSE coalesce(project,?4) END,
@@ -496,30 +497,44 @@ pub(super) fn save_session(
             machine=coalesce(machine,?8),title=CASE WHEN (?1 AND ?2='claude-web') OR trim(coalesce(title,''))='' THEN coalesce(?9,title) ELSE title END
             WHERE session_id=?10",
             params![snapshot,ses.agent,harness,nullable(&ses.project),nullable(&ses.started),nullable(&ses.ended),
-                ses.duration(t.kind),t.machine,nullable(&ses.title),id,snapshot||continued]);
-        if let Err(error) = update
-            && !(t.kind == "codex_history"
-                && error.to_string().contains("idx_sessions_exact_payload"))
-        {
-            return Err(error.into());
+                ses.duration(t.kind),t.machine,nullable(&ses.title),id,snapshot||continued])
+        };
+        if let Err(error) = update() {
+            if !error.to_string().contains("idx_sessions_exact_payload") {
+                return Err(error.into());
+            }
+            // A refreshed Codex history session keeps its partial envelope.
+            if t.kind != "codex_history" {
+                meta["session_id"] = json!(id);
+                db.execute(
+                    "UPDATE sessions SET metadata=? WHERE session_id=?",
+                    params![sorted_json(&meta), id],
+                )?;
+                update()?;
+            }
         }
         inc(&mut c["sessions_updated"], 1);
     } else {
-        let inserted=db.execute("INSERT INTO sessions(session_id,source_agent,source_surface,project,started_at,ended_at,duration_minutes,title,metadata,machine) VALUES(?,?,?,?,?,?,?,?,'{}',?) ON CONFLICT(session_id) DO NOTHING",
-            params![id,ses.agent,harness,nullable(&ses.project),nullable(&ses.started),nullable(&ses.ended),ses.duration(t.kind),nullable(&ses.title),t.machine]);
-        let inserted = match inserted {
-            Ok(n) => n,
-            Err(err)
-                if ses.agent == "claude"
-                    && ses.exchanges.is_empty()
-                    && ses.context.is_empty()
-                    && ses.orphans.is_empty()
-                    && err.to_string().contains("idx_sessions_exact_payload") =>
+        let insert = |meta: &Value| {
+            db.execute("INSERT INTO sessions(session_id,source_agent,source_surface,project,started_at,ended_at,duration_minutes,title,metadata,machine) VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(session_id) DO NOTHING",
+            params![id,ses.agent,harness,nullable(&ses.project),nullable(&ses.started),nullable(&ses.ended),ses.duration(t.kind),nullable(&ses.title),sorted_json(meta),t.machine])
+        };
+        let mut inserted = insert(&meta);
+        if let Err(err) = &inserted
+            && err.to_string().contains("idx_sessions_exact_payload")
+        {
+            if ses.agent == "claude"
+                && ses.exchanges.is_empty()
+                && ses.context.is_empty()
+                && ses.orphans.is_empty()
             {
                 return Ok(());
             }
-            Err(err) => return Err(format!("register the session {id}: {err}").into()),
-        };
+            // The index leaves session_id out: another session has this envelope.
+            meta["session_id"] = json!(id);
+            inserted = insert(&meta);
+        }
+        let inserted = inserted.map_err(|err| format!("register the session {id}: {err}"))?;
         if inserted == 0 {
             return Ok(());
         }
@@ -776,29 +791,32 @@ pub(super) fn save_session(
         tools(db, t, id, None, &ses.orphans, &mut meta, c)?;
     }
     if !meta.is_null() && meta != json!({}) {
-        let update=db.execute(
-            if patch {
-                "UPDATE sessions SET metadata=json_patch(coalesce(metadata, '{}'), ?) WHERE session_id=?"
-            } else {
-                "UPDATE sessions SET metadata=? WHERE session_id=?"
-            },
-            params![
-                if prior > 0 {
-                    go_json(&meta)
+        let update = |meta: &Value| {
+            db.execute(
+                if patch {
+                    "UPDATE sessions SET metadata=json_patch(coalesce(metadata, '{}'), ?) WHERE session_id=?"
                 } else {
-                    sorted_json(&meta)
+                    "UPDATE sessions SET metadata=? WHERE session_id=?"
                 },
-                id
-            ],
-        );
-        if let Err(e) = update {
-            // Match the reference metadata patch: the row is already valid.
-            // A duplicate metadata payload must not roll back its exchanges.
+                params![
+                    if prior > 0 {
+                        go_json(meta)
+                    } else {
+                        sorted_json(meta)
+                    },
+                    id
+                ],
+            )
+        };
+        if let Err(e) = update(&meta) {
             if e.sqlite_error_code() != Some(rusqlite::ErrorCode::ConstraintViolation)
                 || !e.to_string().contains("idx_sessions_exact_payload")
             {
                 return Err(e.into());
             }
+            // Another session has this envelope and this metadata.
+            meta["session_id"] = json!(id);
+            update(&meta)?;
         }
     }
     Ok(())

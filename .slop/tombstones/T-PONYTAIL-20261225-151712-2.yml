@@ -1,0 +1,18 @@
+schema: 1
+id: T-PONYTAIL-20261225-151712-2
+status: accepted
+category: alien_code
+title: "Cut the (id, expected) table whose two rows expect the same cwd; a plain loop over [first, second] compares each stored cwd with \"/synthetic/demo\"."
+created_at: 2026-12-25
+incident:
+  pattern: "Cut the (id, expected) table whose two rows expect the same cwd; a plain loop over [first, second] compares each stored cwd with \"/synthetic/demo\"."
+  what_went_wrong: "A coding agent wrote it and the ponytail pass cut it before delivery."
+  root_cause: "The coding agent wrote more than the issue needed."
+  rule_established: "Cut by the ponytail pass; it does not come back."
+  evidence:
+    - family: format_churn
+      example: "Cut the (id, expected) table whose two rows expect the same cwd; a plain loop over [first, second] compares each stored cwd with \"/synthetic/demo\".\nissue_sentence: They must expect it."
+      artifact: "tests/ingesta/writer.rs"
+match:
+  family: format_churn
+  artifact: "tests/ingesta/writer.rs"
