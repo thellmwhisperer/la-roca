@@ -789,9 +789,10 @@ did not parse.
 A file that parsed and then could not be written is isolated: the run names it
 under `write failed`, continues with the rest of the corpus, and `roca ingest`
 exits non-zero so a direct invocation and a cron ride agree. A file that could
-not be read is still a counted, non-fatal skip. Patching session metadata never
-writes a duplicate exact-payload row; the unique index stays, and the artefact
-keeps the metadata it already had. A Claude transcript with no exchanges,
+not be read is still a counted, non-fatal skip. Two sessions can share agent,
+project, start, end, title, machine and metadata. The unique index stays, and
+the session that would repeat the payload is stored with its own `session_id`
+in its metadata, so both keep their turns and metadata. A Claude transcript with no exchanges,
 thinking, or orphaned tool calls whose session payload matches one already
 stored is not a write failure: nothing is registered for it, and a later ingest
 registers it once the transcript gains content.

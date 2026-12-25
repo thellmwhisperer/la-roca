@@ -247,7 +247,10 @@ fn collision(agent: &'static str, first: &str, second: &str, title: &str, projec
         write(&db, agent, "external", ses);
     }
     assert_eq!(count(&db, "sessions"), 2);
-    for (id, expected) in [(first, Some("/synthetic/demo".to_string())), (second, None)] {
+    for (id, expected) in [
+        (first, Some("/synthetic/demo".to_string())),
+        (second, Some("/synthetic/demo".to_string())),
+    ] {
         assert_eq!(
             db.query_row(
                 "SELECT json_extract(metadata,'$.cwd') FROM sessions WHERE session_id=?",

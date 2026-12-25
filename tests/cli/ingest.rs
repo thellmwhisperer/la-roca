@@ -32,6 +32,14 @@ fn TestDirectIngestReportsAnIsolatedWriteFailureAndExitsNonZero() {
         let id = "xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx".replace('x', &i.to_string());
         h.file(&format!("sources/claude/-synthetic-demo/{id}.jsonl"), data);
     }
+    rusqlite::Connection::open(h.path(CORPUS))
+        .unwrap()
+        .execute_batch(
+            "CREATE TRIGGER reject_turn BEFORE INSERT ON exchanges
+            WHEN new.session_id='44444444-4444-4444-4444-444444444444'
+            BEGIN SELECT RAISE(ABORT,'synthetic write failure'); END",
+        )
+        .unwrap();
     grok(&h);
     let guard = "SELECT count(*) FROM sqlite_master WHERE type='index' AND name='idx_sessions_exact_payload'";
     assert_eq!(h.count(CORPUS, guard), 1);
@@ -54,7 +62,7 @@ fn TestDirectIngestReportsAnIsolatedWriteFailureAndExitsNonZero() {
         1
     );
     assert_eq!(h.count(CORPUS, guard), 1);
-    assert_eq!(h.count(CORPUS,"SELECT COUNT(*) FROM sessions WHERE session_id = '22222222-2222-2222-2222-222222222222' AND json_extract(metadata, '$.cwd') IS NULL"),1);
+    assert_eq!(h.count(CORPUS,"SELECT COUNT(*) FROM sessions WHERE session_id = '22222222-2222-2222-2222-222222222222' AND json_extract(metadata, '$.cwd') = '/synthetic/demo'"),1);
 }
 #[test]
 fn TestDirectIngestKeepsAReadFailureNonFatal() {
