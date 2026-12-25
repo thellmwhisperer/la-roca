@@ -22,13 +22,10 @@ pub fn link_to(path: &Path) {
 }
 
 pub fn copy_from(source: &Path, path: &Path) {
-    // The old file may be a link to Cargo's binary: replace it, never write to it.
-    match fs::remove_file(path) {
-        Err(e) if e.kind() != std::io::ErrorKind::NotFound => panic!("replace {path:?}: {e}"),
-        _ => (),
-    }
     if cfg!(target_os = "linux") {
+        // The old file may be a link to Cargo's binary: replace it, never write to it.
         let output = std::process::Command::new("/bin/cp")
+            .arg("--remove-destination")
             .arg(source)
             .arg(path)
             .output()

@@ -1,0 +1,18 @@
+schema: 1
+id: T-PONYTAIL-20261225-201307-1
+status: accepted
+category: alien_code
+title: "Cut the four-line fs::remove_file match with its NotFound/panic branch in copy_from; the --remove-destination flag on the /bin/cp call already there replaces the old link instead of writing through it."
+created_at: 2026-12-25
+incident:
+  pattern: "Cut the four-line fs::remove_file match with its NotFound/panic branch in copy_from; the --remove-destination flag on the /bin/cp call already there replaces the old link instead of writing through it."
+  what_went_wrong: "A coding agent wrote it and the ponytail pass cut it before delivery."
+  root_cause: "The coding agent wrote more than the issue needed."
+  rule_established: "Cut by the ponytail pass; it does not come back."
+  evidence:
+    - family: speculative_hardening
+      example: "Cut the four-line fs::remove_file match with its NotFound/panic branch in copy_from; the --remove-destination flag on the /bin/cp call already there replaces the old link instead of writing through it."
+      artifact: "tests/port/executable.rs"
+match:
+  family: speculative_hardening
+  artifact: "tests/port/executable.rs"
