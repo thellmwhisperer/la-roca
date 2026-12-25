@@ -9,7 +9,7 @@
 //! Cargo cache for an earlier version stamp. No published build is needed.
 //! The bundled companion is inert. No model is provisioned or downloaded.
 use super::*;
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, os::unix::fs::MetadataExt};
 #[path = "distribution/lifecycle.rs"]
 mod lifecycle;
 #[path = "distribution/mcp.rs"]
@@ -405,6 +405,9 @@ fn session_context() {
 // A test-only inert companion provides the same checksummed trailer as a release.
 // Neither dry-run nor the updater should ever execute this script.
 fn bundle(h: &Home, path: &Path) {
+    // The bundler writes in place, so it must never get Cargo's own binary.
+    let inode = |p: &Path| fs::metadata(p).unwrap().ino();
+    assert_ne!(inode(path), inode(Path::new(env!("CARGO_BIN_EXE_roca"))));
     let payload = h.file("inert-vector", "#!/bin/sh\nexit 91\n");
     let out = Command::new(crate::executable::tool("bundle-vector"))
         .env_clear()
@@ -420,6 +423,7 @@ fn bundle(h: &Home, path: &Path) {
 
 fn cron() {
     let h = Home::new();
+    crate::executable::copy_to(&h.exe());
     bundle(&h, &h.exe());
     h.init();
     h.file(CONFIG, "[features]\ncron = true\n");
@@ -504,6 +508,7 @@ fn cron() {
 // A home ready to be installed again, with its MCP socket in a short private path.
 fn installable() -> (Home, PathBuf) {
     let h = Home::new();
+    crate::executable::copy_to(&h.exe());
     bundle(&h, &h.exe());
     h.init();
     let socket = resident::socket(&h);

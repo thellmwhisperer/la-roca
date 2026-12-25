@@ -8,7 +8,25 @@ pub fn copy_to(path: &Path) {
     copy_from(Path::new(env!("CARGO_BIN_EXE_roca")), path);
 }
 
+// Share Cargo's inode with a home that only runs the binary. A copy for every
+// test home leaves gigabytes of dirty pages, and on ext4 an fsync from any
+// process waits for them: a resident spent its whole startup in one. A test that
+// writes to the binary calls copy_to first. Other systems keep the copy: Windows
+// cannot delete a link to a running program.
+#[allow(dead_code)]
+pub fn link_to(path: &Path) {
+    let source = Path::new(env!("CARGO_BIN_EXE_roca"));
+    if !cfg!(target_os = "linux") || fs::hard_link(source, path).is_err() {
+        copy_from(source, path);
+    }
+}
+
 pub fn copy_from(source: &Path, path: &Path) {
+    // The old file may be a link to Cargo's binary: replace it, never write to it.
+    match fs::remove_file(path) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => panic!("replace {path:?}: {e}"),
+        _ => (),
+    }
     if cfg!(target_os = "linux") {
         let output = std::process::Command::new("/bin/cp")
             .arg(source)
