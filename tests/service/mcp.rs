@@ -44,7 +44,7 @@ impl Drop for Server<'_> {
     }
 }
 fn socket(h: &Home) -> PathBuf {
-    h.path("r.sock")
+    h.socket("r.sock")
 }
 fn server(h: &Home) -> Server<'_> {
     server_with(h, &[])

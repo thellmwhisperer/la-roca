@@ -324,6 +324,14 @@ check. If the fingerprint still matches the indexed generation, the seal stores
 the new marker; otherwise it retains the earlier seal so status does not claim
 that the changed source is complete.
 
+The corpus can be written while a pass reads it. The pass holds one `mode=ro`
+connection from before its first read to its end, so SQLite keeps the WAL in
+place and every reader gets a consistent snapshot, even when no `-wal` file
+existed at the start. The pass then seals the sidecar with the marker it took
+before reading: a write during the pass leaves the corpus `outdated`, and the
+next delta visits it. For other sources, or when the WAL cannot be opened, a
+write during the pass still ends it with `vector source changed during ingest`.
+
 `--source` and `--reembed` also bypass the cheap check and perform their sweep.
 When source indexing is needed, the bundled corpus can restrict the sweep using
 its [change frontier](#corpus-change-frontier). Existing chunk fingerprints decide
