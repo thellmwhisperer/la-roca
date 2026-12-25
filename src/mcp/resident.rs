@@ -574,24 +574,37 @@ fn proxy(p: &Paths, ro: bool, path: &Path) -> Result<()> {
 // Once a bundled installation is complete, future requests must reach the new
 // binaries. Only signal a local peer identified by kernel credentials, never
 // a PID from a file or a JSON response.
+// On Linux a session opened before its executable was replaced cannot start a
+// resident: its own path now reads "<path> (deleted)". Start the replacement
+// here, but only for an MCP resident that this installation stopped.
 pub(crate) fn retire(p: &Paths) {
+    let mcp = socket(p);
+    let mut restart = false;
     let (vector, _) = vector::sockets(p);
     let mut current = vector.as_os_str().to_owned();
     current.push(".current");
-    for path in [socket(p), vector, current.into()] {
+    for path in [mcp.clone(), vector, current.into()] {
         if !vector::private(&path, true)
             || !path.parent().is_some_and(|dir| vector::private(dir, false))
         {
             continue;
         }
-        if let Ok(stream) = UnixStream::connect(path) {
-            stop_peer(stream);
+        if let Ok(stream) = UnixStream::connect(&path) {
+            let stopped = stop_peer(stream);
+            restart |= stopped && path == mcp;
         }
+    }
+    if cfg!(target_os = "linux")
+        && restart
+        && let Err(e) = start(p, false, &mcp)
+    {
+        eprintln!("warning: restart MCP resident: {e}; reopen any MCP session that was open");
     }
 }
 
+// Reports whether a resident was told to stop.
 #[cfg(unix)]
-fn stop_peer(mut stream: UnixStream) {
+fn stop_peer(mut stream: UnixStream) -> bool {
     use std::os::fd::AsRawFd;
     let mut pid: libc::pid_t = 0;
     #[cfg(target_os = "macos")]
@@ -632,10 +645,11 @@ fn stop_peer(mut stream: UnixStream) {
         }
     }
     if pid <= 1 || pid as u32 == std::process::id() {
-        return;
+        return false;
     }
     // SAFETY: only one positive, kernel-supplied peer PID is addressed.
-    if unsafe { libc::kill(pid, libc::SIGTERM) } == 0 {
+    let stopped = unsafe { libc::kill(pid, libc::SIGTERM) } == 0;
+    if stopped {
         let _ = stream.set_read_timeout(Some(Duration::from_secs(10)));
         let _ = io::copy(&mut stream, &mut io::sink());
         // The listener may close a pending connection before its process
@@ -649,11 +663,13 @@ fn stop_peer(mut stream: UnixStream) {
             thread::sleep(Duration::from_millis(5));
         }
     }
+    stopped
 }
 
 #[cfg(windows)]
-fn stop_peer(stream: UnixStream) {
+fn stop_peer(stream: UnixStream) -> bool {
     let _ = stream.shutdown(std::net::Shutdown::Both);
+    false
 }
 #[cfg(windows)]
 fn disconnected(conn: &Stream) -> bool {
