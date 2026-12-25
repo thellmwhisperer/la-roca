@@ -10,6 +10,11 @@ use std::{
     time::{Duration, Instant},
 };
 
+// A socket path must stay short in any checkout. The resident writes its log
+// beside this directory, so it gets one of its own and is removed with the home.
+pub(super) fn socket(h: &Home) -> PathBuf {
+    socket_dir::path(&h.0, "resident/r")
+}
 fn read(stream: &mut BufReader<UnixStream>) -> Value {
     let mut line = String::new();
     stream.read_line(&mut line).unwrap();
@@ -19,7 +24,7 @@ fn read(stream: &mut BufReader<UnixStream>) -> Value {
 // Simulate only the peer on the private socket. Selection, validation, request
 // encoding, output and audit all run inside a real CLI subprocess.
 fn stub(h: &Home, args: &[&str], answer: Value) -> (Output, Vec<Value>) {
-    let socket = socket_dir::path(&h.0, "r");
+    let socket = socket(h);
     let _ = fs::remove_file(&socket);
     let listener = UnixListener::bind(&socket).unwrap();
     fs::set_permissions(&socket, fs::Permissions::from_mode(0o600)).unwrap();
@@ -76,14 +81,14 @@ impl Drop for Process {
     }
 }
 pub(super) fn start(h: &Home) -> (Process, UnixStream) {
-    let socket = socket_dir::path(&h.0, "r");
     let mut server = Process(
         h.cmd(&["mcp", "serve", "--resident"])
-            .env("ROCA_RESIDENT_SOCKET", &socket)
+            .env("ROCA_RESIDENT_SOCKET", socket(h))
             .spawn()
             .unwrap(),
     );
     let start = Instant::now();
+    let socket = socket(h);
     let stream = loop {
         if let Ok(s) = UnixStream::connect(&socket) {
             break s;
@@ -107,7 +112,7 @@ fn TestResidentStartsAfterCutoverRollback() {
     h.file(CONFIG, "[layout]\nserving=\"cutover\"\n");
     h.sql(OPS, "DROP VIEW memory_compatibility");
     let (mut server, stream) = start(&h);
-    let socket = socket_dir::path(&h.0, "r");
+    let socket = socket(&h);
     stream
         .set_read_timeout(Some(Duration::from_secs(3)))
         .unwrap();

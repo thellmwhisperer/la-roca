@@ -37,7 +37,7 @@ fn respond(q: &V) -> V {
 fn vector_process(socket: PathBuf) {
     let home = PathBuf::from(std::env::var_os("HOME").unwrap());
     assert!(home.starts_with(Path::new(env!("CARGO_MANIFEST_DIR")).join(".scratch")));
-    assert_eq!(socket, socket_dir::path(&home, "v.sock"));
+    assert_eq!(socket, crate::socket_dir::path(&home, "v.sock"));
     let record = |file: &str| {
         writeln!(
             fs::OpenOptions::new()
@@ -272,11 +272,55 @@ fn TestResidentRejectsLongSocketPath() {
     )
 }
 fn accept(l: &UnixListener) -> Session {
-    let (stream, _) = l.accept().unwrap();
+    accept_within(l, Duration::from_secs(15))
+}
+fn accept_within(l: &UnixListener, limit: Duration) -> Session {
+    l.set_nonblocking(true).unwrap();
+    let mut peer = None;
+    until_within("connection to the test socket", limit, || {
+        match l.accept() {
+            Ok((stream, _)) => peer = Some(stream),
+            Err(e) => assert_eq!(e.kind(), std::io::ErrorKind::WouldBlock, "{e}"),
+        }
+        peer.is_some()
+    });
+    let stream = peer.unwrap();
+    // Darwin can inherit O_NONBLOCK from the listener.
+    stream.set_nonblocking(false).unwrap();
     stream
         .set_read_timeout(Some(Duration::from_secs(3)))
         .unwrap();
     Session(BufReader::new(stream))
+}
+#[test]
+#[should_panic(expected = "timed out: connection to the test socket")]
+fn TestAcceptFailsWhenNobodyConnects() {
+    let h = Home::empty();
+    accept_within(&bind(&h.socket("v.sock")), Duration::from_millis(50));
+}
+#[test]
+fn TestSocketsLiveInAPrivateDirectoryOutsideTheCheckout() {
+    let h = shared();
+    let s = listening(&h);
+    let mut c = s.client();
+    assert!(lookup(&mut c) > 0);
+    let dir = h.socket("v.sock").parent().unwrap().to_owned();
+    assert!(!dir.starts_with(env!("CARGO_MANIFEST_DIR")));
+    assert_eq!(
+        fs::metadata(&dir).unwrap().permissions().mode() & 0o777,
+        0o700
+    );
+    // The resident's log lands beside its directory, so it has one of its own.
+    for path in [h.socket("resident/r.sock"), h.socket("v.sock")] {
+        assert!(path.as_os_str().len() < 100, "{path:?}");
+        assert!(fs::metadata(&path).unwrap().file_type().is_socket());
+        assert!(!h.path(path.file_name().unwrap().to_str().unwrap()).exists())
+    }
+    drop(c);
+    check_exit(&h);
+    drop(s);
+    drop(h);
+    assert!(!dir.exists())
 }
 #[test]
 fn TestResidentCloseReturnsWithoutWaitingForPrewarm() {
