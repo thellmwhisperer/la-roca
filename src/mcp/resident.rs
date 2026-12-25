@@ -574,19 +574,31 @@ fn proxy(p: &Paths, ro: bool, path: &Path) -> Result<()> {
 // Once a bundled installation is complete, future requests must reach the new
 // binaries. Only signal a local peer identified by kernel credentials, never
 // a PID from a file or a JSON response.
+// On Linux a session opened before its executable was replaced cannot start a
+// resident: its own path now reads "<path> (deleted)". Start the replacement
+// here, but only if this installation found an MCP resident running.
 pub(crate) fn retire(p: &Paths) {
+    let mcp = socket(p);
+    let mut restart = false;
     let (vector, _) = vector::sockets(p);
     let mut current = vector.as_os_str().to_owned();
     current.push(".current");
-    for path in [socket(p), vector, current.into()] {
+    for path in [mcp.clone(), vector, current.into()] {
         if !vector::private(&path, true)
             || !path.parent().is_some_and(|dir| vector::private(dir, false))
         {
             continue;
         }
-        if let Ok(stream) = UnixStream::connect(path) {
+        if let Ok(stream) = UnixStream::connect(&path) {
             stop_peer(stream);
+            restart |= path == mcp;
         }
+    }
+    if cfg!(target_os = "linux")
+        && restart
+        && let Err(e) = start(p, false, &mcp)
+    {
+        eprintln!("warning: restart MCP resident: {e}; reopen any MCP session that was open");
     }
 }
 
