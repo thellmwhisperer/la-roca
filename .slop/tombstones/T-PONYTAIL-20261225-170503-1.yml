@@ -1,0 +1,18 @@
+schema: 1
+id: T-PONYTAIL-20261225-170503-1
+status: accepted
+category: alien_code
+title: "In guard_views, the four-line refused.lock().unwrap().get_or_insert_with(|| unreadable(table)) chain becomes one line with get_or_insert(unreadable(table)), the form validate already uses; the closure saved nothing on a refusal path."
+created_at: 2026-12-25
+incident:
+  pattern: "In guard_views, the four-line refused.lock().unwrap().get_or_insert_with(|| unreadable(table)) chain becomes one line with get_or_insert(unreadable(table)), the form validate already uses; the closure saved nothing on a refusal path."
+  what_went_wrong: "A coding agent wrote it and the ponytail pass cut it before delivery."
+  root_cause: "The coding agent wrote more than the issue needed."
+  rule_established: "Cut by the ponytail pass; it does not come back."
+  evidence:
+    - family: format_churn
+      example: "In guard_views, the four-line refused.lock().unwrap().get_or_insert_with(|| unreadable(table)) chain becomes one line with get_or_insert(unreadable(table)), the form validate already uses; the closure saved nothing on a refusal path."
+      artifact: "src/sql.rs"
+match:
+  family: format_churn
+  artifact: "src/sql.rs"

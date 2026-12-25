@@ -365,3 +365,128 @@ fn TestMissingChronologicalColumnsDoNotExpelAPlugin() {
     assert_eq!(table["name"], "sessions");
     assert!(table["time_columns"].is_null() && table["time_join"].is_null())
 }
+/// One declared table, one undeclared table and the declared views over them.
+fn views(p: &Paths, declared: &[(&str, &str)], ddl: &str) -> PathBuf {
+    let mut m = package("synthetic", "synthetic_records");
+    let tables = m["semantic"]["databases"][0]["tables"]
+        .as_array_mut()
+        .unwrap();
+    for (name, column) in declared {
+        tables.push(json!({"name":name,"description":"A view.","columns":[column]}));
+    }
+    let path = declare(p, &m).join("records.db");
+    Connection::open(&path)
+        .unwrap()
+        .execute_batch(&format!(
+            "CREATE TABLE records(id INTEGER PRIMARY KEY,value TEXT);
+             INSERT INTO records VALUES(1,'cobalt');
+             CREATE TABLE private(secret TEXT);
+             INSERT INTO private VALUES('synthetic secret');
+             {ddl}"
+        ))
+        .unwrap();
+    path
+}
+#[test]
+fn TestADeclaredViewCannotReadAnUndeclaredTable() {
+    let p = lab();
+    views(
+        &p,
+        &[
+            ("plain", "secret"),
+            ("joined", "value"),
+            ("nested", "secret"),
+            ("presence", "n"),
+            ("tally", "n"),
+            ("filtered", "value"),
+            ("catalog", "sql"),
+        ],
+        "CREATE VIEW plain AS SELECT secret FROM private;
+         CREATE VIEW joined AS SELECT r.value FROM records r JOIN private p ON p.secret<>r.value;
+         CREATE VIEW helper AS SELECT secret FROM private;
+         CREATE VIEW nested AS SELECT secret FROM helper;
+         CREATE VIEW presence AS SELECT 1 AS n FROM PRIVATE;
+         CREATE VIEW tally AS SELECT count(*) AS n FROM private;
+         CREATE VIEW filtered AS SELECT value FROM records WHERE EXISTS(SELECT 1 FROM private);
+         CREATE VIEW catalog AS SELECT sql FROM sqlite_schema;",
+    );
+    for (view, table) in [
+        ("plain", "private"),
+        ("joined", "private"),
+        ("nested", "private"),
+        ("presence", "private"),
+        ("tally", "private"),
+        ("filtered", "private"),
+        ("catalog", "sqlite_"),
+    ] {
+        for q in [
+            format!("SELECT * FROM synthetic_records.{view}"),
+            format!("SELECT count(*) AS n FROM synthetic_records.{view}"),
+            format!("WITH c AS (SELECT * FROM synthetic_records.{view}) SELECT * FROM c"),
+        ] {
+            let e = match sql::execute(&p, true, &q, 0, 0) {
+                Ok(v) => panic!("{q} answered {v}"),
+                Err(e) => e.to_ascii_lowercase(),
+            };
+            assert!(
+                e.contains(table) && e.contains("is not a table this query can read"),
+                "{q}: {e}"
+            )
+        }
+    }
+    // The vector reader pages through its own statement on the same gate.
+    let q = "SELECT secret FROM synthetic_records.plain";
+    let db = db::open_sql(&p, true, q).unwrap();
+    assert!(
+        sql::prepare_cursor(&db, q)
+            .unwrap_err()
+            .contains("is not a table this query can read")
+    );
+}
+#[test]
+fn TestADeclaredViewOverDeclaredTablesStillAnswers() {
+    let p = lab();
+    views(
+        &p,
+        &[
+            ("plain", "value"),
+            ("nested", "value"),
+            ("tally", "n"),
+            ("words", "word"),
+            ("parts", "n"),
+            ("documents", "body"),
+            ("found", "body"),
+            ("through", "value"),
+        ],
+        "CREATE VIEW plain AS SELECT value FROM RECORDS;
+         CREATE VIEW nested AS SELECT value FROM plain;
+         CREATE VIEW tally AS WITH private AS (SELECT value FROM records) SELECT count(*) AS n FROM private;
+         CREATE VIEW words AS SELECT j.value AS word FROM records, json_each('[\"amber\"]') j;
+         CREATE VIEW parts AS SELECT count(*) AS n FROM records, json_each('[1,2,3]');
+         CREATE VIRTUAL TABLE documents USING fts5(body);
+         INSERT INTO documents VALUES('wharf');
+         CREATE VIEW found AS SELECT body FROM documents WHERE documents MATCH 'wharf';
+         CREATE VIEW bridge AS SELECT value FROM records;
+         CREATE VIEW through AS SELECT value FROM bridge;",
+    );
+    for (view, column, want) in [
+        ("plain", "value", json!("cobalt")),
+        ("nested", "value", json!("cobalt")),
+        ("tally", "n", json!(1)),
+        ("words", "word", json!("amber")),
+        ("parts", "n", json!(3)),
+        ("found", "body", json!("wharf")),
+        ("through", "value", json!("cobalt")),
+    ] {
+        let q = format!("SELECT {column} FROM synthetic_records.{view}");
+        let v = sql::execute(&p, true, &q, 0, 0).unwrap_or_else(|e| panic!("{q}: {e}"));
+        assert_eq!(v["row_count"], 1, "{q}");
+        assert_eq!(v["rows"][0][column], want, "{q}");
+        let q = format!("SELECT count(*) AS n FROM synthetic_records.{view}");
+        let v = sql::execute(&p, true, &q, 0, 0).unwrap_or_else(|e| panic!("{q}: {e}"));
+        assert_eq!(v["rows"][0]["n"], 1, "{q}");
+    }
+    // A name the query gives its own CTE is not the table the plugin hides.
+    let q = "WITH private AS (SELECT value FROM synthetic_records.plain) SELECT count(*) AS n FROM private";
+    assert_eq!(sql::execute(&p, true, q, 0, 0).unwrap()["rows"][0]["n"], 1);
+}
