@@ -68,10 +68,10 @@ otherwise it omits this section. `roca doctor --json` exposes these under
 The states are `building`, `complete`, `empty`, `outdated`, `invalid`, and `unknown`.
 `complete` requires a sealed source fingerprint, the current declaration,
 and a matching current source-file marker. A missing or unreadable marker
-means `unknown`; the next real indexing pass refreshes the seal. Status does
-not hash source files or read source text. For ops, it also checks chunk
-identifiers against `memories.legacy_id`; detected stale identifiers make an
-otherwise `building`, `complete`, or `outdated` sidecar `invalid`.
+means `unknown`. A successful unrestricted pass with an unchanged source marker
+refreshes the seal. Status does not hash source files or read source text. For ops,
+it also checks chunk identifiers against `memories.legacy_id`. Detected stale
+identifiers make an otherwise `building`, `complete`, or `outdated` sidecar `invalid`.
 A changed declaration or stored marker is `outdated`. A missing sidecar,
 or a readable unsealed sidecar with exactly zero chunks, is `empty`.
 An unsealed sidecar is `building` only while the live worker identifies that
@@ -80,11 +80,10 @@ database. Missing or unreadable evidence is `unknown`.
 After ops memory IDs are compacted, the adjacent sidecar remaps chunk and
 source identifiers and locators through `legacy_id`, preserving embeddings.
 For a home compacted before this repair was available, run
-`roca vector ingest --delta`: it repairs those identifiers before checking
-whether the source is unchanged. If both old and current chunk identifiers
-exist, the normal delta sweep removes the obsolete chunks. Unchanged text
-does not require re-embedding; a completed repair restores `complete` once
-the source generation and declaration match.
+`roca vector ingest --delta`: it reconciles those identifiers during the scan.
+If both old and current chunk identifiers exist, the normal delta sweep removes
+the obsolete chunks. Unchanged text does not require re-embedding. A completed
+repair restores `complete` once the source generation and declaration match.
 
 One worker line says whether a pass is running, its pid, backend (`cpu` or
 `metal`), and current database. Backend and database are unknown unless they
@@ -307,28 +306,22 @@ duplicate chunks. A partially rebuilt sidecar can contain multiple chunk
 generations; queries search all of them while re-embedding continues. Progress
 prints counts, rate, and ETA at batch boundaries.
 
-After any ops identifier repair described above, an ordinary full delta
-compares source file identity, size, modification and change times (including
-the WAL) with the completed sidecar's stored generation. When that marker,
-the declaration, model, and progress metadata match, and no stale ops
-identifiers remain, it skips source hashing and the row sweep. Otherwise, the worker hashes
-the database and WAL through `pkg/incrementality`; a matching fingerprint can
-still avoid the sweep. `roca vector ingest --delta --verify` bypasses the cheap
-check and hashes the source even when its marker matches. SQLite
+For each declared database, indexing captures the source file identity, size,
+modification and change times (including the WAL) before the scan and compares
+the marker again after hashing the database and WAL at the end. SQLite
 connection-local `data_version` counters are not persisted generation evidence.
-Opening and closing the source during a pass can change its file marker. After
-the reader closes, a changed marker triggers another database-and-WAL fingerprint
-check. If the fingerprint still matches the indexed generation, the seal stores
-the new marker; otherwise it retains the earlier seal so status does not claim
-that the changed source is complete.
+With an unchanged marker, an unrestricted pass records the completed generation,
+fingerprint and counts. A table-restricted pass clears the completion metadata.
+If the marker changes, a scan without a usable change journal fails with
+`vector source changed during ingest` and rolls back its uncommitted work.
+The bundled corpus can commit despite a changed marker under its
+[change frontier](#corpus-change-frontier) contract.
 
-`--source` and `--reembed` also bypass the cheap check and perform their sweep.
-When source indexing is needed, the bundled corpus can restrict the sweep using
-its [change frontier](#corpus-change-frontier). Existing chunk fingerprints decide
-added, updated, and unchanged work; a desired-versus-stored fingerprint diff
-garbage-collects chunks and embeddings whose source disappeared. Optional
-manifest chunking hints override the kernel defaults without giving plugins
-executable generation code. Source sweeps use one read-only core helper per operation. Each table's
+Existing chunk fingerprints decide added, updated, and unchanged work. A
+desired-versus-stored fingerprint diff garbage-collects chunks and embeddings
+whose source disappeared. Optional manifest chunking hints override the kernel
+defaults without giving plugins executable generation code. Source sweeps use
+one read-only core helper per operation. Each table's
 SELECT passes the existing schema, function and visibility gate once, then
 keeps a SQLite cursor open and streams pages of at most 500 rows. Scope and
 neighbour text requests share that helper. Each cursor owns a separate read
@@ -349,11 +342,12 @@ Across declared databases, indexing uses batches of up to 64 chunks from one
 database, with a smaller final batch. Newest-first ordering compares the first
 chunk of each ready batch; chunks within a selected batch stay together. The
 scheduler waits one second to gather ready batches, then embeds what is
-available rather than waiting for a silent peer. Each batch commits its chunks,
-embeddings, and source progress in one transaction. An interrupted batch leaves
-that transaction uncommitted; a later pass reuses previously committed chunks
-whose fingerprints still match. Worker activity records the selected database
-before embedding each batch and clears it when that embedding call ends.
+available rather than waiting for a silent peer. A fresh or interrupted compatible
+installation can commit batches before the scan ends. A later pass reuses
+previously committed chunks whose fingerprints still match. Ordinary deltas and
+rebuilds commit at the end of the scan for each database. Worker activity records
+the selected database before embedding each batch and clears it when that
+embedding call ends.
 
 Scanning, reconciliation, and embedding all count as progress. If none of
 them progresses for 30 minutes, the worker exits with `indexing stalled
@@ -448,8 +442,9 @@ depends on a model or sidecar.
 ## Verify the index
 
 Re-run a full delta with no source database change. Healthy sidecars report a
-null aggregate delta — `0 added · 0 updated · 0 removed` — and an unchanged
-count equal to the live chunk count across declared databases. That is the
+null aggregate delta — `0 added · 0 updated · 0 removed`. A full walk's unchanged
+count equals its live chunk count. A [corpus journal delta](#corpus-change-frontier)
+may visit no chunks. Check `roca vector status` for completion. That is the
 operator's own confidence probe; it needs no golden file.
 
 Search craft for agents lives in the `roca-operations` skill. The
@@ -458,28 +453,41 @@ Search craft for agents lives in the `roca-operations` skill. The
 ### Corpus change frontier
 
 Corpus schema 9 records inserts, embedding-relevant updates and deletes in
-[`vector_changes`](../data/vector_changes.sql), in the same SQLite transaction as the content. Changes to a
-session title, project or start time also record its dependent sources. File
-watermarks and unrelated metadata do not enter this journal. Each event stores
+[`vector_changes`](../src/db/schema/vector_changes.sql), in the same SQLite
+transaction as the content. Changes to a session title, project or start time
+also record its dependent sources. File watermarks and unrelated metadata do
+not enter this journal. Each event stores
 an integer sequence, a 32-character history token, table name and source ID;
 an insert adds one event and an update or delete adds at most two per source.
 The journal is retained so independent sidecars can resume from their own
-completed position. An index on `memories.source_session` bounds dependent-source
+saved position. An index on `memories.source_session` bounds dependent-source
 lookup to that session.
 
-The vector companion saves its position only after indexing succeeds. For the
-bundled corpus, with a compatible model and declaration, the next unrestricted
-delta visits only changed source IDs
+The vector companion reads the journal's upper position before scanning and
+commits that position with the scan. For the bundled corpus, with a compatible
+model and declaration, the next unrestricted delta visits only changed source IDs
 and retains other indexed chunks. `sources_walked` reports actual visited
 sources; `sources` and `chunks` remain the complete index totals. During a journal delta,
 `unchanged` counts only visited chunks. Existing databases without a journal,
-changed models or declarations, interrupted indexing, replaced journal history
-and explicit reembedding use a full pass. Declarations outside the supported
-corpus tables and columns also use the full walk. `--source` bypasses the frontier
-and sweeps the selected table, clearing the saved frontier. The next unrestricted
-pass that indexes sources establishes it with a full walk; an unchanged-generation
-skip does not establish a frontier. Database and WAL fingerprinting still follows the
-generation checks above; the frontier bounds source visits, not bytes hashed.
+missing or unusable saved positions, changed models or declarations, replaced
+journal history and explicit reembedding use a full pass. Declarations outside
+the supported corpus tables and columns also use the full walk. `--source`
+bypasses the frontier and sweeps the selected table, clearing the saved frontier.
+The next unrestricted pass with a supported declaration and journal establishes
+it with a full walk.
+The frontier reduces source visits. Fingerprinting still reads the database and WAL.
+
+When an unrestricted corpus scan has read a journal position and the source
+marker changes during indexing, the scan can still commit its work and that
+position. This also applies to full walks with a journal, including installation
+and reembedding. The next delta revisits changes recorded after the saved
+position. The scan leaves the completion metadata untouched. A previously sealed
+sidecar remains `outdated` while its marker differs from the current one, and an
+initial unsealed index follows the [status rules above](#the-one-command-path).
+A successful unrestricted pass with a stable marker refreshes the seal. The
+[`concurrent_write` regression](../tests/service/domain_vectors.rs) checks both
+the successful delta during a corpus write and the follow-up delta that seals
+the index.
 
 `TestCorpusChangeFrontierAppend` exercises the shared corpus writer against a
 January archive and a September append: 1 source walked, 2 chunks added and 0
