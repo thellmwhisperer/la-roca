@@ -23,11 +23,12 @@ def snapshot(home):
 def environment(home,side):
     tmp=home/'tmp'
     tmp.mkdir(exist_ok=True)
-    sock=home/'s'
-    sock.mkdir(exist_ok=True,mode=0o700)
+    # Every command runs in home. A relative path keeps the sockets inside the
+    # lab and still fits the Unix socket limit in a deep checkout.
+    (home/'s').mkdir(exist_ok=True,mode=0o700)
     v=home/'.local/bin'
     return dict(HOME=str(home),PATH=f'{v}:/usr/bin:/bin:/usr/sbin:/sbin',TMPDIR=str(tmp),
-        ROCA_MODELS_ORDER='none',ROCA_RESIDENT_SOCKET=str(sock/'r'),ROCA_VECTOR_RESIDENT_SOCKET=str(sock/'v'),
+        ROCA_MODELS_ORDER='none',ROCA_RESIDENT_SOCKET='s/r',ROCA_VECTOR_RESIDENT_SOCKET='s/v',
         ROCA_VECTOR_RESIDENT_BINARY=str(VECTOR[side]),ROCA_VECTOR_ROCA_BINARY=str(CORE[side]),
         ROCA_VECTOR_OFFLINE='1',NO_COLOR='1',ROCA_READ_ONLY='1')
 def init(home,side):

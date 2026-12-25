@@ -14,7 +14,7 @@ fn exchange(h: &Home, requests: &[(&str, Value)]) -> BTreeMap<usize, Value> {
     drop(probe);
     let mut child = h
         .cmd(&["mcp", "serve"])
-        .env("ROCA_RESIDENT_SOCKET", "./r")
+        .env("ROCA_RESIDENT_SOCKET", socket_dir::path(&h.0, "r"))
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
