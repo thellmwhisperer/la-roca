@@ -19,7 +19,20 @@ pub fn path(home: &Path, name: &str) -> PathBuf {
     if !dir.is_dir() {
         fs::DirBuilder::new().mode(0o700).create(&dir).unwrap();
     }
-    dir.join(name)
+    let path = dir.join(name);
+    // A name such as "resident/r" gets its own 0700 directory too: the resident
+    // writes its log beside that directory, so it must not share the parent.
+    if let Some(sub) = Path::new(name)
+        .parent()
+        .filter(|s| !s.as_os_str().is_empty())
+    {
+        fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(dir.join(sub))
+            .unwrap();
+    }
+    path
 }
 
 pub fn remove(home: &Path) {

@@ -70,6 +70,9 @@ impl Home {
         for dir in ["bin", "tmp", "demo"] {
             fs::create_dir(h.path(dir)).unwrap();
         }
+        // Created here so that concurrent clients never race to create it.
+        #[cfg(unix)]
+        h.socket("");
         let source = env!("CARGO_BIN_EXE_roca");
         if fs::hard_link(source, h.exe()).is_err() {
             fs::copy(source, h.exe()).unwrap();
@@ -114,7 +117,7 @@ impl Home {
             .env("XDG_CACHE_HOME", self.path(".cache"))
             .env("XDG_DATA_HOME", self.path(".local/share"))
             .env("ROCA_MODELS_ORDER", "none")
-            .env("ROCA_RESIDENT_SOCKET", self.socket("r.sock"))
+            .env("ROCA_RESIDENT_SOCKET", self.socket("resident/r.sock"))
             .env("ROCA_VECTOR_RESIDENT_SOCKET", self.socket("v.sock"))
             .env("NO_COLOR", "1")
             .env("CI", "1")

@@ -706,7 +706,7 @@ fn change_with_session(occupied: bool) {
     } else {
         query()
     }
-    assert!(!h.socket("r.sock").exists());
+    assert!(!h.socket("resident/r.sock").exists());
     let _replacement = mcp::owned_resident(&h);
     let mut expected = if occupied { vec![3, 4, 5] } else { vec![5] };
     if occupied {
