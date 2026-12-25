@@ -81,8 +81,11 @@ impl Drop for Process {
     }
 }
 pub(super) fn start(h: &Home) -> (Process, UnixStream) {
+    start_with(h, &["mcp", "serve", "--resident"])
+}
+fn start_with(h: &Home, args: &[&str]) -> (Process, UnixStream) {
     let mut server = Process(
-        h.cmd(&["mcp", "serve", "--resident"])
+        h.cmd(args)
             .env("ROCA_RESIDENT_SOCKET", socket(h))
             .spawn()
             .unwrap(),
@@ -274,4 +277,76 @@ fn TestResidentCLIDoctorReportAndEnrichment() {
     assert_eq!(result["query_failures"]["count"], 1);
     assert_eq!(result["resident"]["pid"], 123);
     assert_eq!(h.logs("executions").len(), 2);
+}
+
+// One `roca query` answered by the resident: a query answered locally would
+// keep its --json flag in the audit record.
+fn query_through(h: &Home, word: &str) -> Vec<String> {
+    let out = h
+        .cmd(&["query", word, "--json"])
+        .env("ROCA_RESIDENT_SOCKET", socket(h))
+        .output()
+        .unwrap();
+    let answer = parse(&success(&out));
+    let logs = h.logs("executions");
+    let record = logs.iter().rfind(|r| r["command"] == "query").unwrap();
+    assert_eq!(record["flags"], json!({}), "not answered by the resident");
+    let hits = answer["hits"].as_array().unwrap();
+    hits.iter()
+        .map(|hit| hit["snippet"].as_str().unwrap().to_owned())
+        .collect()
+}
+fn store(h: &Home, content: &str) {
+    h.ok(&["store", "--layer", "discovery", "--content", content]);
+}
+// Every file beside the databases, with its bytes.
+fn database_files(h: &Home) -> Vec<(PathBuf, Vec<u8>)> {
+    let mut files = vec![];
+    for database in [CORE, OPS, CORPUS] {
+        for entry in fs::read_dir(h.path(database).parent().unwrap()).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_file() {
+                files.push((path.clone(), fs::read(path).unwrap()));
+            }
+        }
+    }
+    files.sort();
+    files
+}
+#[test]
+fn TestAReadOnlyResidentSearchesRowsCommittedAfterItsFirstQuery() {
+    let h = Home::ready();
+    store(&h, "quetzal first");
+    let wal = h.path(&format!("{OPS}-wal"));
+    assert!(!wal.exists(), "the first search must open without a log");
+    let before = database_files(&h);
+    let (_server, _probe) = start_with(&h, &["mcp", "serve", "--resident", "--read-only"]);
+    assert_eq!(query_through(&h, "quetzal"), ["quetzal first"]);
+    assert!(before == database_files(&h), "the first search wrote");
+
+    store(&h, "quetzal second");
+    let before = database_files(&h);
+    let mut found = query_through(&h, "quetzal");
+    found.sort();
+    assert_eq!(found, ["quetzal first", "quetzal second"]);
+    assert!(before == database_files(&h), "the second search wrote");
+}
+#[test]
+fn TestAWritableResidentReusesItsSearchConnection() {
+    let h = Home::ready();
+    store(&h, "quetzal first");
+    let (_server, _probe) = start(&h);
+    let open = || {
+        let mut conn = BufReader::new(UnixStream::connect(socket(&h)).unwrap());
+        writeln!(conn.get_mut(), "{}", json!({"op":"status"})).unwrap();
+        read(&mut conn)["result"]["open_connections"]
+            .as_u64()
+            .unwrap()
+    };
+    let idle = open();
+    // The search connection and the one kept for the database with the hit.
+    for _ in 0..2 {
+        assert_eq!(query_through(&h, "quetzal"), ["quetzal first"]);
+        assert_eq!(open(), idle + 2);
+    }
 }
