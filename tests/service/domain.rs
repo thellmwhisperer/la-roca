@@ -75,6 +75,26 @@ fn bootstrap_and_backup() {
     h.core()
         .execute_batch("DROP INDEX idx_memories_status")
         .unwrap();
+    // VACUUM copies a row that breaks its CHECK; integrity_check rejects it.
+    h.core()
+        .execute_batch("PRAGMA ignore_check_constraints=ON;CREATE TABLE garden(n INTEGER CHECK(n>0));INSERT INTO garden VALUES(-1)")
+        .unwrap();
+    has(
+        &h.bad(&["init", "--db-path", h.db().to_str().unwrap()]),
+        &[
+            "backup before the repair",
+            "is not whole: CHECK constraint failed in garden",
+        ],
+    );
+    assert_eq!(fs::read_dir(h.data("backups")).unwrap().count(), 0);
+    assert_eq!(
+        count(
+            &h.core(),
+            "SELECT (SELECT COUNT(*) FROM garden)*10+(SELECT COUNT(*) FROM memories)+(SELECT COUNT(*) FROM sqlite_master WHERE name='idx_memories_status')"
+        ),
+        11
+    );
+    h.core().execute_batch("DROP TABLE garden").unwrap();
     h.init();
     assert_eq!(h.json(&["schema", "status"])["verdict"], "current");
     let files = fs::read_dir(h.data("backups"))
@@ -83,6 +103,7 @@ fn bootstrap_and_backup() {
         .filter(|p| p.to_string_lossy().ends_with(".backup.db"))
         .collect::<Vec<_>>();
     assert_eq!(files.len(), 1);
+    assert_eq!(fs::read_dir(h.data("backups")).unwrap().count(), 1);
     let copy = Connection::open(&files[0]).unwrap();
     let index = "SELECT COUNT(*) FROM sqlite_master WHERE name='idx_memories_status'";
     assert_eq!(count(&copy, index), 0);

@@ -20,11 +20,17 @@ def snapshot(home):
             else:h='socket' if stat.S_ISSOCK(s.st_mode) else 'special'
             result[str(p.relative_to(home))]=[s.st_size,s.st_mtime_ns,h,stat.S_IMODE(s.st_mode)]
     return result
+def alias(home):
+    # A Unix socket path must fit in about 104 bytes and the checkout can
+    # already be that deep (see tests/port/socket_dir.rs). This short link
+    # leads back into the home, so snapshot still sees every file.
+    return Path('/tmp')/f'roca-{home.name}'
 def environment(home,side):
     tmp=home/'tmp'
     tmp.mkdir(exist_ok=True)
     sock=home/'s'
     sock.mkdir(exist_ok=True,mode=0o700)
+    sock=alias(home)/'s'
     v=home/'.local/bin'
     return dict(HOME=str(home),PATH=f'{v}:/usr/bin:/bin:/usr/sbin:/sbin',TMPDIR=str(tmp),
         ROCA_MODELS_ORDER='none',ROCA_RESIDENT_SOCKET=str(sock/'r'),ROCA_VECTOR_RESIDENT_SOCKET=str(sock/'v'),
@@ -108,4 +114,7 @@ def check(data):
 if __name__=='__main__':
     # Dropping the private socket also retires the test resident.
     with tempfile.TemporaryDirectory(prefix='rs',dir=LAB) as folder:
-        check(run('rs',Path(folder)))
+        home=Path(folder)
+        alias(home).symlink_to(home)
+        try:check(run('rs',home))
+        finally:alias(home).unlink()

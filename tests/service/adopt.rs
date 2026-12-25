@@ -217,6 +217,36 @@ fn TestCopyDatabaseCreatesAVerifiedCopyAndLeavesTheSourceIntact() {
     assert_eq!(num(&saved, "SELECT count(*) FROM memories"), 1)
 }
 #[test]
+fn failed_backup_leaves_no_file() {
+    let p = Lab::new();
+    let db = p.core();
+    db.execute_batch(ANCHOR).unwrap();
+    // Shadows the table on the source connection only, so the counts differ.
+    db.execute_batch(
+        "CREATE TEMP TABLE sessions(session_id TEXT);INSERT INTO sessions VALUES('shadow')",
+    )
+    .unwrap();
+    let dir = p.data.join("backups");
+    mkdir(&dir).unwrap();
+    let error = copy_database(&db, &dir.join("source.20261219T000000Z.backup.db")).unwrap_err();
+    assert!(error.contains("changed sessions row count"), "{error}");
+    let left: Vec<_> = fs::read_dir(&dir)
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .collect();
+    assert!(left.is_empty(), "failed backup left on disk: {left:?}");
+    assert_eq!(p.num("SELECT count(*) FROM memories"), 1)
+}
+#[test]
+fn a_backup_that_appears_during_the_copy_is_kept() {
+    let p = Lab::new();
+    let (temp, dest) = (p.data.join("copy.partial"), p.data.join("copy.db"));
+    fs::write(&temp, "new").unwrap();
+    fs::write(&dest, "earlier").unwrap();
+    assert!(publish(&temp, &dest).is_err());
+    assert_eq!(fs::read_to_string(&dest).unwrap(), "earlier")
+}
+#[test]
 fn TestCopyDatabaseRebuildsSessionFTSAfterRowidRenumbering() {
     let p = Lab::new();
     let db = p.core();
