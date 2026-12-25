@@ -24,6 +24,17 @@ Most users need to do nothing: an already signed-in Codex or Claude CLI is detec
 
 The bootstrap JSON field `external_credential` is now named `command_transport`; it reports that the selected model runs through a local agent CLI without implying that La Roca owns authentication.
 
+## [1.97.3](https://github.com/thellmwhisperer/la-roca/compare/v1.97.2...v1.97.3) (2026-12-25)
+
+
+### Bug Fixes
+
+* check removed dragons without a Ruby dependency ([#800](https://github.com/thellmwhisperer/la-roca/issues/800)) ([f549bc0](https://github.com/thellmwhisperer/la-roca/commit/f549bc0b31c37bca26aaa41c00db3b290501bffa))
+* download and unpack in process without curl, tar, or gzip ([#805](https://github.com/thellmwhisperer/la-roca/issues/805)) ([45f8efd](https://github.com/thellmwhisperer/la-roca/commit/45f8efd55448d306ace5e4a9623a65c77ad262f4))
+* **mcp:** restart the MCP resident after install on Linux so open sessions keep roca ([#819](https://github.com/thellmwhisperer/la-roca/issues/819)) ([8538a0e](https://github.com/thellmwhisperer/la-roca/commit/8538a0e0892404e02201a5c284539826b4aba280))
+* publish pre-repair backups only after verification ([#813](https://github.com/thellmwhisperer/la-roca/issues/813)) ([e013671](https://github.com/thellmwhisperer/la-roca/commit/e0136712a399094231e4a5db848df5636a27bc10))
+* **vector:** read the corpus safely during concurrent delta writes ([#812](https://github.com/thellmwhisperer/la-roca/issues/812)) ([aaf27b4](https://github.com/thellmwhisperer/la-roca/commit/aaf27b4c56252e27f7fbb59f17d6144c1b8c9da0))
+
 ## [1.97.2](https://github.com/thellmwhisperer/la-roca/compare/v1.97.1...v1.97.2) (2026-12-13)
 
 
